@@ -28,6 +28,13 @@ npm test         # tests af regnskabsmotoren
 > Med `FINSTATE_DATA=client` (standard i `deploy/finstate.service`) viser Pi'en kun appen, og **dine data bliver på den computer,
 > du åbner siden fra** – i en mappe, du vælger (fx `Dokumenter/Finstate`, krypteret), eller i browseren. Intet data sendes til Pi'en.
 
+> **Mac: Finstate som app med ikon** – uden terminal. Kør én gang i projektmappen på din Mac:
+> `npm run mac:app`. Så ligger **Finstate** i `~/Applications` (træk den gerne til Dock). Dobbeltklik starter Finstate
+> usynligt i baggrunden på din egen computer (127.0.0.1, intet login) og åbner den i sit eget vindue i Chrome, Edge eller
+> Brave (ellers i din standardbrowser). Data ligger krypteret i `~/Documents/Finstate` – samme mappe som `npm start`.
+> Afslut via Dock (højreklik → Afslut). Opdatering: `git pull && npm run build`. Kræver Node 22 på Mac'en.
+> Har du også Finstate åbent fra Raspberry Pi'en med samme mappe, så luk det ene, før du bruger det andet.
+
 > **Mål** (under *Dagligt budget*): skriv dine opsparingsmål ind – rejse, ferie, buffer, bil … – med beløb (eller poster),
 > dato, hvad du allerede har sparet, og hvad du kan spare pr. måned. Finstate viser, hvad det kræver pr. måned, hvornår du når
 > det med din plan, og om det er realistisk i forhold til det, du i snit har tilbage hver måned i dine bankdata. Kun

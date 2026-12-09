@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "serve": "node --experimental-strip-types --no-warnings server/main.ts"
+    "serve": "node --experimental-strip-types --no-warnings server/main.ts",
+    "mac:app": "bash scripts/mac/make-app.sh"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
