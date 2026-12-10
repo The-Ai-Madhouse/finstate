@@ -1,5 +1,5 @@
 import { NoPeriod } from '../components/PeriodPrompt';
-import { demoData } from '../../domain/demo';
+import { showcaseData } from '../../domain/showcase';
 import { comparePeriod, periodChecks } from '../../domain/engine';
 import { dateDa, kr, pctf, signedKr } from '../../domain/format';
 import { keyFigures } from '../../domain/insights';
@@ -33,7 +33,7 @@ export function OverviewView() {
         {firstTime && (
           <div className="row">
             <span className="muted small">Vil du bare se, hvordan det ser ud?</span>
-            <button className="btn" onClick={() => { replaceAll(demoData()); setPeriod('p-2026', { replace: true }); }}>Prøv med fiktive demodata</button>
+            <button className="btn" onClick={() => { replaceAll(showcaseData()); setPeriod('p-2026', { replace: true }); }}>Prøv med fiktive demodata</button>
           </div>
         )}
       </div>

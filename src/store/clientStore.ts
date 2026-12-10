@@ -9,7 +9,8 @@
  * Intet sendes til Pi'en – den viser kun appen.
  */
 
-export type ClientKind = 'folder' | 'browser';
+/** demo: fiktive data, der kun ligger i hukommelsen (npm run demo). */
+export type ClientKind = 'folder' | 'browser' | 'demo';
 
 export interface ClientBackend {
   kind: ClientKind;
@@ -183,5 +184,28 @@ export function browserBackend(): ClientBackend {
       const data = await kvGet<string>('data');
       return data ? { 'finstate.json': data } : {};
     },
+  };
+}
+
+// ------------------------------------------------------------------ demo: kun i hukommelsen
+
+/**
+ * Demo-tilstand (npm run demo): data og versioner ligger kun i hukommelsen i denne fane. Genindlæs siden for at starte forfra.
+ * seed: det, appen starter med (i zustands gemmeformat), og evt. færdige versioner.
+ */
+export function demoBackend(seed: () => { state: string; versions: Record<string, string> }): ClientBackend {
+  let data: string | null = null;
+  let versions: Map<string, string> | undefined;
+  const init = () => { if (!versions) { const s = seed(); data = s.state; versions = new Map(Object.entries(s.versions)); } return versions; };
+  return {
+    kind: 'demo',
+    label: 'demo (kun i hukommelsen)',
+    read: async () => { init(); return data; },
+    write: async (text) => { JSON.parse(text); init(); data = text; },
+    listVersions: async () => [...init().values()],
+    getVersion: async (id) => init().get(id) ?? null,
+    putVersion: async (id, text) => { init().set(id, text); },
+    deleteVersion: async (id) => { init().delete(id); },
+    backupFiles: async (): Promise<Record<string, string>> => (init(), data ? { 'finstate.json': data } : {}),
   };
 }

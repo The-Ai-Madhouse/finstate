@@ -5,7 +5,7 @@ import { deleteStatement, withNewPeriod } from '../components/PeriodPrompt';
 import { useEffect, useMemo, useState } from 'react';
 import { applyBackup, parseBackup } from '../../domain/backup';
 import { ruleMatches } from '../../domain/classify';
-import { demoData } from '../../domain/demo';
+import { showcaseData } from '../../domain/showcase';
 import { emptyData } from '../../domain/defaults';
 import { normalizeText } from '../../domain/normalize';
 import { TX_TYPE_LABEL, bankKey, type Account, type Rule, type TxType } from '../../domain/types';
@@ -398,7 +398,7 @@ function DataTab() {
         <div className="row" style={{ marginTop: 8 }}>
           <button className="btn" onClick={() => {
             if (data.txs.length && !confirm('Demodata erstatter dine nuværende data. Har du taget backup?')) return;
-            replaceAll(demoData()); setPeriod('p-2026', { replace: true }); setMsg({ level: 'info', text: 'Fiktive demodata indlæst.' });
+            replaceAll(showcaseData()); setPeriod('p-2026', { replace: true }); setMsg({ level: 'info', text: 'Fiktive demodata indlæst.' });
           }}>Indlæs fiktive demodata</button>
           <button className="btn danger" onClick={() => {
             if (!confirm('Slet ALLE data i denne browser? Det kan ikke fortrydes uden backup.')) return;
@@ -423,6 +423,17 @@ function SecurityCard() {
   const [asking, setAsking] = useState<'all' | 'codes'>();
   useEffect(() => { authStatus().then(setSt).catch(() => {}); }, []);
   const out = async (everywhere: boolean) => { flushSave(); await logout(everywhere); location.reload(); };
+  if (save.client === 'demo') {
+    return (
+      <div className="card">
+        <h2>Sikkerhed</h2>
+        <div className="small ink2">
+          Dette er <b>demoen</b> (<code>npm run demo</code>): alle tal og navne er opdigtede, og de ligger kun i hukommelsen i denne fane.
+          Intet gemmes, intet sendes nogen steder hen, og dine rigtige data i datamappen bliver ikke læst eller ændret. Genindlæs siden for at starte forfra.
+        </div>
+      </div>
+    );
+  }
   if (save.client) {
     const backup = async () => {
       flushSave();

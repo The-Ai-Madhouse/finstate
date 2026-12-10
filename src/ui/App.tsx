@@ -6,6 +6,7 @@ import { inPeriod } from '../domain/engine';
 import { useEngine, usePeriod } from '../store/actions';
 import { useStore, type View } from '../store/store';
 import { VERSION_DETAILS, VERSION_LABEL } from '../version';
+import { DEMO } from '../demo';
 import { ViewHelp, nextStepOf, useGuide } from './components/Guide';
 import { BalanceView } from './views/BalanceView';
 import { ImportView } from './views/ImportView';
@@ -59,7 +60,7 @@ export function App() {
       <NavCallout />
       <UndoLayer />
       <nav className="nav" aria-label="Hovedmenu">
-        <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate <small>lokalt & privat</small></div>
+        <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate {DEMO ? <small className="demo-tag" title="Fiktive data, der kun ligger i denne fane – intet gemmes">demo</small> : <small>lokalt & privat</small>}</div>
         <StatementSwitcher />
         <NavItem id="overview" label="Overblik" icon={<span className="step">⌂</span>} />
 
@@ -90,7 +91,7 @@ export function App() {
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
         </div>
         <div className="nav-foot">
-          Data forlader aldrig din computer. {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : clientMode === 'folder' ? 'Gemt krypteret i en mappe på denne computer.' : clientMode === 'browser' ? 'Gemt i browseren på denne computer.' : localMode ? 'Krypteret og kører kun på din computer.' : 'Krypteret og kræver login med 2FA.'}
+          {DEMO ? 'Demo med fiktive data – intet gemmes, og dine rigtige data røres ikke.' : <>Data forlader aldrig din computer. {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : clientMode === 'folder' ? 'Gemt krypteret i en mappe på denne computer.' : clientMode === 'browser' ? 'Gemt i browseren på denne computer.' : localMode ? 'Krypteret og kører kun på din computer.' : 'Krypteret og kræver login med 2FA.'}</>}
           <div className="nav-version" title={VERSION_DETAILS}>{VERSION_LABEL}</div>
         </div>
       </nav>
@@ -145,7 +146,9 @@ function TopBar() {
           ? <span className="crumb">Financial statement · <b>{period.name}</b> <span className="muted">({period.start} – {period.end})</span></span>
           : <span className="crumb muted">Intet financial statement valgt</span>}
         <span className="spacer" />
-        {save.mode === 'file' && save.client
+        {DEMO
+          ? <DemoChip />
+          : save.mode === 'file' && save.client
           ? <span className="chip user" title={`${save.client === 'folder' ? `Krypteret (AES-256) i mappen ${save.dir} på denne computer` : 'I browserens lager på denne computer (ikke krypteret)'}${save.savedAt ? ` · senest gemt ${new Date(save.savedAt).toLocaleString('da-DK')}` : ''}`}>
               {save.client === 'folder' ? `🔒 Gemt i ${save.dir}` : '💾 Gemt i browseren'}</span>
           : save.mode === 'file'
@@ -156,5 +159,15 @@ function TopBar() {
       {storageError && <div className="banner error" style={{ margin: '12px 24px 0' }}>{storageError}</div>}
       {save.mode === 'error' && save.error && <div className="banner warn" style={{ margin: '12px 24px 0' }}>{save.error}</div>}
     </>
+  );
+}
+
+/** Demo: en tydelig, men diskret markering – og en knap, der starter demoen forfra. */
+function DemoChip() {
+  return (
+    <span className="demo-chip" title="Alt her er opdigtet. Ændringer ligger kun i denne fane og forsvinder, når siden genindlæses.">
+      <span className="demo-dot" aria-hidden />Demo · fiktive data
+      <button className="linkish" onClick={() => { if (confirm('Start demoen forfra? Dine ændringer i demoen forsvinder.')) location.reload(); }}>Nulstil</button>
+    </span>
   );
 }

@@ -5,8 +5,15 @@ Personligt financial statement (årligt – Regnskab kan også vise et halvår) 
 ```bash
 npm install
 npm start        # åbner http://127.0.0.1:5173
+npm run demo     # demo med fiktive data på http://127.0.0.1:5190 – rører ikke dine rigtige data
 npm test         # tests af regnskabsmotoren
 ```
+
+> **Demo til fremvisning:** `npm run demo` starter den samme app på sin egen port (5190) med fem års fiktive financial
+> statements (2022–2026) – abonnementer, mål, kurtage, afstemning, overførsler, versioner og indsigter har alle noget at vise.
+> Øverst står en lilla markering *Demo · fiktive data*. Alt ligger kun i hukommelsen i fanen: intet gemmes, serveren svarer
+> ikke på et eneste `/api`-kald, og datamappen (`~/Documents/Finstate`) bliver hverken læst eller ændret. Genindlæs siden
+> (eller tryk *Nulstil*) for at starte forfra. Kan køre samtidig med `npm start`.
 
 > **Lokalt: intet login. På netværket: login med 2FA.** Med `npm start` kører Finstate kun på din computer (127.0.0.1), og der er
 > intet login. Data gemmes stadig **krypteret** (AES-256-GCM) i `~/Documents/Finstate/` (anden mappe: `FINSTATE_DIR=/sti npm start`

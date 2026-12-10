@@ -166,6 +166,11 @@ a { color: var(--accent); }
 .nav { background: var(--page); padding: 20px 14px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
 .brand { font-weight: 800; font-size: 19px; letter-spacing: -0.02em; padding: 2px 12px 16px; display: flex; gap: 10px; align-items: center; color: var(--ink); }
 .brand small { font-weight: 500; color: var(--muted); font-size: 11px; letter-spacing: 0; }
+.brand small.demo-tag { background: var(--lilac); color: var(--pastel-ink); font-weight: 700; padding: 2px 9px; border-radius: 999px; }
+/* Demo (npm run demo): diskret, men altid synlig markering i topbjælken. */
+.demo-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: var(--lilac); color: var(--pastel-ink); white-space: nowrap; }
+.demo-chip .demo-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.55; }
+.demo-chip .linkish { color: inherit; font-size: 12px; font-weight: 500; opacity: 0.8; }
 .brand-mark { width: 30px; height: 30px; border-radius: 9px; background: var(--brand); color: var(--brand-ink); display: inline-flex; align-items: baseline; justify-content: center; padding-top: 6px; box-sizing: border-box; font-size: 14px; font-weight: 800; letter-spacing: -0.06em; line-height: 1; flex: none; }
 /* Finstates mærke "fs." – samme som app-ikonet: creme bogstaver og en grøn prik */
 .brand-mark i { width: 4px; height: 4px; border-radius: 50%; background: var(--brand-glow); margin-left: 1px; align-self: flex-end; margin-bottom: 10px; }
@@ -1106,7 +1111,7 @@ li.bud-row { cursor: default; }
 .goal-status.warn { background: var(--butter); }
 .goal-status.bad { background: var(--blush); }
 .goal-big { font-size: 30px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.1; display: flex; flex-direction: column; text-align: left; }
-.goal-big-sub { font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ink-2); margin-top: 4px; }
+.goal-big-sub { white-space: normal; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ink-2); margin-top: 4px; }
 .goal-bar { height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .goal-bar span { display: block; height: 100%; border-radius: 999px; background: var(--bud-bar); transition: width 0.4s var(--ease); }
 .goal-numbers { align-items: baseline; }

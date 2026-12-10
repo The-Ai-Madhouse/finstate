@@ -316,6 +316,22 @@ export function handler(root: string, opts: HandlerOptions = {}) {
 }
 
 /** npm start / npm run app: kører kun på din egen computer (127.0.0.1) – intet login, medmindre FINSTATE_LOGIN=on. */
+/**
+ * Demo (npm run demo): serveren har ingen data. Alle /api-kald afvises, så demoen hverken kan læse eller skrive i datamappen
+ * – heller ikke ved en fejl i appen.
+ */
+export function demoGuard(): Plugin {
+  const block = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (!(req.url ?? '').startsWith('/api/')) return next();
+    send(res, 404, { error: 'Demo: fiktive data i browseren – serveren har ingen data.' });
+  };
+  return {
+    name: 'finstate-demo-guard',
+    configureServer(server) { server.middlewares.use(block); },
+    configurePreviewServer(server) { server.middlewares.use(block); },
+  };
+}
+
 export function finstateStorage(): Plugin {
   let root = process.cwd();
   const opts = (): HandlerOptions => ({ requireLogin: loginRequired(false) });

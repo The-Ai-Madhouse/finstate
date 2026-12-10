@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { base32Encode, totpAt, totpCounter, verifyTotp } from './crypto.ts';
-import { handler } from './storage.ts';
+import { demoGuard, handler } from './storage.ts';
 
 describe('TOTP', () => {
   it('matches the RFC 6238 test vector', () => {
@@ -205,6 +205,26 @@ describe('server: FINSTATE_DATA=client – kun appen, ingen data', () => {
       await rm(dir, { recursive: true, force: true });
       if (keepData === undefined) delete process.env.FINSTATE_DATA; else process.env.FINSTATE_DATA = keepData;
       if (keepDir === undefined) delete process.env.FINSTATE_DIR; else process.env.FINSTATE_DIR = keepDir;
+    }
+  });
+});
+
+describe('server: demo (npm run demo) – ingen data på serveren', () => {
+  it('afviser alle /api-kald og viser resten af appen', async () => {
+    const uses: ((req: unknown, res: unknown, next: () => void) => void)[] = [];
+    const plugin = demoGuard() as { configureServer: (s: unknown) => void };
+    plugin.configureServer({ middlewares: { use: (f: (typeof uses)[number]) => uses.push(f) } });
+    const srv = createServer((req, res) => uses[0](req, res, () => { res.end('app'); }));
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const port = (srv.address() as { port: number }).port;
+    try {
+      for (const [path, method] of [['/api/storage', 'GET'], ['/api/data', 'GET'], ['/api/data', 'PUT'], ['/api/versions', 'GET'], ['/api/auth/status', 'GET']]) {
+        const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, body: method === 'PUT' ? '{}' : undefined });
+        expect(r.status, `${method} ${path}`).toBe(404);
+      }
+      expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe('app');
+    } finally {
+      srv.close();
     }
   });
 });
