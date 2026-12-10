@@ -1,35 +1,43 @@
 #!/bin/bash
-# Laver Finstate.app – et ikon, der starter Finstate ved dobbeltklik, uden terminal.  Kør på din Mac:
+# Laver Finstate.app – et ikon, der starter Finstate ved dobbeltklik, uden terminal – og "Opdater Finstate.app",
+# der henter den nyeste version og bygger den.  Kør på din Mac:
 #
 #   npm run mac:app                 # lægger appen i ~/Applications
 #   npm run mac:app -- /Applications
 #
 # Appen er lille: den bruger Finstate-mappen her og Node på din Mac (ingen Electron). Opdatering: git pull og
-# npm run build – appen bruger altid det nyeste. Flytter du projektmappen, så kør npm run mac:app igen.
+# npm run build – appen bruger altid det nyeste (eller dobbeltklik på "Opdater Finstate").
+# Flytter du projektmappen, så kør npm run mac:app igen.
 set -euo pipefail
 
 [ "$(uname)" = "Darwin" ] || { echo "Kør scriptet på en Mac."; exit 1; }
 DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 DEST="${1:-$HOME/Applications}"
 APP="$DEST/Finstate.app"
+UPD="$DEST/Opdater Finstate.app"
 STATE="$HOME/Library/Application Support/Finstate"
 LAUNCH="$DIR/scripts/mac/finstate-launch.sh"
+UPDATE="$DIR/scripts/mac/update.sh"
 
 NODE="$(command -v node || true)"
 [ -n "$NODE" ] || { echo "Node blev ikke fundet. Installér Node 22 (fx 'brew install node')."; exit 1; }
 mkdir -p "$STATE" "$DEST"
 # Appen startes fra Finder uden terminalens PATH – husk, hvor Node ligger.
 echo "$NODE" >"$STATE/node-path"
-chmod +x "$LAUNCH"
+echo "$DEST" >"$STATE/app-dir"   # så "Opdater Finstate" kan lave appen igen samme sted
+chmod +x "$LAUNCH" "$UPDATE"
 
-echo "Bygger Finstate …"
-(cd "$DIR" && npm run build >/dev/null)
+if [ -z "${FINSTATE_SKIP_BUILD:-}" ]; then
+  echo "Bygger Finstate …"
+  (cd "$DIR" && npm run build >/dev/null)
+fi
 
 # En lille AppleScript-app, der bliver åben (ikon i Dock), og som stopper Finstate, når du vælger "Afslut".
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-ESC="${LAUNCH//\\/\\\\}"; ESC="${ESC//\"/\\\"}"
-cat >"$TMP/Finstate.applescript" <<EOF
+q() { local s="${1//\\/\\\\}"; echo "${s//\"/\\\"}"; }   # til en AppleScript-streng
+ESC="$(q "$LAUNCH")"
+cat >"$TMP/Finstate.applescript" <<APPLESCRIPT
 property launcher : "$ESC"
 
 on run
@@ -55,32 +63,51 @@ on quit
 	end try
 	continue quit
 end quit
-EOF
+APPLESCRIPT
 
-rm -rf "$APP"
-osacompile -s -o "$APP" "$TMP/Finstate.applescript"
+UESC="$(q "$UPDATE")"
+cat >"$TMP/Opdater.applescript" <<APPLESCRIPT
+property updater : "$UESC"
 
-# Ikon: PNG → .icns med macOS' egne værktøjer.
-SET="$TMP/Finstate.iconset"
-mkdir -p "$SET"
-for s in 16 32 128 256 512; do
-  sips -z $s $s "$DIR/scripts/mac/icon-1024.png" --out "$SET/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s * 2)) $((s * 2)) "$DIR/scripts/mac/icon-1024.png" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$SET" -o "$APP/Contents/Resources/applet.icns"
-rm -f "$APP/Contents/Resources/Assets.car"   # nyere macOS: ellers vises standardikonet for scripts
+on run
+	display notification "Henter den nyeste version og bygger Finstate …" with title "Opdater Finstate"
+	try
+		set msg to do shell script quoted form of updater
+		display dialog msg buttons {"OK"} default button 1 with icon note with title "Opdater Finstate"
+	on error errMsg
+		display dialog "Opdateringen lykkedes ikke." & return & return & errMsg buttons {"OK"} default button 1 with icon stop with title "Opdater Finstate"
+	end try
+end run
+APPLESCRIPT
 
-PLIST="$APP/Contents/Info.plist"
-plutil -replace CFBundleName -string "Finstate" "$PLIST"
-plutil -replace CFBundleIdentifier -string "dk.finstate.launcher" "$PLIST"
-plutil -replace CFBundleIconFile -string "applet" "$PLIST"
-plutil -remove CFBundleIconName "$PLIST" 2>/dev/null || true
+# Ikon, navn og id på en app, der er lavet med osacompile – og ad hoc-signatur, så macOS vil åbne den.
+finish_app() { # app png navn id
+  local app="$1" png="$2" set="$TMP/$4.iconset"
+  mkdir -p "$set"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "$png" --out "$set/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s * 2)) $((s * 2)) "$png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$set" -o "$app/Contents/Resources/applet.icns"
+  rm -f "$app/Contents/Resources/Assets.car"   # nyere macOS: ellers vises standardikonet for scripts
+  local plist="$app/Contents/Info.plist"
+  plutil -replace CFBundleName -string "$3" "$plist"
+  plutil -replace CFBundleIdentifier -string "$4" "$plist"
+  plutil -replace CFBundleIconFile -string "applet" "$plist"
+  plutil -remove CFBundleIconName "$plist" 2>/dev/null || true
+  codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
+  touch "$app"
+}
 
-# Appen er ændret efter osacompile – signér den igen lokalt (ad hoc), så macOS vil åbne den.
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
-touch "$APP"
+rm -rf "$APP" "$UPD"
+osacompile -s -o "$APP" "$TMP/Finstate.applescript"     # -s: bliver åben (ikon i Dock), stopper Finstate ved "Afslut"
+osacompile -o "$UPD" "$TMP/Opdater.applescript"
+finish_app "$APP" "$DIR/scripts/mac/icon-1024.png" "Finstate" "dk.finstate.launcher"
+finish_app "$UPD" "$DIR/scripts/mac/icon-update-1024.png" "Opdater Finstate" "dk.finstate.updater"
 
 echo
 echo "✓ $APP"
+echo "✓ $UPD"
 echo "  Dobbeltklik på Finstate i $DEST – eller træk ikonet til Dock."
 echo "  Afslut via Dock (højreklik → Afslut). Log: ~/Library/Logs/Finstate.log"
+echo "  Ny version: dobbeltklik på \"Opdater Finstate\" (henter, bygger og genstarter)."

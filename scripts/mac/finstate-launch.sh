@@ -4,32 +4,19 @@
 #   finstate-launch.sh start   start Finstate i baggrunden (hvis den ikke allerede kører) og åbn vinduet
 #   finstate-launch.sh open    åbn vinduet igen (klik på ikonet, mens appen kører)
 #   finstate-launch.sh stop    stop Finstate (når du vælger "Afslut" i Dock)
+#   finstate-launch.sh status  kører Finstate? (exit 0 = ja)
 #
 # Finstate kører kun på din egen computer (127.0.0.1) uden login. Data ligger krypteret i ~/Documents/Finstate –
 # samme mappe som "npm start" og som du kan vælge fra Raspberry Pi'en.
 # Fejl skrives til stderr, så appen kan vise dem i en dialog. Serverens log: ~/Library/Logs/Finstate.log
 set -u
 
-DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-STATE="$HOME/Library/Application Support/Finstate"
+source "$(dirname "$0")/common.sh"
 # Port: 5180 (ikke 5173, så "npm start" kan køre samtidig). En anden port kan skrives i filen "port" i $STATE.
 PORT="${FINSTATE_PORT:-$(cat "$STATE/port" 2>/dev/null || echo 5180)}"
 URL="http://127.0.0.1:$PORT"
 LOG="$HOME/Library/Logs/Finstate.log"
 PIDFILE="$STATE/server.pid"
-mkdir -p "$STATE" "$(dirname "$LOG")"
-
-fail() { echo "$*" >&2; exit 1; }
-
-# Programmer startet fra Finder har ikke terminalens PATH (Homebrew, nvm …) – find Node selv.
-find_node() {
-  local n
-  if [ -f "$STATE/node-path" ]; then n="$(cat "$STATE/node-path")"; [ -x "$n" ] && { echo "$n"; return 0; }; fi
-  for n in "$(command -v node 2>/dev/null)" /opt/homebrew/bin/node /usr/local/bin/node "$(/bin/zsh -lic 'command -v node' 2>/dev/null | tail -1)"; do
-    [ -n "$n" ] && [ -x "$n" ] && { echo "$n"; return 0; }
-  done
-  return 1
-}
 
 # Svarer Finstate allerede på porten?
 running() { curl -fsS -m 1 "$URL/api/auth/status" >/dev/null 2>&1; }
@@ -86,5 +73,6 @@ case "${1:-start}" in
   start) start ;;
   open) running && open_ui || start ;;
   stop) stop ;;
-  *) fail "Brug: $0 start|open|stop" ;;
+  status) running ;;
+  *) fail "Brug: $0 start|open|stop|status" ;;
 esac

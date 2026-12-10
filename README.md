@@ -32,7 +32,10 @@ npm test         # tests af regnskabsmotoren
 > `npm run mac:app`. Så ligger **Finstate** i `~/Applications` (træk den gerne til Dock). Dobbeltklik starter Finstate
 > usynligt i baggrunden på din egen computer (127.0.0.1, intet login) og åbner den i sit eget vindue i Chrome, Edge eller
 > Brave (ellers i din standardbrowser). Data ligger krypteret i `~/Documents/Finstate` – samme mappe som `npm start`.
-> Afslut via Dock (højreklik → Afslut). Opdatering: `git pull && npm run build`. Kræver Node 22 på Mac'en.
+> Afslut via Dock (højreklik → Afslut). Kræver Node 22 på Mac'en.
+> **Opdatering:** dobbeltklik på **Opdater Finstate** (ligger ved siden af Finstate) – den henter den nyeste version
+> (`git pull`), installerer nye pakker, hvis der er nogen, bygger og genstarter Finstate. Uden terminal; en besked viser,
+> hvad der er nyt. Har du ændret i projektet selv, opdaterer den ikke (så intet går tabt). I terminalen: `npm run mac:update`.
 > Har du også Finstate åbent fra Raspberry Pi'en med samme mappe, så luk det ene, før du bruger det andet.
 
 > **Mål** (under *Dagligt budget*): skriv dine opsparingsmål ind – rejse, ferie, buffer, bil … – med beløb (eller poster),
