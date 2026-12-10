@@ -1138,3 +1138,31 @@ li.bud-row { cursor: default; }
 .trend-stats > div.bad { background: var(--blush); color: var(--pastel-ink); }
 .trend-stats > div.ok span, .trend-stats > div.bad span { color: inherit; opacity: 0.85; }
 .trend .viz-table td.neg { color: var(--neg); }
+
+/* Detaljer for en måned i indsigterne */
+.viz-click { cursor: pointer; }
+.viz-tip-hint { margin-top: 4px; font-size: 11px; color: var(--muted); }
+.viz-hint { margin: -4px 0 10px; }
+.modal.md { width: min(820px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.md-title { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; text-align: center; }
+.md-hero { display: flex; gap: 16px; align-items: center; padding: 16px 20px; border-radius: var(--radius); background: var(--mint); color: var(--pastel-ink); font-size: 14px; line-height: 1.45; }
+.md-hero.bad { background: var(--blush); }
+.md-big { font-size: 34px; font-weight: 800; letter-spacing: -0.03em; white-space: nowrap; }
+.md-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.md-tiles > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.md-tiles span { font-size: 12px; color: var(--ink-2); }
+.md-tiles b { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
+.md-tiles small { font-size: 11.5px; }
+.md-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.md-h { font-size: 14px; font-weight: 750; margin: 0 0 6px; }
+.md-moves, .md-tx, .md-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.md-moves li, .md-tx li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.md-moves li:last-child, .md-tx li:last-child { border-bottom: 0; }
+.md-tx .md-date { width: 58px; flex: none; }
+.md-bars { display: grid; grid-template-columns: minmax(0, 1.1fr) 1fr auto; gap: 8px 10px; align-items: center; font-size: 13px; }
+.md-bars li { display: contents; }
+.md-bars b { text-align: right; }
+.md-bar { height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.md-bar i { display: block; height: 100%; border-radius: 999px; background: var(--type-expense); }
+.md-sec { border-top: 1px solid var(--line); padding-top: 12px; }
+@media (max-width: 640px) { .md-cols, .md-tiles { grid-template-columns: 1fr; } .md-hero { flex-direction: column; align-items: flex-start; } }

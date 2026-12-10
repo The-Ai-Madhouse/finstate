@@ -3,6 +3,7 @@ import { categoryPath } from '../../domain/categories';
 import { dateShort, kr } from '../../domain/format';
 import { biggestExpense, categoryTrend, monthlyRows, topExpenseCategories, type MonthRow } from '../../domain/monthly';
 import { CategoryCombo } from './common';
+import { MonthDetail } from './MonthDetail';
 import type { Period } from '../../domain/types';
 import { elapsedEnd } from '../../domain/periods';
 import { useEngine } from '../../store/actions';
@@ -30,9 +31,11 @@ const W = 720, H = 220, PAD = { l: 56, r: 12, t: 12, b: 26 };
 type Series = { key: string; label: string; color: string; values: number[] };
 
 /** Søjler pr. måned – side om side (grouped), stablet (stacked) eller op/ned fra 0 (diverging, én serie). */
-function MonthBars({ months, series, mode, withYear, tooltip }: {
+function MonthBars({ months, series, mode, withYear, tooltip, onSelect }: {
   months: string[]; series: Series[]; mode: 'grouped' | 'stacked' | 'diverging'; withYear: boolean;
   tooltip: (i: number) => ReactNode;
+  /** Klik på en måned: vis detaljer for den. */
+  onSelect?: (i: number) => void;
 }) {
   const [hover, setHover] = useState<number>();
   const totals = months.map((_, i) => series.reduce((s, x) => s + Math.max(0, x.values[i]), 0));
@@ -89,7 +92,9 @@ function MonthBars({ months, series, mode, withYear, tooltip }: {
               {hover === i && <rect x={PAD.l + slot * i} y={PAD.t} width={slot} height={ih} className="viz-hover" />}
               {marks}
               <text x={cx} y={H - 8} className="viz-tick" textAnchor="middle">{mLabel(m, withYear)}</text>
-              <rect x={PAD.l + slot * i} y={PAD.t} width={slot} height={ih} fill="transparent" onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} aria-label={mLabel(m, true)} />
+              <rect x={PAD.l + slot * i} y={PAD.t} width={slot} height={ih} fill="transparent" onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0}
+                aria-label={onSelect ? `${mLabel(m, true)} – vis detaljer` : mLabel(m, true)} className={onSelect ? 'viz-click' : undefined}
+                onClick={onSelect ? () => onSelect(i) : undefined} onKeyDown={onSelect ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onSelect(i); } } : undefined} />
             </g>
           );
         })}
@@ -98,6 +103,7 @@ function MonthBars({ months, series, mode, withYear, tooltip }: {
         <div className="viz-tip" style={{ left: `${((PAD.l + slot * hover + slot / 2) / W) * 100}%` }}>
           <div className="viz-tip-title">{mLabel(months[hover], true)}</div>
           {tooltip(hover)}
+          {onSelect && <div className="viz-tip-hint">Klik for detaljer</div>}
         </div>
       )}
     </div>
@@ -160,6 +166,7 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
   const e = useEngine();
   const showTx = useStore((s) => s.showTx);
   const [asTable, setAsTable] = useState(false);
+  const [detail, setDetail] = useState<string>();
   const rows: MonthRow[] = useMemo(() => monthlyRows(e.data.categories, e.ledger, period), [e, period]);
   if (rows.length < 2) return null;
   const months = rows.map((r) => r.month);
@@ -183,6 +190,8 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
   return (
     <section className="fs-card viz-root">
       <h2 className="fs-title">Indsigter</h2>
+      {detail && <MonthDetail period={period} months={months} month={detail} onMonth={setDetail} onClose={() => setDetail(undefined)} />}
+      <p className="small muted viz-hint">Klik på en måned i graferne for at se, hvorfor den gik, som den gik.</p>
       <div className="viz-tiles">
         <Tile label="Opsparingsrate" value={savings === undefined ? '–' : `${Math.round(savings * 100)} %`} sub="af indtægterne blev til overskud" />
         <Tile label="Forbrug pr. dag" value={kr(Math.round(expenseTotal / spentDays))} sub={`gennemsnit over ${spentDays} dage`} />
@@ -195,7 +204,7 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
         <div>
           <h3 className="viz-title">Indtægter og udgifter pr. måned</h3>
           <Legend items={[{ label: 'Indtægter', color: 'var(--type-income)' }, { label: 'Udgifter', color: 'var(--type-expense)' }]} />
-          <MonthBars months={months} withYear={withYear} mode="grouped"
+          <MonthBars onSelect={(i) => setDetail(months[i])} months={months} withYear={withYear} mode="grouped"
             series={[{ key: 'inc', label: 'Indtægter', color: 'var(--type-income)', values: rows.map((r) => r.income) }, { key: 'exp', label: 'Udgifter', color: 'var(--type-expense)', values: rows.map((r) => r.expense) }]}
             tooltip={(i) => (
               <>
@@ -208,7 +217,7 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
         <div>
           <h3 className="viz-title">Månedens resultat</h3>
           <Legend items={[{ label: 'Overskud', color: 'var(--type-income)' }, { label: 'Underskud', color: 'var(--type-expense)' }]} />
-          <MonthBars months={months} withYear={withYear} mode="diverging"
+          <MonthBars onSelect={(i) => setDetail(months[i])} months={months} withYear={withYear} mode="diverging"
             series={[{ key: 'net', label: 'Resultat', color: 'var(--type-income)', values: rows.map((r) => r.net) }]}
             tooltip={(i) => <div className="viz-tip-row"><span>{rows[i].net >= 0 ? 'Overskud' : 'Underskud'}</span><b>{kr(Math.abs(rows[i].net))}</b></div>} />
         </div>
@@ -235,7 +244,7 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
               </table>
             </div>
           ) : (
-            <MonthBars months={months} withYear={withYear} mode="stacked" series={stacked}
+            <MonthBars onSelect={(i) => setDetail(months[i])} months={months} withYear={withYear} mode="stacked" series={stacked}
               tooltip={(i) => (
                 <>
                   {[...stacked].reverse().filter((s) => s.values[i] > 0).map((s) => (
@@ -247,7 +256,7 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
           )}
         </div>
       </div>
-      <CategoryTrend period={period} months={months} withYear={withYear} defaultIds={top.filter((id) => id !== 'uncat').slice(0, 1)} />
+      <CategoryTrend period={period} months={months} withYear={withYear} defaultIds={top.filter((id) => id !== 'uncat').slice(0, 1)} onSelect={setDetail} />
     </section>
   );
 }
@@ -261,7 +270,8 @@ const sgn = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${kr(Math.abs(v))
  * Følg en eller flere kategorier måned for måned: + = penge ind, − = penge ud. Underkategorierne kan vises hver for sig.
  * Valget huskes i browseren.
  */
-function CategoryTrend({ period, months, withYear, defaultIds }: { period: Period; months: string[]; withYear: boolean; defaultIds: string[] }) {
+function CategoryTrend({ period, months, withYear, defaultIds, onSelect }: { period: Period; months: string[]; withYear: boolean; defaultIds: string[]; onSelect: (month: string) => void }) {
+  const setDetail = onSelect;
   const e = useEngine();
   const cats = e.data.categories;
   const [state, setState] = useState<{ ids: string[]; split: boolean; table: boolean; combined: boolean }>(() => {
@@ -364,7 +374,7 @@ function CategoryTrend({ period, months, withYear, defaultIds }: { period: Perio
           </div>
         ) : (
           combined ? (
-            <MonthBars months={months} withYear={withYear} mode="diverging" series={[{ key: 'sum', label: 'Tilbage eller for lidt', color: 'var(--type-income)', values: sum }]}
+            <MonthBars onSelect={(i) => setDetail(months[i])} months={months} withYear={withYear} mode="diverging" series={[{ key: 'sum', label: 'Tilbage eller for lidt', color: 'var(--type-income)', values: sum }]}
               tooltip={(i) => (
                 <>
                   {series.map((x) => <div key={x.key} className="viz-tip-row"><span><i style={{ background: x.color }} />{x.label}</span><b>{sgn(x.values[i])}</b></div>)}
@@ -373,7 +383,7 @@ function CategoryTrend({ period, months, withYear, defaultIds }: { period: Perio
                 </>
               )} />
           ) : (
-          <MonthBars months={months} withYear={withYear} mode="grouped" series={series}
+          <MonthBars onSelect={(i) => setDetail(months[i])} months={months} withYear={withYear} mode="grouped" series={series}
             tooltip={(i) => (
               <>
                 {series.map((x) => <div key={x.key} className="viz-tip-row"><span><i style={{ background: x.color }} />{x.label}</span><b>{sgn(x.values[i])}</b></div>)}
