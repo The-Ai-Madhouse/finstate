@@ -59,7 +59,7 @@ export function App() {
       <NavCallout />
       <UndoLayer />
       <nav className="nav" aria-label="Hovedmenu">
-        <div className="brand"><span className="brand-mark" aria-hidden>◐</span>Finstate <small>lokalt & privat</small></div>
+        <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate <small>lokalt & privat</small></div>
         <StatementSwitcher />
         <NavItem id="overview" label="Overblik" icon={<span className="step">⌂</span>} />
 

@@ -166,7 +166,9 @@ a { color: var(--accent); }
 .nav { background: var(--page); padding: 20px 14px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
 .brand { font-weight: 800; font-size: 19px; letter-spacing: -0.02em; padding: 2px 12px 16px; display: flex; gap: 10px; align-items: center; color: var(--ink); }
 .brand small { font-weight: 500; color: var(--muted); font-size: 11px; letter-spacing: 0; }
-.brand-mark { width: 30px; height: 30px; border-radius: 10px; background: var(--brand); color: var(--brand-glow); display: inline-grid; place-items: center; font-size: 19px; line-height: 1; flex: none; }
+.brand-mark { width: 30px; height: 30px; border-radius: 9px; background: var(--brand); color: var(--brand-ink); display: inline-flex; align-items: baseline; justify-content: center; padding-top: 6px; box-sizing: border-box; font-size: 14px; font-weight: 800; letter-spacing: -0.06em; line-height: 1; flex: none; }
+/* Finstates mærke "fs." – samme som app-ikonet: creme bogstaver og en grøn prik */
+.brand-mark i { width: 4px; height: 4px; border-radius: 50%; background: var(--brand-glow); margin-left: 1px; align-self: flex-end; margin-bottom: 10px; }
 .nav button { all: unset; box-sizing: border-box; cursor: pointer; padding: 9px 14px; border-radius: 999px; color: var(--ink-2); display: flex; gap: 11px; align-items: center; font-weight: 550; transition: background 0.2s var(--ease), color 0.2s var(--ease); }
 .nav button:hover { background: var(--surface-2); color: var(--ink); }
 .nav button.active { background: var(--brand); color: var(--brand-ink); font-weight: 650; box-shadow: var(--shadow); }

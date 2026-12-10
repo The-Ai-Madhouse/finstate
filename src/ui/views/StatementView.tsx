@@ -15,7 +15,7 @@ import { TX_TYPE_LABEL } from '../../domain/types';
 import { download, useEngine, usePeriod } from '../../store/actions';
 import { useData, useStore } from '../../store/store';
 import { BarCompare } from '../components/charts';
-import { SourcesDialog } from '../components/SourcesDialog';
+import { BalanceSourcesDialog, SourcesDialog } from '../components/SourcesDialog';
 import { Insights } from '../components/Insights';
 import { AmountInput, internalTargetName, Money, ResultParts, SearchCombo } from '../components/common';
 
@@ -281,8 +281,14 @@ function BalanceColumns({ s }: { s: Statement }) {
     const a = accounts.find((x) => `acc:${x.id}` === r.ref);
     return a ? typeName(accountTypes, a) : 'Andet';
   };
+  // Klik på et beløb: hvad består posten af (primo, bevægelser, ultimo) – og hvad går ikke op.
+  const [sources, setSources] = useState<{ ref: string; label: string; side: 'asset' | 'liability' }>();
+  const link = (r: BsRow, sd: 'asset' | 'liability', node: React.ReactNode, title: string) => (
+    <button className="amount-link" title={title} onClick={() => setSources({ ref: r.ref, label: r.label, side: sd })}>{node}</button>
+  );
   return (
     <div className="fs-bal">
+      {sources && <BalanceSourcesDialog refKey={sources.ref} label={sources.label} side={sources.side} period={s.period} onClose={() => setSources(undefined)} />}
       {(['asset', 'liability'] as const).map((sd) => {
         const sign = sd === 'asset' ? 1 : -1;
         const rows = s.rows.filter((r) => r.side === sd && (r.open || r.close || r.kind === 'bank' || r.kind === 'valuation' || r.kind === 'tracked'));
@@ -300,8 +306,8 @@ function BalanceColumns({ s }: { s: Statement }) {
                   ...rows.filter((r) => groupOf(r) === g).map((r) => (
                     <tr key={r.ref} className="sub">
                       <td>{r.label}{noteOf(r) && <div className="small muted">{noteOf(r)}</div>}</td>
-                      <td className="num"><Money precise v={r.close * sign} /></td>
-                      <td className="num ink2"><Money precise v={(r.close - r.open) * sign} signed colored inverted={sd === 'liability'} />{r.kind === 'valuation' && <ResultParts parts={valuationResultInPeriod(e.data, e.ledger, s.period, r.ref.slice(4))} categories={e.data.categories} />}</td>
+                      <td className="num">{link(r, sd, <Money precise v={r.close * sign} />, 'Se hvordan beløbet er kommet frem')}</td>
+                      <td className="num ink2">{link(r, sd, <Money precise v={(r.close - r.open) * sign} signed colored inverted={sd === 'liability'} />, 'Se bevægelserne i perioden')}{r.kind === 'valuation' && <ResultParts parts={valuationResultInPeriod(e.data, e.ledger, s.period, r.ref.slice(4))} categories={e.data.categories} />}</td>
                     </tr>
                   )),
                 ])}
