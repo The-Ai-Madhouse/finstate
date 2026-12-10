@@ -1130,3 +1130,11 @@ li.bud-row { cursor: default; }
 .trend-controls { gap: 8px; margin: 6px 0 10px; }
 .trend-controls .combo { min-width: 240px; }
 .trend .viz-table td.pos { color: var(--pos); }
+.trend-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 4px 0 10px; }
+.trend-stats > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.trend-stats > div span { font-size: 12px; color: var(--ink-2); }
+.trend-stats > div b { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+.trend-stats > div.ok { background: var(--mint); color: var(--pastel-ink); }
+.trend-stats > div.bad { background: var(--blush); color: var(--pastel-ink); }
+.trend-stats > div.ok span, .trend-stats > div.bad span { color: inherit; opacity: 0.85; }
+.trend .viz-table td.neg { color: var(--neg); }

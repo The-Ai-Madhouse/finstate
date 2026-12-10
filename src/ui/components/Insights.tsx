@@ -264,9 +264,9 @@ const sgn = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${kr(Math.abs(v))
 function CategoryTrend({ period, months, withYear, defaultIds }: { period: Period; months: string[]; withYear: boolean; defaultIds: string[] }) {
   const e = useEngine();
   const cats = e.data.categories;
-  const [state, setState] = useState<{ ids: string[]; split: boolean; table: boolean }>(() => {
-    try { const v = JSON.parse(localStorage.getItem(TREND_KEY) ?? ''); if (Array.isArray(v.ids)) return { table: false, split: false, ...v }; } catch { /* intet gemt */ }
-    return { ids: defaultIds, split: false, table: false };
+  const [state, setState] = useState<{ ids: string[]; split: boolean; table: boolean; combined: boolean }>(() => {
+    try { const v = JSON.parse(localStorage.getItem(TREND_KEY) ?? ''); if (Array.isArray(v.ids)) return { table: false, split: false, combined: false, ...v }; } catch { /* intet gemt */ }
+    return { ids: defaultIds, split: false, table: false, combined: false };
   });
   const set = (patch: Partial<typeof state>) => setState((s) => {
     const n = { ...s, ...patch };
@@ -287,11 +287,23 @@ function CategoryTrend({ period, months, withYear, defaultIds }: { period: Perio
   const sum = months.map((_, i) => series.reduce((s, x) => s + x.values[i], 0));
   const total = sum.reduce((a, b) => a + b, 0);
   const n = Math.max(1, months.length);
+  // Lagt sammen: hvad der er tilbage (+) eller for lidt (−) hver måned – og hvad det løber op i hen over perioden.
+  const combined = state.combined;
+  const cum = sum.reduce<number[]>((acc, v) => [...acc, (acc[acc.length - 1] ?? 0) + v], []);
+  const plusMonths = sum.filter((v) => v > 0).length;
+  const worst = sum.reduce((w, v, i) => (v < sum[w] ? i : w), 0);
+  const leftWord = (v: number) => (v >= 0 ? 'tilbage' : 'for lidt');
 
   return (
     <div className="trend">
       <div className="row" style={{ alignItems: 'baseline' }}>
         <h3 className="viz-title grow">Følg kategorier måned for måned</h3>
+        {ids.length > 0 && (
+          <div className="seg" role="radiogroup" aria-label="Visning">
+            <button role="radio" aria-checked={!combined} className={!combined ? 'on plain' : ''} onClick={() => set({ combined: false })}>Hver for sig</button>
+            <button role="radio" aria-checked={combined} className={combined ? 'on plain' : ''} onClick={() => set({ combined: true })} title="Læg kategorierne sammen – fx indtægter og udgifter – og se, hvad der er tilbage eller for lidt hver måned">Lagt sammen</button>
+          </div>
+        )}
         {ids.length > 0 && <button className="btn sm ghost" onClick={() => set({ table: !state.table })}>{state.table ? 'Vis som graf' : 'Vis som tabel'}</button>}
       </div>
       <div className="row trend-controls">
@@ -308,12 +320,26 @@ function CategoryTrend({ period, months, withYear, defaultIds }: { period: Perio
       </div>
 
       {!ids.length ? (
-        <p className="small muted">Vælg en eller flere kategorier – fx Dagligvarer og Spisesteder – og se, hvor meget plus eller minus de giver hver måned.</p>
+        <p className="small muted">Vælg en eller flere kategorier – fx Dagligvarer og Spisesteder – og se, hvor meget plus eller minus de giver hver måned.
+          Vælg "Lagt sammen" med fx din løn og dine faste udgifter for at se, hvad der er tilbage at spare op hver måned.</p>
       ) : (<>
-        <div className="viz-legend">
-          {series.map((x) => <span key={x.key}><i style={{ background: x.color }} />{x.label}</span>)}
-          <span className="muted">I alt {sgn(total)} · i snit {sgn(Math.round(total / n))}/md.</span>
-        </div>
+        {combined ? (<>
+          <div className="trend-stats">
+            <div className={total >= 0 ? 'ok' : 'bad'}><span>{total >= 0 ? 'Tilbage i alt' : 'For lidt i alt'}</span><b className="num">{sgn(total)}</b></div>
+            <div><span>I snit pr. måned</span><b className="num">{sgn(Math.round(total / n))}</b></div>
+            <div><span>Måneder med noget tilbage</span><b className="num">{plusMonths} af {months.length}</b></div>
+            <div><span>{sum[worst] >= 0 ? 'Mindst tilbage' : 'Sværeste måned'}</span><b className="num">{mLabel(months[worst], withYear)} {sgn(sum[worst])}</b></div>
+          </div>
+          <div className="viz-legend">
+            <span><i style={{ background: 'var(--type-income)' }} />Tilbage</span><span><i style={{ background: 'var(--type-expense)' }} />For lidt</span>
+            <span className="muted">{series.map((x) => x.label).join(' + ')}</span>
+          </div>
+        </>) : (
+          <div className="viz-legend">
+            {series.map((x) => <span key={x.key}><i style={{ background: x.color }} />{x.label}</span>)}
+            <span className="muted">I alt {sgn(total)} · i snit {sgn(Math.round(total / n))}/md.</span>
+          </div>
+        )}
         {state.table ? (
           <div className="table-wrap">
             <table className="small viz-table">
@@ -327,13 +353,26 @@ function CategoryTrend({ period, months, withYear, defaultIds }: { period: Perio
                       <td className="num"><b>{sgn(t).replace(' kr', '')}</b></td><td className="num">{sgn(Math.round(t / n)).replace(' kr', '')}</td></tr>
                   );
                 })}
-                {series.length > 1 && (
-                  <tr className="sum"><td>I alt</td>{sum.map((v, i) => <td key={i} className="num">{v ? sgn(v).replace(' kr', '') : '–'}</td>)}<td className="num"><b>{sgn(total).replace(' kr', '')}</b></td><td className="num">{sgn(Math.round(total / n)).replace(' kr', '')}</td></tr>
+                {(series.length > 1 || combined) && (
+                  <tr className="sum"><td>{combined ? 'Tilbage / for lidt' : 'I alt'}</td>{sum.map((v, i) => <td key={i} className={`num ${combined ? (v >= 0 ? 'pos' : 'neg') : ''}`}>{v ? sgn(v).replace(' kr', '') : '–'}</td>)}<td className="num"><b>{sgn(total).replace(' kr', '')}</b></td><td className="num">{sgn(Math.round(total / n)).replace(' kr', '')}</td></tr>
+                )}
+                {combined && (
+                  <tr><td className="ink2">Hidtil i perioden</td>{cum.map((v, i) => <td key={i} className={`num ${v >= 0 ? 'pos' : 'neg'}`}>{sgn(v).replace(' kr', '')}</td>)}<td /><td /></tr>
                 )}
               </tbody>
             </table>
           </div>
         ) : (
+          combined ? (
+            <MonthBars months={months} withYear={withYear} mode="diverging" series={[{ key: 'sum', label: 'Tilbage eller for lidt', color: 'var(--type-income)', values: sum }]}
+              tooltip={(i) => (
+                <>
+                  {series.map((x) => <div key={x.key} className="viz-tip-row"><span><i style={{ background: x.color }} />{x.label}</span><b>{sgn(x.values[i])}</b></div>)}
+                  <div className="viz-tip-row sep"><span>{sum[i] >= 0 ? 'Tilbage' : 'For lidt'}</span><b>{sgn(sum[i])}</b></div>
+                  <div className="viz-tip-row muted"><span>Hidtil i perioden</span><span>{sgn(cum[i])} {leftWord(cum[i])}</span></div>
+                </>
+              )} />
+          ) : (
           <MonthBars months={months} withYear={withYear} mode="grouped" series={series}
             tooltip={(i) => (
               <>
@@ -341,6 +380,7 @@ function CategoryTrend({ period, months, withYear, defaultIds }: { period: Perio
                 {series.length > 1 && <div className="viz-tip-row sep"><span>I alt</span><b>{sgn(sum[i])}</b></div>}
               </>
             )} />
+          )
         )}
       </>)}
     </div>
