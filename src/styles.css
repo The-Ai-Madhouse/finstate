@@ -894,9 +894,9 @@ tr.settle-carried td { color: var(--ink-2); }
 .settle-posts td.settle-actions .btn { margin-left: 4px; }
 
 /* Indsigter nederst i regnskabet (farver: valideret kategorisk palet, lys og mørk) */
-.viz-root { --series-1: #1f6b45; --series-2: #e0a01a; --series-3: #e46f8f; --series-4: #3c8fd6; --series-5: #7a62e0; --series-other: #b4ae99; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .viz-root { --series-1: #3987e5; --series-2: #c98500; --series-3: #d55181; --series-4: #008300; --series-5: #9085e9; --series-other: #6b6a63; } }
-:root[data-theme="dark"] .viz-root { --series-1: #3987e5; --series-2: #c98500; --series-3: #d55181; --series-4: #008300; --series-5: #9085e9; --series-other: #6b6a63; }
+.viz-root { --series-1: #1f6b45; --series-2: #e0a01a; --series-3: #e46f8f; --series-4: #3c8fd6; --series-5: #7a62e0; --series-6: #2aa79b; --series-other: #b4ae99; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .viz-root { --series-1: #3987e5; --series-2: #c98500; --series-3: #d55181; --series-4: #008300; --series-5: #9085e9; --series-6: #35b8aa; --series-other: #6b6a63; } }
+:root[data-theme="dark"] .viz-root { --series-1: #3987e5; --series-2: #c98500; --series-3: #d55181; --series-4: #008300; --series-5: #9085e9; --series-6: #35b8aa; --series-other: #6b6a63; }
 .viz-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
 .viz-tile { border: 0; border-radius: 18px; padding: 14px 16px; background: var(--surface-2); min-width: 0; }
 .viz-tile-v { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin: 2px 0; }
@@ -1124,3 +1124,9 @@ li.bud-row { cursor: default; }
 .goal-preview { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--butter); color: var(--pastel-ink); font-size: 13.5px; }
 @media (max-width: 560px) { .goal-form { grid-template-columns: 1fr; } .goal-grid { grid-template-columns: 1fr; } }
 .goal-form .amount-wrap { display: block; } .goal-form .amount-wrap input, .goal-cost .amount-wrap input { width: 100%; padding-right: 30px; }
+
+/* Indsigt: følg kategorier måned for måned */
+.trend { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.trend-controls { gap: 8px; margin: 6px 0 10px; }
+.trend-controls .combo { min-width: 240px; }
+.trend .viz-table td.pos { color: var(--pos); }

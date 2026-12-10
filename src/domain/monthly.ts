@@ -2,7 +2,7 @@
  * Periodens økonomi måned for måned – til indsigterne nederst i regnskabet:
  * indtægter, udgifter, resultat, nettoformue og udgifter pr. hovedkategori.
  */
-import { ancestors } from './categories';
+import { ancestors, descendants } from './categories';
 import { balancesAt, isBalanceRef, type Ledger } from './ledger';
 import { addDays } from './util';
 import { elapsedEnd } from './periods';
@@ -97,4 +97,44 @@ export function biggestExpense(txs: Tx[], p: Pick<Period, 'start' | 'end'>, isEx
   let best: Tx | undefined;
   for (const t of txs) if (t.date >= p.start && t.date <= p.end && t.amount < 0 && isExpense(t) && (!best || t.amount < best.amount)) best = t;
   return best;
+}
+
+// ------------------------------------------------------------------ følg kategorier måned for måned
+
+export interface TrendSeries {
+  /** Kategoriens id – eller "<id>:own" for det, der står direkte på en overkategori (uden underkategori), når den er delt op. */
+  id: string;
+  label: string;
+  /** Pr. måned: + = penge ind (indtægt/refusion), − = penge ud (udgift). */
+  values: number[];
+  total: number;
+}
+
+/**
+ * Valgte kategorier måned for måned – med underkategorier lagt sammen, eller (split) én serie pr. underkategori
+ * (hver med sine egne underkategorier lagt sammen) plus det, der står direkte på overkategorien.
+ */
+export function categoryTrend(categories: Category[], ledger: Ledger, p: Pick<Period, 'start' | 'end'>, ids: string[], split: boolean, today?: string): { months: string[]; series: TrendSeries[] } {
+  const months = monthsOf(p, today);
+  const idx = new Map(months.map((m, i) => [m, i]));
+  // ancestors() giver kæden fra hovedkategorien og ned til og med kategorien selv: "Bolig › El & varme".
+  const path = (id: string) => ancestors(categories, id).map((c) => c.name).join(' › ') || id;
+  // Hvilke kategori-id'er tæller med i hver serie.
+  const groups: { id: string; label: string; cats: Set<string> }[] = [];
+  for (const id of ids) {
+    const kids = categories.filter((c) => c.parentId === id);
+    if (!split || !kids.length) { groups.push({ id, label: path(id), cats: new Set(descendants(categories, id)) }); continue; }
+    groups.push({ id: `${id}:own`, label: `${path(id)} (uden underkategori)`, cats: new Set([id]) });
+    for (const k of kids) groups.push({ id: k.id, label: path(k.id), cats: new Set(descendants(categories, k.id)) });
+  }
+  const series = groups.map((g) => ({ id: g.id, label: g.label, values: months.map(() => 0), total: 0 }));
+  for (const x of ledger.postings) {
+    if (x.date < p.start || x.date > p.end || !x.ref.startsWith('cat:')) continue;
+    const i = idx.get(x.date.slice(0, 7));
+    if (i === undefined) continue;
+    const c = x.ref.slice(4);
+    groups.forEach((g, j) => { if (g.cats.has(c)) { series[j].values[i] += x.amount; series[j].total += x.amount; } });
+  }
+  // Delt op: underkategorier (og "direkte") uden bevægelser i perioden vises ikke. En valgt kategori vises altid.
+  return { months, series: series.filter((s) => ids.includes(s.id) || s.values.some((v) => v !== 0)) };
 }

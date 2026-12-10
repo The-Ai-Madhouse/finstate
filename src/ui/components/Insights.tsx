@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { categoryPath } from '../../domain/categories';
 import { dateShort, kr } from '../../domain/format';
-import { biggestExpense, monthlyRows, topExpenseCategories, type MonthRow } from '../../domain/monthly';
+import { biggestExpense, categoryTrend, monthlyRows, topExpenseCategories, type MonthRow } from '../../domain/monthly';
+import { CategoryCombo } from './common';
 import type { Period } from '../../domain/types';
 import { elapsedEnd } from '../../domain/periods';
 import { useEngine } from '../../store/actions';
@@ -37,7 +38,8 @@ function MonthBars({ months, series, mode, withYear, tooltip }: {
   const totals = months.map((_, i) => series.reduce((s, x) => s + Math.max(0, x.values[i]), 0));
   const all = series.flatMap((s) => s.values);
   const max = mode === 'stacked' ? Math.max(0, ...totals) : Math.max(0, ...all);
-  const min = mode === 'diverging' ? Math.min(0, ...all) : 0;
+  // Søjler side om side og op/ned kan gå under 0 (fx en kategori med både udgifter og refusioner).
+  const min = mode === 'stacked' ? 0 : Math.min(0, ...all);
   const tk = ticks(min, max);
   const y0 = tk[0], y1 = tk[tk.length - 1];
   const iw = W - PAD.l - PAD.r, ih = H - PAD.t - PAD.b;
@@ -245,6 +247,102 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
           )}
         </div>
       </div>
+      <CategoryTrend period={period} months={months} withYear={withYear} defaultIds={top.filter((id) => id !== 'uncat').slice(0, 1)} />
     </section>
+  );
+}
+
+const TREND_KEY = 'finstate:ui:trend';
+const MAX_SERIES = 6;
+const TREND_COLORS = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)', 'var(--series-6)'];
+const sgn = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${kr(Math.abs(v))}`;
+
+/**
+ * Følg en eller flere kategorier måned for måned: + = penge ind, − = penge ud. Underkategorierne kan vises hver for sig.
+ * Valget huskes i browseren.
+ */
+function CategoryTrend({ period, months, withYear, defaultIds }: { period: Period; months: string[]; withYear: boolean; defaultIds: string[] }) {
+  const e = useEngine();
+  const cats = e.data.categories;
+  const [state, setState] = useState<{ ids: string[]; split: boolean; table: boolean }>(() => {
+    try { const v = JSON.parse(localStorage.getItem(TREND_KEY) ?? ''); if (Array.isArray(v.ids)) return { table: false, split: false, ...v }; } catch { /* intet gemt */ }
+    return { ids: defaultIds, split: false, table: false };
+  });
+  const set = (patch: Partial<typeof state>) => setState((s) => {
+    const n = { ...s, ...patch };
+    try { localStorage.setItem(TREND_KEY, JSON.stringify(n)); } catch { /* ok */ }
+    return n;
+  });
+  const ids = state.ids.filter((id) => cats.some((c) => c.id === id));
+  const hasKids = ids.some((id) => cats.some((c) => c.parentId === id));
+  const all = useMemo(() => categoryTrend(cats, e.ledger, period, ids, state.split).series, [cats, e.ledger, period, ids.join(','), state.split]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Mange serier (fx en kategori med mange underkategorier): de største hver for sig, resten som "Øvrige".
+  const sorted = all.length > MAX_SERIES ? [...all].sort((a, b) => Math.abs(b.total) - Math.abs(a.total)) : all;
+  const head = sorted.slice(0, all.length > MAX_SERIES ? MAX_SERIES - 1 : MAX_SERIES);
+  const rest = sorted.slice(head.length);
+  const series: Series[] = [
+    ...head.map((x, i) => ({ key: x.id, label: x.label, color: TREND_COLORS[i], values: x.values })),
+    ...(rest.length ? [{ key: 'rest', label: `Øvrige (${rest.length})`, color: 'var(--series-other)', values: months.map((_, i) => rest.reduce((s, x) => s + x.values[i], 0)) }] : []),
+  ];
+  const sum = months.map((_, i) => series.reduce((s, x) => s + x.values[i], 0));
+  const total = sum.reduce((a, b) => a + b, 0);
+  const n = Math.max(1, months.length);
+
+  return (
+    <div className="trend">
+      <div className="row" style={{ alignItems: 'baseline' }}>
+        <h3 className="viz-title grow">Følg kategorier måned for måned</h3>
+        {ids.length > 0 && <button className="btn sm ghost" onClick={() => set({ table: !state.table })}>{state.table ? 'Vis som graf' : 'Vis som tabel'}</button>}
+      </div>
+      <div className="row trend-controls">
+        {ids.map((id) => (
+          <span key={id} className="link-chip">{categoryPath(cats, id)}<button aria-label={`Fjern ${categoryPath(cats, id)}`} onClick={() => set({ ids: ids.filter((x) => x !== id) })}>✕</button></span>
+        ))}
+        <CategoryCombo className="sm" value={undefined} onChange={(id) => { if (id && !ids.includes(id)) set({ ids: [...ids, id] }); }}
+          placeholder={ids.length ? '＋ Tilføj kategori …' : 'Vælg en kategori …'} ariaLabel="Tilføj kategori at følge" />
+        {hasKids && (
+          <label className="row small" style={{ gap: 6 }}>
+            <input type="checkbox" checked={state.split} onChange={(ev) => set({ split: ev.target.checked })} /> Vis underkategorier hver for sig
+          </label>
+        )}
+      </div>
+
+      {!ids.length ? (
+        <p className="small muted">Vælg en eller flere kategorier – fx Dagligvarer og Spisesteder – og se, hvor meget plus eller minus de giver hver måned.</p>
+      ) : (<>
+        <div className="viz-legend">
+          {series.map((x) => <span key={x.key}><i style={{ background: x.color }} />{x.label}</span>)}
+          <span className="muted">I alt {sgn(total)} · i snit {sgn(Math.round(total / n))}/md.</span>
+        </div>
+        {state.table ? (
+          <div className="table-wrap">
+            <table className="small viz-table">
+              <thead><tr><th>Kategori</th>{months.map((m) => <th key={m} className="num">{mLabel(m, withYear)}</th>)}<th className="num">I alt</th><th className="num">Gns./md.</th></tr></thead>
+              <tbody>
+                {series.map((x) => {
+                  const t = x.values.reduce((a, b) => a + b, 0);
+                  return (
+                    <tr key={x.key}><td><i className="viz-swatch" style={{ background: x.color }} />{x.label}</td>
+                      {x.values.map((v, i) => <td key={i} className={`num ${v > 0 ? 'pos' : ''}`}>{v ? sgn(v).replace(' kr', '') : '–'}</td>)}
+                      <td className="num"><b>{sgn(t).replace(' kr', '')}</b></td><td className="num">{sgn(Math.round(t / n)).replace(' kr', '')}</td></tr>
+                  );
+                })}
+                {series.length > 1 && (
+                  <tr className="sum"><td>I alt</td>{sum.map((v, i) => <td key={i} className="num">{v ? sgn(v).replace(' kr', '') : '–'}</td>)}<td className="num"><b>{sgn(total).replace(' kr', '')}</b></td><td className="num">{sgn(Math.round(total / n)).replace(' kr', '')}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <MonthBars months={months} withYear={withYear} mode="grouped" series={series}
+            tooltip={(i) => (
+              <>
+                {series.map((x) => <div key={x.key} className="viz-tip-row"><span><i style={{ background: x.color }} />{x.label}</span><b>{sgn(x.values[i])}</b></div>)}
+                {series.length > 1 && <div className="viz-tip-row sep"><span>I alt</span><b>{sgn(sum[i])}</b></div>}
+              </>
+            )} />
+        )}
+      </>)}
+    </div>
   );
 }
