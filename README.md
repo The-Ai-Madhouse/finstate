@@ -40,6 +40,12 @@ npm test         # tests af regnskabsmotoren
 > usynligt i baggrunden på din egen computer (127.0.0.1, intet login) og åbner den i sit eget vindue i Chrome, Edge eller
 > Brave (ellers i din standardbrowser). Data ligger krypteret i `~/Documents/Finstate` – samme mappe som `npm start`.
 > Afslut via Dock (højreklik → Afslut). Kræver Node 22 på Mac'en.
+> **Lås med Touch ID:** Finstate åbnes kun, når du har godkendt med Touch ID (eller din Mac-adgangskode) – ligesom andre apps –
+> og låses igen efter 15 minutter uden aktivitet (eller med *🔒 Lås* øverst). Så længe den er låst, kan hverken en anden fane
+> eller et andet program hente dine data fra Finstate. Touch ID kræver Xcodes kommandolinjeværktøjer (`xcode-select --install`);
+> uden dem spørger Finstate om Mac-adgangskoden. Andet antal minutter: skriv tallet i
+> `~/Library/Application Support/Finstate/lock-minutes`. Slå låsen fra: lav filen `no-lock` samme sted. Slå også **FileVault**
+> til, så dine data er krypteret, hvis Mac'en bliver stjålet.
 > **Opdatering:** dobbeltklik på **Opdater Finstate** (ligger ved siden af Finstate) – den henter den nyeste version
 > (`git pull`), installerer nye pakker, hvis der er nogen, bygger og genstarter Finstate. Uden terminal; en besked viser,
 > hvad der er nyt. Har du ændret i projektet selv, opdaterer den ikke (så intet går tabt). I terminalen: `npm run mac:update`.

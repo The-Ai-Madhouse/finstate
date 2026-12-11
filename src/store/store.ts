@@ -31,6 +31,8 @@ interface State {
   saveStatus: SaveStatus;
   /** Login udløbet/logget ud – vis login igen. */
   authLost?: boolean;
+  /** Mac-appens applås: låst (Touch ID / Mac-adgangskode for at låse op). Ændringer gemmes, når der er låst op igen. */
+  appLocked?: boolean;
   /** Kategorisér: søgning og filtre huskes, når man går væk og kommer tilbage. */
   ledgerFilter: LedgerFilter;
   setLedgerFilter: (patch: Partial<LedgerFilter>) => void;
@@ -100,7 +102,9 @@ const setStatus = (patch: Partial<SaveStatus>) => {
 };
 
 /** Login er udløbet (eller logget ud et andet sted): vis login igen – data bliver liggende til bagefter. */
-const lost = () => useStore.setState({ authLost: true });
+const lost = (appLocked = false) => useStore.setState(appLocked ? { appLocked: true } : { authLost: true });
+/** Svarede serveren "låst" (applåsen) i stedet for "ikke logget ind"? */
+const isAppLocked = async (r: Response) => ((await r.clone().json().catch(() => ({}))) as { appLocked?: boolean }).appLocked === true;
 
 /** Kun én gemning ad gangen – så en ældre gemning aldrig kan lande efter en nyere. */
 let inFlight = false;
@@ -117,7 +121,7 @@ async function putFile(text: string) {
     }
     const r = await fetch('/api/data', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
     // Gem altid den NYESTE tilstand igen (lastWritten) – aldrig den, der fejlede, hvis der er kommet nyere ændringer.
-    if (r.status === 401) { pending = lastWritten ?? text; if (timer) clearTimeout(timer); timer = undefined; lost(); return; }
+    if (r.status === 401) { pending = lastWritten ?? text; if (timer) clearTimeout(timer); timer = undefined; lost(await isAppLocked(r)); return; }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
     setStatus({ mode: 'file', savedAt: new Date().toISOString(), error: undefined });
   } catch (e) {
@@ -129,7 +133,7 @@ async function putFile(text: string) {
   } finally {
     inFlight = false;
     // Kom der ændringer, mens vi gemte, så gem dem nu (medmindre en genforsøg/debounce allerede venter).
-    if (pending !== undefined && !timer && !useStore.getState().authLost) flushSave();
+    if (pending !== undefined && !timer && !useStore.getState().authLost && !useStore.getState().appLocked) flushSave();
   }
 }
 
@@ -166,7 +170,7 @@ const fileStorage: StateStorage = {
       return client.read();
     }
     const info = await fetch('/api/storage', { cache: 'no-store' });
-    if (info.status === 401) { lost(); throw new Error('Ikke logget ind'); }
+    if (info.status === 401) { const locked = await isAppLocked(info); lost(locked); throw new Error(locked ? 'Finstate er låst' : 'Ikke logget ind'); }
     if (!info.ok) throw new Error((await info.json().catch(() => ({}))).error ?? `HTTP ${info.status}`);
     const meta = (await info.json()) as { dir: string; exists: boolean; savedAt?: string; local?: boolean };
     setStatus({ mode: 'file', dir: meta.dir, savedAt: meta.savedAt, error: undefined, local: !!meta.local });

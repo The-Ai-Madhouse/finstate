@@ -22,6 +22,7 @@ import type { Plugin } from 'vite';
 import { Auth, AuthError, SESSION_DAYS } from './auth.ts';
 import { newDataKey, open, otpauthUri, seal } from './crypto.ts';
 import { BankError, EnableBanking, parseKey, toBankTxs, type BankConfig } from './bank.ts';
+import { APP_COOKIE, AppLock } from './applock.ts';
 
 const MAX_BODY = 200 * 1024 * 1024;
 const COOKIE = 'finstate_session';
@@ -152,6 +153,8 @@ export interface HandlerOptions {
    * (et navn fra FINSTATE_ALLOWED_HOSTS kræver altid login).
    */
   requireLogin?: boolean;
+  /** Applås (Mac-appen: Touch ID / Mac-adgangskode). Standard: fra miljøet (FINSTATE_APP_LOCK). */
+  appLock?: AppLock;
 }
 
 /** FINSTATE_LOGIN=on|off overstyrer standarden. */
@@ -163,12 +166,42 @@ export function loginRequired(fallback: boolean): boolean {
 export function handler(root: string, opts: HandlerOptions = {}) {
   const requireLogin = opts.requireLogin ?? true;
   const auths = new Map<string, Auth>();
+  const appLock = opts.appLock ?? new AppLock();
   // Bank-login i gang: state → (når banken har sendt brugeren tilbage) koden. Kun i hukommelsen, højst 15 minutter.
   const bankPending = new Map<string, { at: number; code?: string; error?: string }>();
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (!url.pathname.startsWith('/api/')) return next();
     if (!allowed(req)) return send(res, 403, { error: 'Kun Finstate selv har adgang.' });
+
+    // ---------------- Applås (Mac-appen): kun vinduer, der er låst op med Touch ID / Mac-adgangskode
+    const appId = cookie(req, APP_COOKIE);
+    if (url.pathname === '/api/app/ping' && req.method === 'GET') {
+      return send(res, 200, { lock: appLock.enabled, unlocked: !appLock.enabled || appLock.touch(appId), anyUnlocked: appLock.enabled && appLock.anyUnlocked(), idleMinutes: appLock.idleMs / 60_000 });
+    }
+    if (appLock.enabled) {
+      if (url.pathname === '/api/app/grant' && req.method === 'POST') {
+        const { code } = JSON.parse(await readBody(req) || '{}') as { code?: string };
+        const h = req.headers['x-finstate-launcher'];
+        return appLock.grant(Array.isArray(h) ? h[0] : h, String(code ?? '')) ? send(res, 200, { ok: true }) : send(res, 403, { error: 'Nej.' });
+      }
+      if (url.pathname === '/api/app/unlock' && req.method === 'GET') {
+        const id = appLock.redeem(url.searchParams.get('code'));
+        res.statusCode = 302;
+        if (id) res.setHeader('Set-Cookie', `${APP_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict`);
+        res.setHeader('Location', id ? '/' : '/?locked=1');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.end();
+      }
+      if (url.pathname === '/api/app/lock' && req.method === 'POST') {
+        appLock.lock(appId);
+        return send(res, 200, { ok: true }, { 'Set-Cookie': `${APP_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` });
+      }
+      // Banken sender dig tilbage hertil efter bank-login – den gemmer kun en kode (se nedenfor), ingen data.
+      if (url.pathname !== '/api/bank/callback' && !appLock.touch(appId)) {
+        return send(res, 401, { appLocked: true, error: 'Finstate er låst – åbn Finstate fra Dock og godkend med Touch ID eller din adgangskode.' });
+      }
+    }
     let dir: string;
     try { dir = storageDir(root); } catch (e) { return send(res, 500, { error: (e as Error).message }); }
     await mkdir(dir, { recursive: true, mode: 0o700 });

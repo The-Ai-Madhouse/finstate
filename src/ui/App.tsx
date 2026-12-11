@@ -7,6 +7,7 @@ import { useEngine, usePeriod } from '../store/actions';
 import { useStore, type View } from '../store/store';
 import { VERSION_DETAILS, VERSION_LABEL } from '../version';
 import { DEMO } from '../demo';
+import { AppLockLayer, LockButton } from './components/AppLock';
 import { ViewHelp, nextStepOf, useGuide } from './components/Guide';
 import { BalanceView } from './views/BalanceView';
 import { ImportView } from './views/ImportView';
@@ -58,6 +59,7 @@ export function App() {
       <PairDialog />
       <NavCallout />
       <UndoLayer />
+      <AppLockLayer />
       <nav className="nav" aria-label="Hovedmenu">
         <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate {DEMO ? <small className="demo-tag" title="Fiktive data, der kun ligger i denne fane – intet gemmes">demo</small> : <small>lokalt & privat</small>}</div>
         <StatementSwitcher />
@@ -150,6 +152,7 @@ function TopBar() {
           : save.mode === 'file'
           ? <span className="chip user" title={`Krypteret (AES-256) i ${save.dir}/finstate.json${save.savedAt ? ` · senest gemt ${new Date(save.savedAt).toLocaleString('da-DK')}` : ''}`}>🔒 Krypteret og gemt</span>
           : save.mode === 'error' ? <span className="chip review" title={save.error}>⚠ Ikke gemt</span> : null}
+        <LockButton />
         <button className="btn sm" onClick={() => setView('versions')} title="Gem en version (milepæl), se ændringer siden – og gå tilbage">🕘 Versioner</button>
       </div>
       {storageError && <div className="banner error" style={{ margin: '12px 24px 0' }}>{storageError}</div>}

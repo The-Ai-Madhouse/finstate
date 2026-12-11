@@ -44,7 +44,7 @@ on run
 	try
 		do shell script quoted form of launcher & " start"
 	on error errMsg
-		display dialog "Finstate kunne ikke starte." & return & return & errMsg buttons {"OK"} default button 1 with icon stop with title "Finstate"
+		if errMsg is not "Annulleret" then display dialog "Finstate kunne ikke starte." & return & return & errMsg buttons {"OK"} default button 1 with icon stop with title "Finstate"
 		quit
 	end try
 end run
@@ -53,7 +53,7 @@ on reopen
 	try
 		do shell script quoted form of launcher & " open"
 	on error errMsg
-		display dialog errMsg buttons {"OK"} default button 1 with icon stop with title "Finstate"
+		if errMsg is not "Annulleret" then display dialog errMsg buttons {"OK"} default button 1 with icon stop with title "Finstate"
 	end try
 end reopen
 
@@ -99,6 +99,17 @@ finish_app() { # app png navn id
   touch "$app"
 }
 
+# Touch ID: et lille program, der spørger macOS (LocalAuthentication). Kræver Xcodes kommandolinjeværktøjer –
+# uden dem spørger Finstate om Mac-adgangskoden i en dialog i stedet.
+TOUCH="ikke bygget"
+if command -v swiftc >/dev/null 2>&1; then
+  mkdir -p "$STATE/bin"
+  if swiftc -O -o "$STATE/bin/Finstate" "$DIR/scripts/mac/unlock.swift" >/dev/null 2>&1; then
+    codesign --force --sign - "$STATE/bin/Finstate" >/dev/null 2>&1 || true
+    TOUCH="klar"
+  fi
+fi
+
 rm -rf "$APP" "$UPD"
 osacompile -s -o "$APP" "$TMP/Finstate.applescript"     # -s: bliver åben (ikon i Dock), stopper Finstate ved "Afslut"
 osacompile -o "$UPD" "$TMP/Opdater.applescript"
@@ -111,3 +122,8 @@ echo "✓ $UPD"
 echo "  Dobbeltklik på Finstate i $DEST – eller træk ikonet til Dock."
 echo "  Afslut via Dock (højreklik → Afslut). Log: ~/Library/Logs/Finstate.log"
 echo "  Ny version: dobbeltklik på \"Opdater Finstate\" (henter, bygger og genstarter)."
+if [ "$TOUCH" = klar ]; then
+  echo "  🔒 Finstate åbnes med Touch ID (eller din Mac-adgangskode) og låses efter 15 min. uden aktivitet."
+else
+  echo "  🔒 Finstate åbnes med din Mac-adgangskode. Vil du bruge Touch ID: kør 'xcode-select --install' og derefter 'npm run mac:app' igen."
+fi

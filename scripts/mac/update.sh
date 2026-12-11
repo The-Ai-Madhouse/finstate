@@ -50,7 +50,8 @@ if grep -q '^scripts/mac/' <<<"$changed" && [ "$(uname)" = "Darwin" ]; then
   FINSTATE_SKIP_BUILD=1 run bash "$DIR/scripts/mac/make-app.sh" "$APPDIR" || echo "(Mac-appen kunne ikke laves igen – kør 'npm run mac:app'.)" >&2
 fi
 
-[ "$was_running" = yes ] && "$LAUNCH" start >/dev/null
+# Kun serveren – vinduet låses op igen med Touch ID fra Dock.
+[ "$was_running" = yes ] && "$LAUNCH" server >/dev/null
 
 n="$(git rev-list --count "$old..$new")"
 if [ "$n" = 0 ]; then
