@@ -16,5 +16,5 @@ Udseendet er kraftigt inspireret af budgetappen Altid Hjem (creme, skovgrøn, pa
 
 ## Login
 
-Lokalt (`npm start`, 127.0.0.1) er der intet login; data er krypteret med nøglen i `local.key`. Login med adgangskode + 2FA
-kræves kun, når Finstate kører på netværket (`npm run serve`). Se `server/storage.ts`.
+Finstate kører kun på din egen computer (`npm start` eller Mac-appen, 127.0.0.1) uden login; data er krypteret med nøglen i
+`local.key`. Login med adgangskode + 2FA findes stadig til mapper, der har et login, og med `FINSTATE_LOGIN=on`. Se `server/storage.ts`.

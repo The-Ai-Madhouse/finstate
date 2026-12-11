@@ -83,7 +83,7 @@ const KEY = 'finstate:v1';
 /** Hvor gemmes der lige nu? file = krypteret i datafilen (via serveren); error = serveren kunne ikke gemme. */
 export interface SaveStatus {
   mode: 'loading' | 'file' | 'error'; dir?: string; savedAt?: string; error?: string; /** Kører lokalt uden login. */ local?: boolean;
-  /** Appen hentes fra en anden maskine (fx en Pi), men data ligger på denne computer: i en mappe eller i browseren. */
+  /** Demo: data ligger kun i hukommelsen i fanen (npm run demo). */
   client?: ClientKind;
 }
 
@@ -108,7 +108,7 @@ let inFlight = false;
 async function putFile(text: string) {
   inFlight = true;
   try {
-    // Data på denne computer: skriv direkte i mappen/browseren – intet sendes til serveren.
+    // Demo: data ligger kun i hukommelsen – intet sendes til serveren.
     const client = clientBackend();
     if (client) {
       await client.write(text);
@@ -125,9 +125,7 @@ async function putFile(text: string) {
     // Prøv igen om lidt – også selvom intet ændres i mellemtiden.
     if (timer) clearTimeout(timer);
     timer = setTimeout(flushSave, 5000);
-    setStatus({ mode: 'error', error: clientBackend()
-      ? `Kunne ikke gemme i ${clientBackend()!.label} (${(e as Error).message}). Prøver igen om lidt – luk ikke siden.`
-      : `Kunne ikke gemme (${(e as Error).message}). Kører serveren? Dine ændringer gemmes, så snart den svarer igen.` });
+    setStatus({ mode: 'error', error: `Kunne ikke gemme (${(e as Error).message}). Kører serveren? Dine ændringer gemmes, så snart den svarer igen.` });
   } finally {
     inFlight = false;
     // Kom der ændringer, mens vi gemte, så gem dem nu (medmindre en genforsøg/debounce allerede venter).
@@ -149,10 +147,6 @@ if (typeof window !== 'undefined') {
     if (pending !== undefined) navigator.sendBeacon('/api/data', new Blob([pending], { type: 'application/json' }));
     pending = undefined;
   });
-  // Data på denne computer: advar, hvis siden lukkes, før det sidste er gemt.
-  window.addEventListener('beforeunload', (ev) => {
-    if (clientBackend() && (pending !== undefined || inFlight)) { flushSave(); ev.preventDefault(); }
-  });
 }
 
 /** Ældre versioner gemte en ukrypteret kopi i browseren – flyttes til den krypterede fil og slettes her. */
@@ -168,12 +162,8 @@ const fileStorage: StateStorage = {
     const client = clientBackend();
     if (client) {
       setStatus({ mode: 'file', dir: client.label, error: undefined, client: client.kind });
-      const text = await client.read();
-      if (text !== null) { lastWritten = undefined; return text; }
-      // Tom mappe: tag de data med, der evt. ligger fra før i browseren.
-      const local = legacyLocal();
-      if (local) { await client.write(local); dropLegacy(); }
-      return local;
+      lastWritten = undefined;
+      return client.read();
     }
     const info = await fetch('/api/storage', { cache: 'no-store' });
     if (info.status === 401) { lost(); throw new Error('Ikke logget ind'); }

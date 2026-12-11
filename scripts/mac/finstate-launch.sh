@@ -7,7 +7,7 @@
 #   finstate-launch.sh status  kører Finstate? (exit 0 = ja)
 #
 # Finstate kører kun på din egen computer (127.0.0.1) uden login. Data ligger krypteret i ~/Documents/Finstate –
-# samme mappe som "npm start" og som du kan vælge fra Raspberry Pi'en.
+# samme mappe som "npm start".
 # Fejl skrives til stderr, så appen kan vise dem i en dialog. Serverens log: ~/Library/Logs/Finstate.log
 set -u
 
@@ -44,7 +44,7 @@ start() {
   fi
   echo "$(date '+%F %T') Starter Finstate på $URL" >>"$LOG"
   # Kun lokalt: uden login (FINSTATE_LOGIN=off gælder kun 127.0.0.1) og data i mappen på denne computer.
-  FINSTATE_LOGIN=off HOST=127.0.0.1 PORT="$PORT" FINSTATE_DATA= \
+  FINSTATE_LOGIN=off HOST=127.0.0.1 PORT="$PORT" \
     nohup "$node" --experimental-strip-types --no-warnings server/main.ts >>"$LOG" 2>&1 </dev/null &
   echo $! >"$PIDFILE"
   for _ in $(seq 1 60); do

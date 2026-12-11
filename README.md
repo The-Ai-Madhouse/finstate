@@ -15,7 +15,7 @@ npm test         # tests af regnskabsmotoren
 > vælg .pem-filen i Finstate. Nøglen gemmes krypteret i datamappen (`bank.json`) og sendes aldrig til browseren; Finstate
 > underskriver selv forespørgslerne. Du logger ind med MitID hos banken, og adgangen gælder typisk op til 180 dage.
 > Kun bogførte transaktioner hentes, og det er sikkert at hente samme periode igen – intet importeres to gange.
-> Kræver Finstate på din egen computer (`npm start` / Mac-appen) – ikke demoen eller data i browseren.
+> Kræver Finstate på din egen computer (`npm start` / Mac-appen) – ikke demoen.
 
 > **Demo til fremvisning:** `npm run demo` starter den samme app på sin egen port (5190) med fem års fiktive financial
 > statements (2022–2026) – abonnementer, mål, kurtage, afstemning, overførsler, versioner og indsigter har alle noget at vise.
@@ -23,25 +23,17 @@ npm test         # tests af regnskabsmotoren
 > ikke på et eneste `/api`-kald, og datamappen (`~/Documents/Finstate`) bliver hverken læst eller ændret. Genindlæs siden
 > (eller tryk *Nulstil*) for at starte forfra. Kan køre samtidig med `npm start`.
 
-> **Lokalt: intet login. På netværket: login med 2FA.** Med `npm start` kører Finstate kun på din computer (127.0.0.1), og der er
-> intet login. Data gemmes stadig **krypteret** (AES-256-GCM) i `~/Documents/Finstate/` (anden mappe: `FINSTATE_DIR=/sti npm start`
-> – altid uden for projektet); nøglen ligger i `local.key` i samme mappe og kan kun læses af din bruger.
-> Kører Finstate på netværket (`npm run serve`, fx på en Raspberry Pi), kræves adgangskode + 2FA-app (Google Authenticator,
-> 1Password …); login holder i 4 uger pr. enhed. Når login sættes op, låser det samme nøgle op, og `local.key` slettes – så data
-> kun kan læses med adgangskode + 2FA. Åbner du en mappe med login lokalt (fx en backup fra Pi'en), låser du den op én gang.
-> `FINSTATE_LOGIN=on|off` overstyrer standarden. Glemmer du adgangskoden til en mappe uden `local.key`, kan data ikke gendannes.
+> **Kun på din computer, intet login.** Med `npm start` kører Finstate kun på din computer (127.0.0.1), og der er intet login.
+> Data gemmes **krypteret** (AES-256-GCM) i `~/Documents/Finstate/` (anden mappe: `FINSTATE_DIR=/sti npm start` – altid uden
+> for projektet); nøglen ligger i `local.key` i samme mappe og kan kun læses af din bruger.
+> Har en mappe et login (adgangskode + 2FA, fx fra en ældre backup), låser du den op én gang. `FINSTATE_LOGIN=on` kræver login
+> hver gang. Glemmer du adgangskoden til en mappe uden `local.key`, kan data ikke gendannes.
 >
 > **Versioner** (knappen øverst): gem en navngiven milepæl, se hvad der er ændret siden, og gå tilbage.
 >
 > **Navigation:** siden står i adresselinjen (fx `#/settings/categories`), så browserens frem/tilbage og genindlæsning
 > virker overalt. "Gå til →" og "Vis →" fører direkte hen til det, der mangler, og fremhæver det tydeligt, indtil du klikker
 > et andet sted.
->
-> **Raspberry Pi:** `npm run build && npm run serve` kører Finstate som selvstændig server. Se
-> [deploy/RASPBERRY-PI.md](deploy/RASPBERRY-PI.md) for sikker opsætning **kun på hjemmenetværket** (HTTPS, firewall, afviser alt udefra),
-> systemd og backup til din computer (`scripts/backup-from-pi.sh`).
-> Med `FINSTATE_DATA=client` (standard i `deploy/finstate.service`) viser Pi'en kun appen, og **dine data bliver på den computer,
-> du åbner siden fra** – i en mappe, du vælger (fx `Dokumenter/Finstate`, krypteret), eller i browseren. Intet data sendes til Pi'en.
 
 > **Mac: Finstate som app med ikon** – uden terminal. Kør én gang i projektmappen på din Mac:
 > `npm run mac:app`. Så ligger **Finstate** i `~/Applications` (træk den gerne til Dock). Dobbeltklik starter Finstate
@@ -51,7 +43,6 @@ npm test         # tests af regnskabsmotoren
 > **Opdatering:** dobbeltklik på **Opdater Finstate** (ligger ved siden af Finstate) – den henter den nyeste version
 > (`git pull`), installerer nye pakker, hvis der er nogen, bygger og genstarter Finstate. Uden terminal; en besked viser,
 > hvad der er nyt. Har du ændret i projektet selv, opdaterer den ikke (så intet går tabt). I terminalen: `npm run mac:update`.
-> Har du også Finstate åbent fra Raspberry Pi'en med samme mappe, så luk det ene, før du bruger det andet.
 
 > **Mål** (under *Dagligt budget*): skriv dine opsparingsmål ind – rejse, ferie, buffer, bil … – med beløb (eller poster),
 > dato, hvad du allerede har sparet, og hvad du kan spare pr. måned. Finstate viser, hvad det kræver pr. måned, hvornår du når

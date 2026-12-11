@@ -1,17 +1,16 @@
 /**
- * Finstates server-del: krypteret lagring i en mappe på computeren (eller en Raspberry Pi) – og login med 2FA, når
- * Finstate kan nås fra netværket.
+ * Finstates server-del: krypteret lagring i en mappe på din computer.
  *
- *  · Lokalt (npm start / npm run app – kun 127.0.0.1): intet login. Datanøglen ligger i local.key i datamappen (kun din bruger kan læse den).
- *    Har mappen allerede et login (auth.json, fx en backup fra Pi'en), låses den op én gang med adgangskode + 2FA – derefter aldrig igen.
- *  · På netværket (npm run serve, fx på en Raspberry Pi): login med adgangskode + 2FA. Slå til/fra med FINSTATE_LOGIN=on|off.
+ *  · Lokalt (npm start / npm run app / Mac-appen – kun 127.0.0.1): intet login. Datanøglen ligger i local.key i datamappen
+ *    (kun din bruger kan læse den). Har mappen et login (auth.json, fx fra en ældre backup), låses den op én gang med
+ *    adgangskode + 2FA – derefter aldrig igen.
+ *  · FINSTATE_LOGIN=on kræver login med adgangskode + 2FA.
  *
  *  · Mappe: $FINSTATE_DIR eller ~/Documents/Finstate – altid UDEN FOR projektet, så data aldrig kan havne i git.
  *  · finstate.json (data) og versions/*.json er krypteret med AES-256-GCM. Nøglen låses kun op med adgangskode + 2FA
  *    eller et gyldigt login (cookie). Ældre ukrypterede filer krypteres, når login sættes op.
  *  · Skrives atomisk (midlertidig fil + omdøbning); forrige udgave gemmes som finstate.json.bak.
  *  · Kun Finstates egen side: Host/Origin skal være 127.0.0.1/localhost – eller et navn i $FINSTATE_ALLOWED_HOSTS
- *    (fx finstate.local – Pi'ens navn på hjemmenetværket).
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -155,12 +154,6 @@ export interface HandlerOptions {
   requireLogin?: boolean;
 }
 
-/**
- * FINSTATE_DATA=client: serveren viser kun appen. Data ligger på den computer, man åbner siden fra (en mappe, man vælger
- * i browseren – eller browserens eget lager), så serveren har hverken data, nøgler eller login.
- */
-export const dataOnClient = () => (process.env.FINSTATE_DATA ?? '').trim().toLowerCase() === 'client';
-
 /** FINSTATE_LOGIN=on|off overstyrer standarden. */
 export function loginRequired(fallback: boolean): boolean {
   const v = (process.env.FINSTATE_LOGIN ?? '').trim().toLowerCase();
@@ -176,11 +169,6 @@ export function handler(root: string, opts: HandlerOptions = {}) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (!url.pathname.startsWith('/api/')) return next();
     if (!allowed(req)) return send(res, 403, { error: 'Kun Finstate selv har adgang.' });
-    if (dataOnClient()) {
-      if (url.pathname === '/api/auth/status') return send(res, 200, { configured: true, loggedIn: true, client: true });
-      if (url.pathname === '/api/storage') return send(res, 200, { client: true });
-      return send(res, 404, { error: 'Dine data ligger på din egen computer – ikke på serveren.' });
-    }
     let dir: string;
     try { dir = storageDir(root); } catch (e) { return send(res, 500, { error: (e as Error).message }); }
     await mkdir(dir, { recursive: true, mode: 0o700 });

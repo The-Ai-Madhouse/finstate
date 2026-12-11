@@ -1,14 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { ClientGate } from './ClientGate';
 
 export interface AuthStatus {
   configured: boolean; loggedIn: boolean; expiresAt?: string; recoveryLeft?: number; sessions?: number;
   /** Kører lokalt på computeren – intet login. */
   local?: boolean;
-  /** Lokalt, men mappen har et login (fx en backup fra Pi'en): lås op én gang med adgangskode + 2FA. */
+  /** Lokalt, men mappen har et login (fx en ældre backup): lås op én gang med adgangskode + 2FA. */
   unlockOnce?: boolean;
-  /** Serveren viser kun appen – data ligger på denne computer (FINSTATE_DATA=client). */
-  client?: boolean;
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -30,18 +27,17 @@ export const newRecoveryCodes = () => post<{ recovery: string[] }>('/api/auth/re
 export function AuthGate({ onReady }: { onReady: () => void }) {
   const [status, setStatus] = useState<AuthStatus>();
   const [down, setDown] = useState<string>();
-  const load = () => authStatus().then((s) => { setStatus(s); setDown(undefined); if (s.loggedIn && !s.client) onReady(); }).catch((e: Error) => setDown(e.message));
+  const load = () => authStatus().then((s) => { setStatus(s); setDown(undefined); if (s.loggedIn) onReady(); }).catch((e: Error) => setDown(e.message));
   useEffect(() => { void load(); }, []);
   if (down) {
     return (
       <Screen title="Finstate svarer ikke">
-        <p className="ink2">Serveren kører ikke, eller den kan ikke nås ({down}). Start den med <code>npm start</code> – eller tjek tjenesten på din Raspberry Pi.</p>
+        <p className="ink2">Serveren kører ikke, eller den kan ikke nås ({down}). Start den med <code>npm start</code>.</p>
         <button className="btn primary" onClick={load}>Prøv igen</button>
       </Screen>
     );
   }
   if (!status) return <div className="boot">Forbinder …</div>;
-  if (status.client) return <ClientGate onReady={onReady} />;
   if (!status.configured) return <Setup onDone={onReady} />;
   return <Login onDone={onReady} unlockOnce={status.unlockOnce} />;
 }
@@ -72,7 +68,7 @@ export function Login({ onDone, again, unlockOnce }: { onDone: () => void; again
   };
   return (
     <Screen title={unlockOnce ? 'Lås dine data op – én gang' : again ? 'Log ind igen' : 'Log ind'}>
-      {unlockOnce && <p className="small ink2">Datamappen har et login (fx en backup fra din Raspberry Pi). Lås den op med adgangskode og 2FA én gang – derefter kører Finstate uden login her på computeren.</p>}
+      {unlockOnce && <p className="small ink2">Datamappen har et login (fx fra en ældre backup). Lås den op med adgangskode og 2FA én gang – derefter kører Finstate uden login her på computeren.</p>}
       {again && <p className="small ink2">Dit login er udløbet eller logget ud. Dine ændringer gemmes, så snart du er logget ind.</p>}
       <form className="col" style={{ gap: 12 }} onSubmit={submit}>
         <label className="field">Adgangskode<input type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} /></label>

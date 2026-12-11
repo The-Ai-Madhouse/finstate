@@ -12,7 +12,6 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "serve": "node --experimental-strip-types --no-warnings server/main.ts",
     "mac:app": "bash scripts/mac/make-app.sh",
     "mac:update": "bash scripts/mac/update.sh"
   },
