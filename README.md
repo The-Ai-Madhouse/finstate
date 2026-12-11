@@ -9,6 +9,14 @@ npm run demo     # demo med fiktive data på http://127.0.0.1:5190 – rører ik
 npm test         # tests af regnskabsmotoren
 ```
 
+> **Automatisk bankimport (Enable Banking):** under *Importér* kan du hente transaktioner direkte fra banken i stedet for
+> CSV-filer. Opret din egen gratis app hos Enable Banking (Control Panel → Applications; gratis til dine egne konti og
+> personlig brug), tilføj `http://127.0.0.1:5173/api/bank/callback` som redirect URL, aktivér den ved at knytte dine konti, og
+> vælg .pem-filen i Finstate. Nøglen gemmes krypteret i datamappen (`bank.json`) og sendes aldrig til browseren; Finstate
+> underskriver selv forespørgslerne. Du logger ind med MitID hos banken, og adgangen gælder typisk op til 180 dage.
+> Kun bogførte transaktioner hentes, og det er sikkert at hente samme periode igen – intet importeres to gange.
+> Kræver Finstate på din egen computer (`npm start` / Mac-appen) – ikke demoen eller data i browseren.
+
 > **Demo til fremvisning:** `npm run demo` starter den samme app på sin egen port (5190) med fem års fiktive financial
 > statements (2022–2026) – abonnementer, mål, kurtage, afstemning, overførsler, versioner og indsigter har alle noget at vise.
 > Øverst står en lilla markering *Demo · fiktive data*. Alt ligger kun i hukommelsen i fanen: intet gemmes, serveren svarer

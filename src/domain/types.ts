@@ -52,6 +52,8 @@ export interface Account {
   settle?: boolean;
   /** Ældre kommentar uden periode – migreres til notes. */
   note?: string;
+  /** Automatisk bankimport: kontoen i banken (Enable Banking identification_hash), som denne konto hentes fra. */
+  bankLink?: string;
   /** Manuel åbningssaldo for bankkonti (ellers udledes den af første transaktions saldo). */
   openingBalance?: number;
   archived?: boolean;

@@ -1171,3 +1171,15 @@ li.bud-row { cursor: default; }
 .md-bar i { display: block; height: 100%; border-radius: 999px; background: var(--type-expense); }
 .md-sec { border-top: 1px solid var(--line); padding-top: 12px; }
 @media (max-width: 640px) { .md-cols, .md-tiles { grid-template-columns: 1fr; } .md-hero { flex-direction: column; align-items: flex-start; } }
+
+/* Automatisk bankimport (Enable Banking) */
+.bank-conn { border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--surface); }
+.bank-acc { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 1.2fr) minmax(290px, auto); gap: 10px; align-items: center; padding-top: 8px; border-top: 1px dashed var(--line); }
+.bank-acc-name { display: flex; flex-direction: column; min-width: 0; }
+.bank-acc-name > span:first-child { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bank-iban { font-variant-numeric: tabular-nums; }
+.bank-acc-fetch { justify-content: flex-end; }
+.bank-acc-to, .bank-acc-fetch { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bank-acc-to > :first-child { flex: 1; min-width: 180px; }
+.bank-acc-fetch input[type=date] { margin-left: 4px; }
+@media (max-width: 720px) { .bank-acc { grid-template-columns: 1fr; } }

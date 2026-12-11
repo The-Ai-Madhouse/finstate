@@ -22,6 +22,7 @@ import QRCode from 'qrcode';
 import type { Plugin } from 'vite';
 import { Auth, AuthError, SESSION_DAYS } from './auth.ts';
 import { newDataKey, open, otpauthUri, seal } from './crypto.ts';
+import { BankError, EnableBanking, parseKey, toBankTxs, type BankConfig } from './bank.ts';
 
 const MAX_BODY = 200 * 1024 * 1024;
 const COOKIE = 'finstate_session';
@@ -169,6 +170,8 @@ export function loginRequired(fallback: boolean): boolean {
 export function handler(root: string, opts: HandlerOptions = {}) {
   const requireLogin = opts.requireLogin ?? true;
   const auths = new Map<string, Auth>();
+  // Bank-login i gang: state → (når banken har sendt brugeren tilbage) koden. Kun i hukommelsen, højst 15 minutter.
+  const bankPending = new Map<string, { at: number; code?: string; error?: string }>();
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (!url.pathname.startsWith('/api/')) return next();
@@ -189,6 +192,19 @@ export function handler(root: string, opts: HandlerOptions = {}) {
     // Lokalt uden login: kun når login ikke kræves OG siden er åbnet som 127.0.0.1/localhost.
     const local = !requireLogin && isLocal(req.headers.host);
     try {
+      // ---------------- Bank: banken sender brugeren tilbage hertil efter login. Login-cookien følger ikke med fra en
+      // anden side (SameSite=Strict), så koden gemmes kun under sin state – og byttes til en forbindelse af appen bagefter.
+      if (url.pathname === '/api/bank/callback' && req.method === 'GET') {
+        const state = url.searchParams.get('state') ?? '';
+        const p = bankPending.get(state);
+        if (!p || Date.now() - p.at > 15 * 60_000) { res.statusCode = 302; res.setHeader('Location', '/?bank=expired#/import'); return res.end(); }
+        p.code = url.searchParams.get('code') ?? undefined;
+        p.error = url.searchParams.get('error_description') ?? url.searchParams.get('error') ?? (p.code ? undefined : 'Banken sendte ingen kode tilbage.');
+        res.statusCode = 302;
+        res.setHeader('Location', `/?bank=${encodeURIComponent(state)}#/import`);
+        return res.end();
+      }
+
       // ---------------- Lokalt: intet login (en mappe med et eksisterende login låses op én gang)
       if (local && url.pathname === '/api/auth/status' && req.method === 'GET') {
         const key = await localKey(dir, auth);
@@ -294,6 +310,97 @@ export function handler(root: string, opts: HandlerOptions = {}) {
           return send(res, 200, { ok: true });
         }
       }
+      // ---------------- Automatisk bankimport (Enable Banking) – nøglen ligger krypteret i bank.json og sendes aldrig til browseren
+      if (url.pathname.startsWith('/api/bank')) {
+        const bankFile = join(dir, 'bank.json');
+        const load = async (): Promise<BankConfig | undefined> => (await exists(bankFile)) ? JSON.parse(decrypt(dek, await readFile(bankFile, 'utf8'), 'bank')) as BankConfig : undefined;
+        const save = (c: BankConfig) => writeAtomic(bankFile, encrypt(dek, JSON.stringify(c), 'bank'));
+        const origin = `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`;
+        const callback = `${origin}/api/bank/callback`;
+        const status = (c?: BankConfig) => ({
+          configured: !!c, callback, appId: c?.appId, appName: c?.appName, environment: c?.environment, redirectUrls: c?.redirectUrls ?? [],
+          connections: c?.connections ?? [],
+        });
+        try {
+          const cfg = await load();
+          if (url.pathname === '/api/bank' && req.method === 'GET') return send(res, 200, status(cfg));
+          if (url.pathname === '/api/bank/config' && req.method === 'PUT') {
+            const b = await json<{ appId?: string; privateKey?: string }>();
+            const appId = String(b.appId ?? '').trim().replace(/\.pem$/i, '');
+            if (!/^[0-9a-f-]{36}$/i.test(appId)) return send(res, 400, { error: 'App-id skal være et UUID (fx navnet på .pem-filen uden ".pem").' });
+            const privateKey = String(b.privateKey ?? '').trim() || cfg?.privateKey || '';
+            parseKey(privateKey);
+            const app = await new EnableBanking({ appId, privateKey }).application();
+            const next: BankConfig = { appId, privateKey, environment: app.environment, appName: app.name, redirectUrls: app.redirect_urls ?? [], connections: cfg?.appId === appId ? cfg.connections : [] };
+            await save(next);
+            return send(res, 200, status(next));
+          }
+          if (url.pathname === '/api/bank/config' && req.method === 'DELETE') {
+            for (const c of cfg?.connections ?? []) await new EnableBanking(cfg!).deleteSession(c.sessionId).catch(() => {});
+            await rm(bankFile, { force: true });
+            return send(res, 200, status(undefined));
+          }
+          if (!cfg) return send(res, 400, { error: 'Sæt bankforbindelsen op først.' });
+          const eb = new EnableBanking(cfg);
+          if (url.pathname === '/api/bank/aspsps' && req.method === 'GET') {
+            return send(res, 200, await eb.aspsps(url.searchParams.get('country') || 'DK'));
+          }
+          if (url.pathname === '/api/bank/connect' && req.method === 'POST') {
+            const b = await json<{ aspsp: { name: string; country: string }; psuType?: 'personal' | 'business'; days?: number; redirectUrl?: string }>();
+            if (!b.aspsp?.name || !b.aspsp?.country) return send(res, 400, { error: 'Vælg en bank.' });
+            for (const [k, v] of bankPending) if (Date.now() - v.at > 15 * 60_000) bankPending.delete(k);
+            const state = randomUUID();
+            const redirectUrl = b.redirectUrl || callback;
+            const days = Math.min(Math.max(Number(b.days) || 180, 1), 180);
+            const validUntil = new Date(Date.now() + days * 86400_000).toISOString();
+            const r = await eb.startAuth({ aspsp: b.aspsp, redirectUrl, state, psuType: b.psuType ?? 'personal', validUntil });
+            bankPending.set(state, { at: Date.now() });
+            return send(res, 200, { url: r.url, state, redirectUrl });
+          }
+          if (url.pathname === '/api/bank/finish' && req.method === 'POST') {
+            const b = await json<{ state?: string; returnedUrl?: string }>();
+            let state = String(b.state ?? '');
+            let code: string | undefined;
+            if (b.returnedUrl) {
+              // Når appen ikke kan sende brugeren tilbage hertil: adressen, banken endte på, indsættes i stedet.
+              const u = new URL(String(b.returnedUrl).trim());
+              const err = u.searchParams.get('error_description') ?? u.searchParams.get('error');
+              if (err) return send(res, 400, { error: `Banken afviste: ${err}` });
+              code = u.searchParams.get('code') ?? undefined;
+              state = u.searchParams.get('state') ?? state;
+            }
+            const p = bankPending.get(state);
+            if (!p) return send(res, 400, { error: 'Bank-login er udløbet eller ukendt – prøv at forbinde igen.' });
+            if (p.error) { bankPending.delete(state); return send(res, 400, { error: `Banken afviste: ${p.error}` }); }
+            code ??= p.code;
+            if (!code) return send(res, 400, { error: 'Banken har ikke sendt brugeren tilbage endnu.' });
+            bankPending.delete(state);
+            const s = await eb.createSession(code);
+            const next: BankConfig = { ...cfg, connections: [...cfg.connections.filter((c) => c.sessionId !== s.sessionId), { ...s, createdAt: new Date().toISOString() }] };
+            await save(next);
+            return send(res, 200, { ...status(next), added: s });
+          }
+          const del = url.pathname.match(/^\/api\/bank\/connections\/([^/]+)$/);
+          if (del && req.method === 'DELETE') {
+            await eb.deleteSession(decodeURIComponent(del[1])).catch(() => {});
+            const next: BankConfig = { ...cfg, connections: cfg.connections.filter((c) => c.sessionId !== decodeURIComponent(del[1])) };
+            await save(next);
+            return send(res, 200, status(next));
+          }
+          if (url.pathname === '/api/bank/transactions' && req.method === 'POST') {
+            const b = await json<{ uid: string; dateFrom: string; dateTo?: string }>();
+            if (!cfg.connections.some((c) => c.accounts.some((a) => a.uid === b.uid))) return send(res, 400, { error: 'Ukendt konto – forbind banken igen.' });
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.dateFrom))) return send(res, 400, { error: 'Vælg en startdato.' });
+            const [raw, balances] = await Promise.all([eb.transactions(b.uid, b.dateFrom, b.dateTo), eb.balances(b.uid).catch(() => [])]);
+            return send(res, 200, { transactions: toBankTxs(raw, b.dateTo ? [] : balances) });
+          }
+          return send(res, 404, { error: 'Ukendt' });
+        } catch (e) {
+          if (e instanceof BankError) return send(res, e.status, { error: e.message });
+          throw e;
+        }
+      }
+
       // Krypteret backup: hele mappen (data, versioner og login – uden aktive logins) i én fil.
       // Kan pakkes ud med scripts/unpack-backup.mjs og åbnes med samme adgangskode + 2FA – eller lokalt med local.key.
       if (url.pathname === '/api/backup' && req.method === 'GET') {
@@ -302,6 +409,7 @@ export function handler(root: string, opts: HandlerOptions = {}) {
         const authFile = await auth.load();
         if (authFile) files['auth.json'] = JSON.stringify({ ...authFile, sessions: [], failures: undefined }, null, 2);
         if (await exists(dataFile)) files['finstate.json'] = await readFile(dataFile, 'utf8');
+        if (await exists(join(dir, 'bank.json'))) files['bank.json'] = await readFile(join(dir, 'bank.json'), 'utf8');
         if (await exists(vdir)) for (const n of (await readdir(vdir)).filter((x) => x.endsWith('.json'))) files[`versions/${n}`] = await readFile(join(vdir, n), 'utf8');
         const stamp = new Date().toISOString().slice(0, 10);
         return send(res, 200, { format: 'finstate-encrypted-backup', version: 1, createdAt: new Date().toISOString(), files },
@@ -315,7 +423,6 @@ export function handler(root: string, opts: HandlerOptions = {}) {
   };
 }
 
-/** npm start / npm run app: kører kun på din egen computer (127.0.0.1) – intet login, medmindre FINSTATE_LOGIN=on. */
 /**
  * Demo (npm run demo): serveren har ingen data. Alle /api-kald afvises, så demoen hverken kan læse eller skrive i datamappen
  * – heller ikke ved en fejl i appen.
@@ -332,6 +439,7 @@ export function demoGuard(): Plugin {
   };
 }
 
+/** npm start / npm run app: kører kun på din egen computer (127.0.0.1) – intet login, medmindre FINSTATE_LOGIN=on. */
 export function finstateStorage(): Plugin {
   let root = process.cwd();
   const opts = (): HandlerOptions => ({ requireLogin: loginRequired(false) });
