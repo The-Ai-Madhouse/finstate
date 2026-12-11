@@ -27,6 +27,17 @@ async function api<T>(path: string, init?: { method?: string; body?: unknown }):
 }
 
 const linkKey = (a: BankAccountInfo) => a.identificationHash ?? a.uid;
+
+/** Den adresse, banken skal sende dig tilbage til – med "localhost" (pænere og den, de fleste skriver). */
+const localCallback = (callback: string) => callback.replace('//127.0.0.1:', '//localhost:');
+
+/** Sender adressen dig direkte tilbage til denne Finstate? (http på localhost/127.0.0.1, samme port.) Https kan Finstate ikke modtage lokalt. */
+function reachesUs(u: string, callback: string): boolean {
+  try {
+    const x = new URL(u), c = new URL(callback);
+    return x.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(x.hostname) && x.port === c.port && x.pathname === '/api/bank/callback';
+  } catch { return false; }
+}
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function BankCard() {
@@ -109,7 +120,9 @@ function BankSetup({ st, busy, run, onSaved }: { st: BankStatus; busy: boolean; 
         <ol style={{ margin: 0, paddingLeft: 18 }}>
           <li>Log ind på <b>enablebanking.com</b> → <i>Control Panel</i> → <i>Applications</i> → <i>Add a new application</i>.</li>
           <li>Vælg <b>Production</b> (dine rigtige konti) – eller <i>Sandbox</i> for at prøve med testdata. Behold standardvalget, så browseren laver nøglen; .pem-filen havner i din downloads-mappe.</li>
-          <li>Under <i>Allowed redirect URLs</i>: skriv <code>{st.callback}</code></li>
+          <li>Under <i>redirect URLs</i>: skriv <code>{localCallback(st.callback)}</code> (med <b>http</b>, ikke https). Kræver de https, så skriv
+            <code>{localCallback(st.callback).replace('http://', 'https://')}</code> – så indsætter du blot adressen, du lander på, efter bank-login.</li>
+          <li>Kræves <i>Privacy URL</i> og <i>Terms URL</i>, kan du bruge linket til projektet (fx på GitHub) – de tjekkes ikke, når appen kun bruges til dine egne konti.</li>
           <li>Production: klik <i>Activate by linking accounts</i> og forbind de konti, du vil hente (så er appen aktiv til dine egne konti).</li>
           <li>Vælg .pem-filen herunder – app-id'et udfyldes af sig selv.</li>
         </ol>
@@ -138,8 +151,9 @@ function BankConnected({ st, busy, run, setSt, setMsg }: { st: BankStatus; busy:
   const [manual, setManual] = useState<{ state: string; url: string }>();
   const [returned, setReturned] = useState('');
   // Kan banken sende dig direkte tilbage hertil? Ellers: indsæt adressen, du landede på.
-  const direct = st.redirectUrls.includes(st.callback);
-  const redirectUrl = direct ? st.callback : st.redirectUrls[0];
+  const directUrl = st.redirectUrls.find((u) => reachesUs(u, st.callback));
+  const direct = !!directUrl;
+  const redirectUrl = directUrl ?? st.redirectUrls[0];
 
   const loadBanks = () => run(async () => setAspsps(await api<Aspsp[]>('/api/bank/aspsps?country=DK')));
   const connect = () => run(async () => {
@@ -173,7 +187,10 @@ function BankConnected({ st, busy, run, setSt, setMsg }: { st: BankStatus; busy:
           )}
         {!direct && (
           <div className="small muted" style={{ marginTop: 6 }}>
-            Tip: tilføj <code>{st.callback}</code> som redirect URL på din app hos Enable Banking, så kommer du direkte tilbage hertil efter login.
+            {st.redirectUrls.length
+              ? <>Efter bank-login sendes du til <code>{redirectUrl}</code>. Viser browseren en fejlside, er det helt fint: kopiér hele adressen fra adresselinjen og indsæt den her. </>
+              : <>Appen har ingen redirect URL hos Enable Banking – tilføj en. </>}
+            Vil du direkte tilbage, så tilføj <code>{localCallback(st.callback)}</code> (http) som redirect URL på appen.
           </div>
         )}
         {manual && (
