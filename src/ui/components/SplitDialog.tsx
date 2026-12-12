@@ -4,7 +4,7 @@ import { kr } from '../../domain/format';
 import type { Category, Classification, Split, Tx } from '../../domain/types';
 import { saveSplitRule, setManual, setSplits } from '../../store/actions';
 import { kr2f } from '../../domain/format';
-import { payslipParts, type Payslip } from '../../domain/payslip';
+import { payslipIssues, payslipParts, type Payslip } from '../../domain/payslip';
 import { readPayslip } from '../payslipPdf';
 import { attachToTx, openAttachment, removeAttachment } from '../../store/attachments';
 import { useStore } from '../../store/store';
@@ -62,7 +62,11 @@ export function PartTypeSeg({ part, onPick, onFlip }: { part: Part; onPick: (k: 
  */
 export interface SplitPreset { rest: Classification; parts: { cls: Classification; amt: number; dir?: 1 | -1 }[]; note?: string }
 
-export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx; resolved: Resolved; onClose: () => void; onSaved?: () => void; preset?: SplitPreset }) {
+export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSlip }: {
+  tx: Tx; resolved: Resolved; onClose: () => void; onSaved?: () => void; preset?: SplitPreset;
+  /** En lønseddel, der allerede er læst (fx fra siden Lønsedler) – udfylder opdelingen med det samme. */
+  initialSlip?: { p: Payslip; file: File };
+}) {
   const sign: 1 | -1 = tx.amount < 0 ? -1 : 1;
   const total = Math.abs(tx.amount);
   const initial = resolved.lines;
@@ -77,18 +81,22 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
   // Lønseddel (PDF): aflæses lokalt og udfylder delene. gen: tegn delene på ny, når de er udfyldt udefra.
   const [slip, setSlip] = useState<{ p?: Payslip; error?: string; busy?: boolean; name?: string; file?: File }>();
   const [gen, setGen] = useState(0);
+  const applySlip = (p: Payslip, file: File) => {
+    const s = payslipParts(p, categories, accounts);
+    setParts(s.parts.map((x) => ({ cls: x.cls, amt: x.amt, dir: x.dir, label: x.label })));
+    // Har du allerede valgt en lønkategori, bevares den.
+    setRest((r) => (r.type === 'income' && r.categoryId ? r : s.rest));
+    setGen((g) => g + 1);
+    setSlip({ p, name: file.name, file });
+  };
+  useEffect(() => { if (initialSlip) applySlip(initialSlip.p, initialSlip.file); }, []);
   const fromPayslip = async (file?: File) => {
     if (!file) return;
     setSlip({ busy: true, name: file.name });
     try {
       const p = await readPayslip(file);
       if (p.missing.length) { setSlip({ name: file.name, error: `Kunne ikke finde ${p.missing.join(', ')} – er det en lønseddel?` }); return; }
-      const s = payslipParts(p, categories, accounts);
-      setParts(s.parts.map((x) => ({ cls: x.cls, amt: x.amt, dir: x.dir, label: x.label })));
-      // Har du allerede valgt en lønkategori, bevares den.
-      setRest((r) => (r.type === 'income' && r.categoryId ? r : s.rest));
-      setGen((g) => g + 1);
-      setSlip({ p, name: file.name, file });
+      applySlip(p, file);
     } catch (e) {
       setSlip({ name: file.name, error: `Lønsedlen kunne ikke læses: ${(e as Error).message}` });
     }
@@ -123,15 +131,19 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // Passer opdelingen (stadig) med lønsedlen? Fx hvis en del er slettet eller et beløb ændret.
+  const slipIssues = slip?.p ? payslipIssues(slip.p, parts, { signed: restSigned, type: rest.type }, tx.amount) : [];
   const save = () => {
     if (!ok) return;
+    if (slipIssues.length && !confirm(`Opdelingen passer ikke med lønsedlen:\n\n• ${slipIssues.join('\n• ')}\n\nGem alligevel?`)) return;
     if (rulesOn && remember) saveSplitRule(tx, rest, parts.map((p) => ({ cls: p.cls, amount: p.dir * p.amt })));
     else if (restAmt === 0 && parts.length === 1) setManual([tx.id], parts[0].cls);
     else setSplits(tx.id, [...(restAmt ? [{ ...rest, amount: restSigned }] : []), ...parts.map((p) => ({ ...p.cls, amount: p.dir * p.amt }))]);
     // Lønsedlen gemmes (krypteret) og knyttes til transaktionen, så den kan findes igen.
     if (slip?.file && slip.p) {
       const period = slip.p.periodFrom ? ` ${slip.p.periodFrom.slice(5, 7)}/${slip.p.periodFrom.slice(0, 4)}` : '';
-      void attachToTx(tx.id, slip.file, `Lønseddel${period}`).catch((e) => alert(`Lønsedlen kunne ikke gemmes: ${(e as Error).message}`));
+      const { periodFrom, periodTo, payDate, gross, net, provider } = slip.p;
+      void attachToTx(tx.id, slip.file, `Lønseddel${period}`, { periodFrom, periodTo, payDate, gross, net, provider }).catch((e) => alert(`Lønsedlen kunne ikke gemmes: ${(e as Error).message}`));
     }
     onSaved?.();
     onClose();
@@ -167,6 +179,13 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
           </div>
         )}
         {slip?.p && <PayslipSummary p={slip.p} txAmount={tx.amount} />}
+        {slip?.p && (slipIssues.length
+          ? <div className="banner warn small slip-issues" role="status" style={{ marginBottom: 12, display: 'block' }}>
+              <b>Opdelingen passer ikke med lønsedlen:</b>
+              <ul>{slipIssues.map((t) => <li key={t}>{t}</li>)}</ul>
+              <button className="btn sm" onClick={() => applySlip(slip.p!, slip.file!)}>Udfyld igen fra lønsedlen</button>
+            </div>
+          : <div className="small" style={{ marginBottom: 12, color: 'var(--accent)' }}>✓ Opdelingen går op med lønsedlen.</div>)}
 
         <div className="split-list" ref={listRef}>
           <div className="split-line rest">

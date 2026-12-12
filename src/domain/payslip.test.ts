@@ -101,3 +101,38 @@ describe('lønseddel → opdeling af lønnen', async () => {
     expect(p.net! - s.parts.reduce((t, x) => t + x.dir * x.amt, 0)).toBe(p.gross);
   });
 });
+
+describe('passer opdelingen med lønsedlen?', async () => {
+  const { payslipIssues, payslipParts } = await import('./payslip');
+  it('går op, når delene er som på lønsedlen – og siger præcis, hvad der er galt, når noget er slettet eller ændret', async () => {
+    const p = await readPdf(SHINE_SALARY);
+    const parts = payslipParts(p, [], []).parts.map((x) => ({ label: x.label, amt: x.amt, dir: x.dir }));
+    const rest = (ps: typeof parts) => ({ signed: p.net! - ps.reduce((s, x) => s + x.dir * x.amt, 0), type: 'income' });
+    expect(payslipIssues(p, parts, rest(parts), p.net!)).toEqual([]);
+
+    const noAm = parts.filter((x) => x.label !== 'AM-bidrag');
+    expect(payslipIssues(p, noAm, rest(noAm), p.net!)).toEqual(['AM-bidrag (1.911,00 kr.) mangler', 'Løn før skat er 23.089,00 kr. – lønsedlen siger 25.000,00 kr.']);
+
+    const changed = parts.map((x) => (x.label === 'A-skat' ? { ...x, amt: 6_000_00 } : x));
+    expect(payslipIssues(p, changed, rest(changed), p.net!)[0]).toBe('A-skat er 6.000,00 kr. – lønsedlen siger 6.594,00 kr.');
+
+    expect(payslipIssues(p, parts, rest(parts), 14_000_00)).toContain('Lønsedlen siger 14.750,35 kr. til udbetaling, men der kom 14.000,00 kr. ind');
+  });
+});
+
+describe('hvilken transaktion hører lønsedlen til?', async () => {
+  const { matchPayslip } = await import('./payslip');
+  it('finder indbetalingen med det udbetalte beløb omkring udbetalingsdagen – også når lønnen allerede er opdelt', async () => {
+    const p = await readPdf(SHINE_SALARY); // udbetalt 14.750,35 · løn før skat 25.000 · 28-02-2020
+    const tx = (id: string, date: string, amount: number, splits?: { type: 'income' | 'expense'; amount: number }[]) =>
+      ({ id, accountId: 'a', date, text: 'Løn', amount, seq: 0, importedAt: '', splits });
+    const txs = [
+      tx('marts', '2020-03-27', 14_750_35),
+      tx('rigtig', '2020-02-28', 14_750_35),
+      tx('omtrent', '2020-02-27', 14_200_00),
+      tx('udgift', '2020-02-28', -14_750_35),
+      tx('opdelt', '2020-03-02', 14_750_35 - 1_00, [{ type: 'income', amount: 25_000_00 }, { type: 'expense', amount: -10_250_65 }]),
+    ];
+    expect(matchPayslip(p, txs).map((m) => [m.tx.id, m.why, m.days])).toEqual([['rigtig', 'net', 0], ['opdelt', 'gross', 3], ['omtrent', 'near', -1]]);
+  });
+});

@@ -23,6 +23,11 @@ npm test         # tests af regnskabsmotoren
 > ferietillæg til orientering. Testet på Danløn, Shine Salary og Dataløn (månedsløn og 14-dages fra 2024, nyeste udgave og
 > den engelske fra 2025) – genskabt efter deres offentlige eksempler – og en lønseddel uden fortegn. Skattefri beløb (fx kilometerpenge) bliver en indtægt for sig. Kun PDF'er med tekst – ikke scanninger.
 
+> **Lønsedler** (i menuen): se alle gemte lønsedler (periode, løn før skat, udbetalt – klik 📎 for at åbne), og træk nye
+> ind. Finstate foreslår den indbetaling, lønsedlen hører til (omkring udbetalingsdagen og helst med præcis det udbetalte
+> beløb – eller samme løn før skat, hvis lønnen allerede er opdelt), og åbner Opdel med det hele udfyldt. Opdelingen
+> sammenlignes løbende med lønsedlen: slettes eller ændres en del, står der præcis hvad, og du skal bekræfte, før den gemmes.
+>
 > **Lønsedlen gemmes på transaktionen:** når du har brugt en lønseddel i *Opdel*, gemmes PDF'en krypteret i datamappen
 > (`attachments/`) og vises som 📎 på transaktionen – klik for at åbne den igen. Den kommer også med i backuppen.
 >

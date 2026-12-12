@@ -17,8 +17,8 @@ async function put(id: string, file: Blob) {
 }
 
 /** Gem filen og knyt den til transaktionen. */
-export async function attachToTx(txId: string, file: File, label?: string): Promise<Attachment> {
-  const a: Attachment = { id: uid('att').toLowerCase().replace(/[^a-z0-9-]/g, '-'), name: file.name, size: file.size, type: file.type || 'application/pdf', addedAt: new Date().toISOString(), label };
+export async function attachToTx(txId: string, file: File, label?: string, payslip?: Attachment['payslip']): Promise<Attachment> {
+  const a: Attachment = { id: uid('att').toLowerCase().replace(/[^a-z0-9-]/g, '-'), name: file.name, size: file.size, type: file.type || 'application/pdf', addedAt: new Date().toISOString(), label, ...(payslip ? { payslip } : {}) };
   await put(a.id, file);
   update((d) => ({ ...d, txs: d.txs.map((t) => (t.id === txId ? { ...t, attachments: [...(t.attachments ?? []).filter((x) => x.name !== a.name || x.label !== a.label), a] } : t)) }));
   return a;

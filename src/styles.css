@@ -1203,3 +1203,12 @@ li.bud-row { cursor: default; }
 /* Regnskab: Brutto | Netto pr. hovedkategori */
 .net-seg { margin-left: 8px; vertical-align: middle; padding: 2px; }
 .net-seg button { font-size: 11px; padding: 2px 8px; }
+
+.slip-issues ul { margin: 6px 0 8px; padding-left: 18px; }
+
+/* Lønsedler: upload og forslag til transaktion */
+.slip-upload { border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px; margin-top: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--surface); }
+.slip-matches { display: flex; flex-direction: column; gap: 4px; }
+.slip-match { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); cursor: pointer; flex-wrap: wrap; }
+.slip-match.on { border-color: var(--accent); background: var(--accent-soft); }
+.slip-match .grow { flex: 1; min-width: 160px; }

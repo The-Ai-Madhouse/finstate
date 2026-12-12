@@ -7,7 +7,7 @@
  * Skattepligtige personalegoder (fri telefon, sundhedsforsikring …) er ikke penge og tæller ikke med.
  */
 
-import type { Account, Category, Classification } from './types';
+import type { Account, Category, Classification, Tx } from './types';
 
 /** Et tekstelement fra pdf.js (str + position). */
 export interface TextItem { str: string; transform: number[]; width?: number }
@@ -239,4 +239,69 @@ export function payslipParts(p: Payslip, categories: Category[], accounts: Accou
   const extra = findCat(categories, /kørsel|kilometer|refusion|godtgørelse|diverse indtægt/i, ['income', 'both']);
   for (const a of p.additions) parts.push({ label: a.label, cls: { type: 'income', categoryId: extra?.id }, amt: a.amount, dir: 1 });
   return { rest: { type: 'income', categoryId: lon?.id }, parts };
+}
+
+// ------------------------------------------------------------------ passer opdelingen med lønsedlen?
+
+const krf = (ore: number) => (ore / 100).toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/**
+ * Sammenlign en opdeling med lønsedlen: mangler et træk, er et beløb ændret, er der en ekstra del, eller passer
+ * lønnen før skat ikke? Tom liste = det går op. parts: delene i opdelingen (label = hvilken linje på lønsedlen).
+ */
+export function payslipIssues(
+  p: Payslip,
+  parts: { label?: string; amt: number; dir: 1 | -1 }[],
+  rest: { signed: number; type: string },
+  txAmount: number,
+): string[] {
+  const expected = payslipParts(p, [], []).parts;
+  const issues: string[] = [];
+  const used = new Set<number>();
+  for (const e of expected) {
+    const i = parts.findIndex((x, j) => !used.has(j) && x.label === e.label);
+    if (i < 0) { issues.push(`${e.label} (${krf(e.amt)} kr.) mangler`); continue; }
+    used.add(i);
+    if (parts[i].amt !== e.amt) issues.push(`${e.label} er ${krf(parts[i].amt)} kr. – lønsedlen siger ${krf(e.amt)} kr.`);
+    else if (parts[i].dir !== e.dir) issues.push(`${e.label} går den forkerte vej (${e.dir < 0 ? 'det er et træk' : 'det er penge ind'})`);
+  }
+  parts.forEach((x, j) => { if (!used.has(j) && x.amt) issues.push(`${x.label ?? 'En del'} på ${krf(x.amt)} kr. står ikke på lønsedlen`); });
+  if (p.net !== undefined && p.net !== txAmount) issues.push(`Lønsedlen siger ${krf(p.net)} kr. til udbetaling, men der kom ${krf(txAmount)} kr. ind`);
+  else if (p.gross !== undefined && rest.signed !== p.gross) issues.push(`Løn før skat er ${krf(rest.signed)} kr. – lønsedlen siger ${krf(p.gross)} kr.`);
+  if (rest.signed && rest.type !== 'income') issues.push('Resten (lønnen før skat) bør være en indtægt');
+  return issues;
+}
+
+// ------------------------------------------------------------------ hvilken transaktion hører lønsedlen til?
+
+export interface PayslipMatch {
+  tx: Tx;
+  /** Dage fra lønsedlens udbetalingsdag. */
+  days: number;
+  /** Hvorfor den passer: det udbetalte beløb, lønnen før skat (allerede opdelt) – eller kun omtrent. */
+  why: 'net' | 'gross' | 'near';
+}
+
+const dayNo = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86_400_000;
+
+/**
+ * Forslag til den indbetaling, lønsedlen hører til: omkring udbetalingsdagen (± 10 dage), helst med præcis det udbetalte
+ * beløb – eller, hvis lønnen allerede er opdelt, med samme løn før skat. Bedste bud først.
+ */
+export function matchPayslip(p: Payslip, txs: Tx[]): PayslipMatch[] {
+  const day = p.payDate ?? p.periodTo;
+  if (!day) return [];
+  const out: PayslipMatch[] = [];
+  for (const t of txs) {
+    if (t.amount <= 0) continue;
+    const days = Math.round(dayNo(t.date) - dayNo(day));
+    if (Math.abs(days) > 10) continue;
+    const grossLine = t.splits?.filter((l) => l.type === 'income').reduce((s, l) => s + l.amount, 0);
+    const why: PayslipMatch['why'] = t.amount === p.net ? 'net' : grossLine && grossLine === p.gross ? 'gross' : 'near';
+    // Kun "omtrent": samme størrelsesorden som det udbetalte (± 20 %).
+    if (why === 'near' && (!p.net || Math.abs(t.amount - p.net) > p.net * 0.2)) continue;
+    out.push({ tx: t, days, why });
+  }
+  const rank = { net: 0, gross: 1, near: 2 };
+  return out.sort((a, b) => rank[a.why] - rank[b.why] || Math.abs(a.days) - Math.abs(b.days) || Math.abs(a.tx.amount - (p.net ?? 0)) - Math.abs(b.tx.amount - (p.net ?? 0))).slice(0, 5);
 }

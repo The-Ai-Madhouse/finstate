@@ -1,4 +1,5 @@
 import { GoalsView } from './views/GoalsView';
+import { PayslipsView } from './views/PayslipsView';
 import { UndoLayer } from './components/Undo';
 import { StatementSwitcher } from './components/PeriodPrompt';
 import { NEEDS_REVIEW } from '../domain/classify';
@@ -89,6 +90,7 @@ export function App() {
         ))}
 
         <div className="nav-tools">
+          <NavItem id="payslips" label="Lønsedler" icon={<span className="step">▤</span>} />
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
         </div>
         <div className="nav-foot">
@@ -99,7 +101,7 @@ export function App() {
       <div className="main">
         <TopBar />
         <div className="content" data-view={view} key={view}>
-          {view !== 'overview' && view !== 'budget' && view !== 'goals' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
+          {view !== 'overview' && view !== 'budget' && view !== 'goals' && view !== 'payslips' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
           {view === 'overview' && <OverviewView />}
           {view === 'import' && <ImportView />}
           {view === 'ledger' && <LedgerView />}
@@ -111,6 +113,7 @@ export function App() {
           {view === 'versions' && <VersionsView />}
           {view === 'budget' && <BudgetView />}
           {view === 'goals' && <GoalsView />}
+          {view === 'payslips' && <PayslipsView />}
         </div>
       </div>
     </div>
@@ -141,6 +144,8 @@ function TopBar() {
       <div className="topbar">
         {view === 'budget'
           ? <span className="crumb">Dagligt budget · <b>Abonnementer & regninger</b> <span className="muted">(adskilt fra financial statementet)</span></span>
+          : view === 'payslips'
+          ? <span className="crumb">Bilag · <b>Lønsedler</b> <span className="muted">(læses og gemmes kun på din computer)</span></span>
           : view === 'goals'
           ? <span className="crumb">Dagligt budget · <b>Mål</b> <span className="muted">(planlægning – flytter ingen penge)</span></span>
           : period

@@ -117,6 +117,8 @@ export interface Attachment {
   addedAt: string;
   /** Hvad det er – vises i stedet for filnavnet, fx "Lønseddel". */
   label?: string;
+  /** En lønseddel: det vigtigste fra aflæsningen (til oversigten over lønsedler). Beløb i øre. */
+  payslip?: { periodFrom?: string; periodTo?: string; payDate?: string; gross?: number; net?: number; provider?: string };
 }
 
 /** Kurtage på en handel (alle beløb i øre, uden fortegn). Køb: i alt = pris + kurtage. Salg: i alt = pris − kurtage. */
