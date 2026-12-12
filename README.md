@@ -5,23 +5,78 @@ Personligt financial statement (årligt – Regnskab kan også vise et halvår) 
 ```bash
 npm install
 npm start        # åbner http://127.0.0.1:5173
+npm run demo     # demo med fiktive data på http://127.0.0.1:5190 – rører ikke dine rigtige data
 npm test         # tests af regnskabsmotoren
 ```
 
-> **Login med 2FA og kryptering.** Første gang vælger du en adgangskode og tilføjer Finstate i en 2FA-app
-> (Google Authenticator, 1Password …). Login holder i 4 uger pr. enhed. Data gemmes **krypteret** (AES-256-GCM) i
-> `~/Documents/Finstate/` (anden mappe: `FINSTATE_DIR=/sti npm start` – altid uden for projektet) og kan kun låses
-> op med adgangskode + 2FA. Glemmer du adgangskoden, kan data ikke gendannes.
+> **Automatisk bankimport (Enable Banking):** under *Importér* kan du hente transaktioner direkte fra banken i stedet for
+> CSV-filer. Opret din egen gratis app hos Enable Banking (Control Panel → Applications; gratis til dine egne konti og
+> personlig brug), tilføj `http://127.0.0.1:5173/api/bank/callback` som redirect URL, aktivér den ved at knytte dine konti, og
+> vælg .pem-filen i Finstate. Nøglen gemmes krypteret i datamappen (`bank.json`) og sendes aldrig til browseren; Finstate
+> underskriver selv forespørgslerne. Du logger ind med MitID hos banken, og adgangen gælder typisk op til 180 dage.
+> Kun bogførte transaktioner hentes, og det er sikkert at hente samme periode igen – intet importeres to gange.
+> Kræver Finstate på din egen computer (`npm start` / Mac-appen) – ikke demoen.
+
+> **Lønseddel → opdeling:** Åbn *Opdel* på en lønindbetaling og vælg *Udfyld fra lønseddel (PDF)*. Lønsedlen læses
+> lokalt i browseren (pdf.js) – A-skat, AM-bidrag, ATP, egen pension og andre træk bliver dele, og resten er lønnen før
+> skat. Finstate tjekker, at "til udbetaling" passer med indbetalingen, og viser arbejdsgiverens pension og optjent
+> ferietillæg til orientering. Testet på Danløn, Shine Salary og Dataløn (månedsløn og 14-dages fra 2024, nyeste udgave og
+> den engelske fra 2025) – genskabt efter deres offentlige eksempler – og en lønseddel uden fortegn. Skattefri beløb (fx kilometerpenge) bliver en indtægt for sig. Kun PDF'er med tekst – ikke scanninger.
+
+> **Lønsedler** (i menuen): se alle gemte lønsedler (periode, løn før skat, udbetalt – klik 📎 for at åbne), og træk nye
+> ind. Finstate foreslår den indbetaling, lønsedlen hører til (omkring udbetalingsdagen og helst med præcis det udbetalte
+> beløb – eller samme løn før skat, hvis lønnen allerede er opdelt), og åbner Opdel med det hele udfyldt. Opdelingen
+> sammenlignes løbende med lønsedlen: slettes eller ændres en del, står der præcis hvad, og du skal bekræfte, før den gemmes.
+>
+> **Lønsedlen gemmes på transaktionen:** når du har brugt en lønseddel i *Opdel*, gemmes PDF'en krypteret i datamappen
+> (`attachments/`) og vises som 📎 på transaktionen – klik for at åbne den igen. Den kommer også med i backuppen.
+>
+> **Brutto eller netto i Regnskab:** for hovedkategorier, der deler transaktion med andre indtægter/udgifter (fx løn og
+> skat i en opdeling), kan du vælge *Brutto* (løn før skat, skatten for sig) eller *Netto* (skatten trukket fra lønnen).
+> Resultatet og balancen er de samme – kun opstillingen ændres.
+
+> **Demo til fremvisning:** `npm run demo` starter den samme app på sin egen port (5190) med fem års fiktive financial
+> statements (2022–2026) – abonnementer, mål, kurtage, afstemning, overførsler, versioner og indsigter har alle noget at vise.
+> Øverst står en lilla markering *Demo · fiktive data*. Alt ligger kun i hukommelsen i fanen: intet gemmes, serveren svarer
+> ikke på et eneste `/api`-kald, og datamappen (`~/Documents/Finstate`) bliver hverken læst eller ændret. Genindlæs siden
+> (eller tryk *Nulstil*) for at starte forfra. Kan køre samtidig med `npm start`.
+
+> **Kun på din computer, intet login.** Med `npm start` kører Finstate kun på din computer (127.0.0.1), og der er intet login.
+> Data gemmes **krypteret** (AES-256-GCM) i `~/Documents/Finstate/` (anden mappe: `FINSTATE_DIR=/sti npm start` – altid uden
+> for projektet); nøglen ligger i `local.key` i samme mappe og kan kun læses af din bruger.
+> Har en mappe et login (adgangskode + 2FA, fx fra en ældre backup), låser du den op én gang. `FINSTATE_LOGIN=on` kræver login
+> hver gang. Glemmer du adgangskoden til en mappe uden `local.key`, kan data ikke gendannes.
 >
 > **Versioner** (knappen øverst): gem en navngiven milepæl, se hvad der er ændret siden, og gå tilbage.
 >
 > **Navigation:** siden står i adresselinjen (fx `#/settings/categories`), så browserens frem/tilbage og genindlæsning
 > virker overalt. "Gå til →" og "Vis →" fører direkte hen til det, der mangler, og fremhæver det tydeligt, indtil du klikker
 > et andet sted.
->
-> **Raspberry Pi:** `npm run build && npm run serve` kører Finstate som selvstændig server. Se
-> [deploy/RASPBERRY-PI.md](deploy/RASPBERRY-PI.md) for sikker opsætning **kun på hjemmenetværket** (HTTPS, firewall, afviser alt udefra),
-> systemd og backup til din computer (`scripts/backup-from-pi.sh`).
+
+> **Mac: Finstate som app med ikon** – uden terminal. Kør én gang i projektmappen på din Mac:
+> `npm run mac:app`. Så ligger **Finstate** i `~/Applications` (træk den gerne til Dock). Dobbeltklik starter Finstate
+> usynligt i baggrunden på din egen computer (127.0.0.1, intet login) og åbner den i sit eget vindue i Chrome, Edge eller
+> Brave (ellers i din standardbrowser). Data ligger krypteret i `~/Documents/Finstate` – samme mappe som `npm start`.
+> Afslut via Dock (højreklik → Afslut). Kræver Node 22 på Mac'en.
+> **Lås med Touch ID:** Finstate åbnes kun, når du har godkendt med Touch ID (eller din Mac-adgangskode) – ligesom andre apps –
+> og låses igen efter 15 minutter uden aktivitet (eller med *🔒 Lås* øverst). Så længe den er låst, kan hverken en anden fane
+> eller et andet program hente dine data fra Finstate. Touch ID kræver Xcodes kommandolinjeværktøjer (`xcode-select --install`);
+> uden dem spørger Finstate om Mac-adgangskoden. Andet antal minutter: skriv tallet i
+> `~/Library/Application Support/Finstate/lock-minutes`. Slå låsen fra: lav filen `no-lock` samme sted. Slå også **FileVault**
+> til, så dine data er krypteret, hvis Mac'en bliver stjålet.
+> **Opdatering:** dobbeltklik på **Opdater Finstate** (ligger ved siden af Finstate) – den henter den nyeste version
+> (`git pull`), installerer nye pakker, hvis der er nogen, bygger og genstarter Finstate. Uden terminal; en besked viser,
+> hvad der er nyt. Har du ændret i projektet selv, opdaterer den ikke (så intet går tabt). I terminalen: `npm run mac:update`.
+
+> **Mål** (under *Dagligt budget*): skriv dine opsparingsmål ind – rejse, ferie, buffer, bil … – med beløb (eller poster),
+> dato, hvad du allerede har sparet, og hvad du kan spare pr. måned. Finstate viser, hvad det kræver pr. måned, hvornår du når
+> det med din plan, og om det er realistisk i forhold til det, du i snit har tilbage hver måned i dine bankdata. Kun
+> planlægning – der flyttes ingen penge, og regnskabet påvirkes ikke.
+
+> **Dagligt budget – abonnementer & regninger** (i menuen under *Dagligt budget*): adskilt fra financial statementet og
+> uden periode. Finstate finder selv dine faste træk (samme modtager med fast rytme – måned, kvartal, halvår eller år – og
+> nogenlunde samme beløb) og viser dem i en kalender med ✓ for betalte, næste store regning og de næste 12 måneder.
+> Har den taget fejl, så ret abonnementet eller skjul det; mangler der et, så tilføj det. Kun dine rettelser gemmes.
 
 ## Privatliv
 - Ingen server, intet login, ingen analytics. En Content-Security-Policy i `index.html` forhindrer siden i at

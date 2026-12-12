@@ -6,15 +6,19 @@
   "scripts": {
     "dev": "vite",
     "start": "vite --open",
+    "demo": "vite --mode demo --open",
     "app": "npm run build && vite preview --open",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "serve": "node --experimental-strip-types --no-warnings server/main.ts"
+    "mac:app": "bash scripts/mac/make-app.sh",
+    "mac:update": "bash scripts/mac/update.sh"
   },
   "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "papaparse": "^5.7.0",
+    "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -1,5 +1,6 @@
 import { TRANSFER_LABEL, transferInfo, type TransferInfo } from '../../domain/transfers';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { moveKey, openMoves } from '../../domain/openMoves';
 import { addDays } from '../../domain/util';
 import { dateShort, kr } from '../../domain/format';
 import { balanceSources, plSources } from '../../domain/ledger';
@@ -158,6 +159,14 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
     : balanceSources(e.ledger, refKey, period);
   const sign = side === 'asset' ? 1 : -1;
   const ownAccountId = refKey.startsWith('acc:') ? refKey.slice(4) : undefined;
+  // "Det, der er tilbage": bevægelser, der ikke er parret/går op (afstemte poster) – eller overførsler uden modpost (bankkonti).
+  const om = view === 'period' ? openMoves(data, e.ledger, e.resolved, e.txById, refKey, period) : undefined;
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const isOpen = (p: { txId?: string; openItemId?: string }) => { const k = moveKey(p); return !!k && !!om?.keys.has(k); };
+  const openCount = om ? new Set(src.moves.filter(isOpen).map(moveKey)).size + (om.primo ? 1 : 0) : 0;
+  const filtering = !!om && onlyOpen;
+  const shownMoves = filtering ? src.moves.filter(isOpen) : src.moves;
+  const openLabel = om?.mode === 'transfers' ? 'Mangler modpost' : 'Går ikke op';
   const acc = (id?: string) => data.accounts.find((a) => a.id === id);
 
   useEffect(() => {
@@ -199,27 +208,45 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
             : <>{period.name} · {dateShort(period.start)} – {dateShort(period.end)}</>}
         </p>
 
-        {view === 'period' && (
+        {om && (
+          <div className="row" style={{ marginBottom: 10, gap: 10 }}>
+            <div className="seg" role="radiogroup" aria-label="Vis">
+              <button role="radio" aria-checked={!onlyOpen} className={!onlyOpen ? 'on plain' : ''} onClick={() => setOnlyOpen(false)}>Alle</button>
+              <button role="radio" aria-checked={onlyOpen} className={onlyOpen ? 'on plain' : ''} onClick={() => setOnlyOpen(true)}>{openLabel} ({openCount})</button>
+            </div>
+            <span className="small ink2">{om.mode === 'transfers'
+              ? 'Interne overførsler, hvor den anden side ikke er fundet.'
+              : 'Det, der ikke er parret – eller er parret, men ikke går op. Det, der går op, er sorteret fra.'}</span>
+          </div>
+        )}
+
+        {view === 'period' && !filtering && (
           <div className="row" style={{ padding: '6px 0', borderBottom: '1px solid var(--line-strong)' }}>
             <b>Primo</b><span className="muted small">pr. {dateShort(primoDate)}</span><span className="spacer" /><b><Money precise v={sign * src.primo} /></b>
           </div>
         )}
+        {filtering && om?.primo !== undefined && (
+          <div className="row" style={{ padding: '6px 0', borderBottom: '1px solid var(--line-strong)' }}>
+            <b>Primo – ikke afklaret</b><span className="muted small">fra før perioden</span><span className="spacer" /><b><Money precise v={sign * om.primo} /></b>
+          </div>
+        )}
 
         <section className="modal-section" style={{ marginTop: 10 }}>
-          <div className="section-label">{view === 'primo' ? `Posteringer til og med ${dateShort(primoDate)}` : 'Bevægelser i perioden'} ({src.moves.length})</div>
-          {!src.moves.length ? <p className="muted small">{view === 'primo' ? 'Ingen posteringer før perioden – primo er 0.' : 'Ingen bevægelser i perioden.'}</p> : (
+          <div className="section-label">{view === 'primo' ? `Posteringer til og med ${dateShort(primoDate)}` : filtering ? `${openLabel} i perioden` : 'Bevægelser i perioden'} ({shownMoves.length})</div>
+          {!shownMoves.length ? <p className="muted small">{view === 'primo' ? 'Ingen posteringer før perioden – primo er 0.' : filtering ? (om!.primo !== undefined ? 'Ingen af periodens bevægelser – kun primo er ikke afklaret.' : `Alt går op ✓ – ${om!.mode === 'transfers' ? 'alle overførsler har en modpost' : 'intet er tilbage'}.`) : 'Ingen bevægelser i perioden.'}</p> : (
             <div className="modal-scroll">
               <table>
                 <thead><tr><th>Dato</th><th>Tekst</th><th>Fra/til</th><th>Overførsel</th><th className="num">Beløb</th><th /></tr></thead>
                 <tbody>
-                  {[...src.moves].sort((a, b) => (a.date < b.date ? -1 : 1)).map((p, i) => {
+                  {[...shownMoves].sort((a, b) => (a.date < b.date ? -1 : 1)).map((p, i) => {
                     const d = describe(p);
                     return (
                       <tr key={i}>
                         <td className="small">{dateShort(p.date)}</td>
                         <td className="ellipsis" style={{ maxWidth: 340 }} title={d.text}>{d.text}{d.note && <div className="small muted ellipsis">✎ {d.note}</div>}</td>
                         <td className="small muted">{d.where}</td>
-                        <td className="small">{'xfer' in d && d.xfer && <XferChip info={d.xfer} />}</td>
+                        <td className="small">{'xfer' in d && d.xfer && <XferChip info={d.xfer} />}
+                          {om?.mode === 'settle' && moveKey(p) && (om.carried.has(moveKey(p)!) ? <span className="chip" title="Tages med til næste periode">tages med</span> : isOpen(p) ? <span className="chip review" title="Ikke parret – eller i en gruppe, der ikke går op">går ikke op</span> : null)}</td>
                         <td className="num"><Money precise signed colored v={sign * p.amount} /></td>
                         <td className="num" style={{ whiteSpace: 'nowrap' }}>
                           {'xfer' in d && d.xfer && <button className="btn sm ghost" title="Se overførslen på Overførsler-siden – par, ophæv eller ret" onClick={() => { onClose(); useStore.getState().showTransfers({ txId: d.txId }); }}>Overførsler →</button>}
@@ -242,12 +269,23 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
           </div>
         )}
 
+        {filtering && om ? (
+          <div className="row" style={{ marginTop: 12, borderTop: '1.5px solid var(--ink)', paddingTop: 10, gap: 8 }}>
+            <b>Tilbage i alt</b>
+            <span className="muted small">{om.mode === 'transfers' ? 'overførsler uden modpost' : `af ultimo ${kr(Math.abs(src.ultimo))} – resten går op`}</span>
+            <span className="spacer" />
+            {ownAccountId && <button className="btn sm ghost" onClick={() => { onClose(); useStore.getState().showTransfers(om.mode === 'transfers' ? { accountId: ownAccountId, status: 'missing' } : { settle: true, postId: ownAccountId }); }}>
+              {om.mode === 'transfers' ? 'Find modposterne →' : 'Afstem posten →'}</button>}
+            <b><Money precise v={sign * om.remaining} /></b>
+          </div>
+        ) : (
         <div className="row" style={{ marginTop: 12, borderTop: '1.5px solid var(--ink)', paddingTop: 10 }}>
           <b>{view === 'primo' ? 'Primo' : 'Ultimo'}</b>
           <span className="muted small">{view === 'primo' ? `pr. ${dateShort(primoDate)}` : `pr. ${dateShort(period.end)} = primo ${sign * (src.ultimo - src.primo) >= 0 ? '+' : '−'} ${kr(Math.abs(src.ultimo - src.primo))}`}</span>
           <span className="spacer" />
           <b><Money precise v={sign * src.ultimo} /></b>
         </div>
+        )}
       </div>
     </div>
   );

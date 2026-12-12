@@ -15,8 +15,9 @@ import { TX_TYPE_LABEL } from '../../domain/types';
 import { download, useEngine, usePeriod } from '../../store/actions';
 import { useData, useStore } from '../../store/store';
 import { BarCompare } from '../components/charts';
-import { SourcesDialog } from '../components/SourcesDialog';
+import { BalanceSourcesDialog, SourcesDialog } from '../components/SourcesDialog';
 import { Insights } from '../components/Insights';
+import { EstimateBadge, EstimateNote } from '../components/EstimateBadge';
 import { AmountInput, internalTargetName, Money, ResultParts, SearchCombo } from '../components/common';
 
 export function StatementView() {
@@ -24,6 +25,9 @@ export function StatementView() {
   const period = usePeriod();
   const update = useStore((s) => s.update);
   const [compare, setCompare] = useState(false);
+  // Sammenlign pr. måned (gennemsnit) eller hele perioden (pr. år / halvår). Huskes i browseren.
+  const [unit, setUnitState] = useState<'month' | 'total'>(() => { try { return localStorage.getItem('finstate:ui:compareUnit') === 'total' ? 'total' : 'month'; } catch { return 'month'; } });
+  const setUnit = (u: 'month' | 'total') => { setUnitState(u); try { localStorage.setItem('finstate:ui:compareUnit', u); } catch { /* ingen adgang */ } };
   if (!period) return <NoPeriod />;
   const { data } = e;
   const scope: Scope = period.show && scopeAvailable(period, period.show) ? period.show : 'year';
@@ -71,7 +75,7 @@ export function StatementView() {
 
   const cf = cashflow(s, data.categories);
   const cfPrev = prev ? cashflow(prev, data.categories) : undefined;
-  const compareTo = compare && prev ? { s: prev, cf: cfPrev!, name: prevP!.name } : undefined;
+  const compareTo = compare && prev ? { s: prev, cf: cfPrev!, name: prevP!.name, unit, unitLabel: scope === 'year' ? 'pr. år' : 'i alt' } : undefined;
 
   return (
     <div className="stack">
@@ -92,19 +96,27 @@ export function StatementView() {
         <span>{dateDa(view.start)} – {dateDa(view.end)}</span>
         <span className="spacer" />
         <label className="row small ink2">
-          <input type="checkbox" checked={compare} disabled={!prev} onChange={(ev) => setCompare(ev.target.checked)} /> Sammenlign pr. måned med
+          <input type="checkbox" checked={compare} disabled={!prev} onChange={(ev) => setCompare(ev.target.checked)} /> Sammenlign med
         </label>
         <SearchCombo className="sm" options={compareOptions(data, period, scope)}
           value={period.compareToId} allowClear={`Automatisk${prevP && !period.compareToId ? ` (${prevP.name})` : ''}`} searchPlaceholder="Søg år eller halvår…" ariaLabel="Sammenlign med"
           onChange={(id) => update((d) => ({ ...d, periods: d.periods.map((p) => (p.id === period.id ? { ...p, compareToId: id } : p)) }))} />
+        <span className="seg" role="radiogroup" aria-label="Sammenlign pr. måned eller pr. år"
+          title={inProgress(period) && scope === 'year' ? 'Pr. år: hele periodens beløb. Året er ikke slut endnu – pr. måned er mere retvisende, indtil det er.' : 'Pr. måned: gennemsnit pr. måned. Pr. år: hele periodens beløb.'}>
+          {(['month', 'total'] as const).map((u) => (
+            <button key={u} className={unit === u ? 'on plain' : ''} role="radio" aria-checked={unit === u} onClick={() => { setUnit(u); if (prev) setCompare(true); }}>
+              {u === 'month' ? 'pr. måned' : scope === 'year' ? 'pr. år' : 'i alt'}
+            </button>
+          ))}
+        </span>
       </div>
       {scope !== 'year' && <MidYearValues period={period} />}
 
       <div className="fs-grid">
         <section className="fs-card">
           <h2 className="fs-title">Resultatopgørelse</h2>
-          <PlSection title="Indtægter" kind="income" now={s.income} uncat={s.uncategorized.income} total={s.incomeTotal} months={cf.months} compareTo={compareTo} period={view} />
-          <PlSection title="Udgifter" kind="expense" now={s.expense} uncat={s.uncategorized.expense} total={s.expenseTotal} months={cf.months} compareTo={compareTo} period={view} />
+          <PlSection title="Indtægter" kind="income" net={s} now={s.income} uncat={s.uncategorized.income} total={s.incomeTotal} months={cf.months} compareTo={compareTo} period={view} />
+          <PlSection title="Udgifter" kind="expense" net={s} now={s.expense} uncat={s.uncategorized.expense} total={s.expenseTotal} months={cf.months} compareTo={compareTo} period={view} />
         </section>
         <Summary s={s} cf={cf} cfPrev={compareTo ? cfPrev : undefined} prevName={prevP?.name} />
       </div>
@@ -118,7 +130,7 @@ export function StatementView() {
         <div className="card"><h2>Udgifter pr. kategori</h2><BarCompare rows={rowsFor(s.expense, prev?.expense)} nowLabel={view.name} prevLabel={prevP?.name} /></div>
         <div className="card"><h2>Indtægter pr. kategori</h2><BarCompare rows={rowsFor(s.income, prev?.income)} nowLabel={view.name} prevLabel={prevP?.name} /></div>
       </div>
-      <Insights period={view} equityOpen={s.equityOpen} result={s.result} incomeTotal={s.incomeTotal} expenseTotal={s.expenseTotal} />
+      <Insights period={view} equityOpen={s.equityOpen} result={s.result} incomeTotal={s.incomeTotal} expenseTotal={s.expenseTotal} posts={s.rows} />
 
       <p className="small muted row">
         Kontrol: egenkapital primo {kr(s.equityOpen)} + resultat {kr(s.result)}{s.openingInPeriod ? ` + åbningsposter ${kr(s.openingInPeriod)}` : ''} = ultimo {kr(s.equityClose)}{' '}
@@ -139,13 +151,31 @@ export function rowsFor(now: CatTotal[], prev?: CatTotal[]) {
 
 const fmtMonths = (m: number) => new Intl.NumberFormat('da-DK', { maximumFractionDigits: 2 }).format(m);
 
-type CompareTo = { s: Statement; cf: Cashflow; name: string };
+type CompareTo = { s: Statement; cf: Cashflow; name: string; unit: 'month' | 'total'; unitLabel: string };
 
-/** Indtægter eller udgifter: Beskrivelse | I perioden | Pr. måned (+ evt. sammenligning pr. måned). */
-function PlSection({ title, kind, now, uncat, total, months, compareTo, period }: {
+/** Indtægter eller udgifter: Beskrivelse | I perioden | Pr. måned (+ evt. sammenligning pr. måned eller pr. år). */
+function PlSection({ title, kind, now, uncat, total, months, compareTo, period, net }: {
   title: string; kind: 'income' | 'expense'; now: CatTotal[]; uncat: number; total: number; months: number; compareTo?: CompareTo; period: Period;
+  /** Hvilke kategorier der kan vises netto – og hvor meget der er modregnet. */
+  net: { nettable: string[]; netted: Record<string, number> };
 }) {
-  const { categories } = useData();
+  const { categories, settings } = useData();
+  const netOn = new Set(settings.netCategories ?? []);
+  const setNet = (id: string, on: boolean) => update((d) => {
+    const cur = new Set(d.settings.netCategories ?? []);
+    if (on) cur.add(id); else cur.delete(id);
+    return { ...d, settings: { ...d.settings, netCategories: [...cur] } };
+  });
+  /** Brutto | Netto – kun for hovedkategorier, der deler transaktion med andre indtægter/udgifter (fx løn og skat). */
+  const netSeg = (id: string) => (
+    <span className="seg net-seg" role="radiogroup" aria-label="Brutto eller netto" onClick={(ev) => ev.stopPropagation()}
+      title={netOn.has(id)
+        ? `Netto: ${kr(net.netted[id] ?? 0)} fra samme transaktioner (fx skat på lønnen) er modregnet her i stedet for at stå for sig. Resultatet er det samme.`
+        : 'Brutto: træk fra samme transaktioner (fx skat på lønnen) står for sig. Vælg Netto for at modregne dem her.'}>
+      <button className={!netOn.has(id) ? 'on plain' : ''} role="radio" aria-checked={!netOn.has(id)} onClick={() => setNet(id, false)}>Brutto</button>
+      <button className={netOn.has(id) ? 'on plain' : ''} role="radio" aria-checked={netOn.has(id)} onClick={() => setNet(id, true)}>Netto</button>
+    </span>
+  );
   const update = useStore((st) => st.update);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const prevList = compareTo ? (kind === 'income' ? compareTo.s.income : compareTo.s.expense) : undefined;
@@ -154,7 +184,11 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period }
   const prevAmount = new Map<string, number>();
   const collect = (list: CatTotal[]) => { for (const c of list) { prevAmount.set(c.id, c.amount); collect(c.children); } };
   if (prevList) collect(prevList);
-  const ppm = (id: string) => (compareTo ? perMonth(prevAmount.get(id) ?? 0, compareTo.cf.months) : 0);
+  // Sammenligningen: pr. måned (gennemsnit) eller hele periodens beløb.
+  const byTotal = compareTo?.unit === 'total';
+  const ppm = (id: string) => (compareTo ? (byTotal ? prevAmount.get(id) ?? 0 : perMonth(prevAmount.get(id) ?? 0, compareTo.cf.months)) : 0);
+  const cur = (v: number) => (byTotal ? v : pm(v));
+  const prevT = (v: number) => (compareTo ? (byTotal ? v : perMonth(v, compareTo.cf.months)) : 0);
   const delta = (cur: number, before: number) => {
     const d = cur - before;
     const good = kind === 'income' ? d >= 0 : d <= 0;
@@ -194,10 +228,11 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period }
         onClick={() => kids.length && setOpen(new Set(isOpen ? [...open].filter((x) => x !== c.id) : [...open, c.id]))}>
         <td style={depth ? { paddingLeft: 10 + depth * 16 } : undefined}>
           <span className="caret">{kids.length ? (isOpen ? '▾' : '▸') : ''}</span>{c.name} {passiveChip(catId)}
+          {depth === 0 && !c.own && (net.nettable.includes(c.id) || netOn.has(c.id)) && netSeg(c.id)}
         </td>
         <td className="num">{amountLink(c.amount, label, c.cats.map((id) => `cat:${id}`))}</td>
         <td className="num">{depth ? <Money v={pm(c.amount)} /> : <b><Money v={pm(c.amount)} /></b>}</td>
-        {compareTo && <><td className="num muted"><Money v={ppm(c.id)} /></td><td className="num">{delta(pm(c.amount), ppm(c.id))}</td></>}
+        {compareTo && <><td className="num muted"><Money v={ppm(c.id)} /></td><td className="num">{delta(cur(c.amount), ppm(c.id))}</td></>}
       </tr>,
     ];
     if (isOpen) for (const k of kids) rows.push(...rowsOf(k, depth + 1, c.own ? path : [...path, c.name]));
@@ -210,7 +245,9 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period }
         <thead>
           <tr>
             <th>Beskrivelse</th><th className="num">I perioden</th><th className="num">Pr. måned</th>
-            {compareTo && <><th className="num">{compareTo.name} pr. md.</th><th className="num">Ændring pr. md.</th></>}
+            {compareTo && (byTotal
+              ? <><th className="num">{compareTo.name} {compareTo.unitLabel}</th><th className="num">Ændring {compareTo.unitLabel}</th></>
+              : <><th className="num">{compareTo.name} pr. md.</th><th className="num">Ændring pr. md.</th></>)}
           </tr>
         </thead>
         <tbody>
@@ -220,7 +257,7 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period }
             <td>{title} i alt</td>
             <td className="num"><Money v={total} /></td>
             <td className="num"><Money v={pm(total)} /></td>
-            {compareTo && <><td className="num muted"><Money v={perMonth(prevTotal, compareTo.cf.months)} /></td><td className="num">{delta(pm(total), perMonth(prevTotal, compareTo.cf.months))}</td></>}
+            {compareTo && <><td className="num muted"><Money v={prevT(prevTotal)} /></td><td className="num">{delta(cur(total), prevT(prevTotal))}</td></>}
           </tr>
         </tbody>
       </table>
@@ -281,8 +318,14 @@ function BalanceColumns({ s }: { s: Statement }) {
     const a = accounts.find((x) => `acc:${x.id}` === r.ref);
     return a ? typeName(accountTypes, a) : 'Andet';
   };
+  // Klik på et beløb: hvad består posten af (primo, bevægelser, ultimo) – og hvad går ikke op.
+  const [sources, setSources] = useState<{ ref: string; label: string; side: 'asset' | 'liability' }>();
+  const link = (r: BsRow, sd: 'asset' | 'liability', node: React.ReactNode, title: string) => (
+    <button className="amount-link" title={title} onClick={() => setSources({ ref: r.ref, label: r.label, side: sd })}>{node}</button>
+  );
   return (
     <div className="fs-bal">
+      {sources && <BalanceSourcesDialog refKey={sources.ref} label={sources.label} side={sources.side} period={s.period} onClose={() => setSources(undefined)} />}
       {(['asset', 'liability'] as const).map((sd) => {
         const sign = sd === 'asset' ? 1 : -1;
         const rows = s.rows.filter((r) => r.side === sd && (r.open || r.close || r.kind === 'bank' || r.kind === 'valuation' || r.kind === 'tracked'));
@@ -299,9 +342,9 @@ function BalanceColumns({ s }: { s: Statement }) {
                   <tr key={g} className="fs-group"><td colSpan={3}>{g}</td></tr>,
                   ...rows.filter((r) => groupOf(r) === g).map((r) => (
                     <tr key={r.ref} className="sub">
-                      <td>{r.label}{noteOf(r) && <div className="small muted">{noteOf(r)}</div>}</td>
-                      <td className="num"><Money precise v={r.close * sign} /></td>
-                      <td className="num ink2"><Money precise v={(r.close - r.open) * sign} signed colored inverted={sd === 'liability'} />{r.kind === 'valuation' && <ResultParts parts={valuationResultInPeriod(e.data, e.ledger, s.period, r.ref.slice(4))} categories={e.data.categories} />}</td>
+                      <td>{r.label}{r.kind === 'valuation' && <EstimateBadge data={e.data} accountId={r.ref.slice(4)} date={s.period.end} />}{noteOf(r) && <div className="small muted">{noteOf(r)}</div>}</td>
+                      <td className="num">{link(r, sd, <Money precise v={r.close * sign} />, 'Se hvordan beløbet er kommet frem')}</td>
+                      <td className="num ink2">{link(r, sd, <Money precise v={(r.close - r.open) * sign} signed colored inverted={sd === 'liability'} />, 'Se bevægelserne i perioden')}{r.kind === 'valuation' && <ResultParts parts={valuationResultInPeriod(e.data, e.ledger, s.period, r.ref.slice(4))} categories={e.data.categories} />}</td>
                     </tr>
                   )),
                 ])}
@@ -318,6 +361,7 @@ function BalanceColumns({ s }: { s: Statement }) {
         <span className="fs-mid num"><Money precise v={s.equityClose} /></span>
         <span className={`small ${s.equityClose - s.equityOpen >= 0 ? 'pos' : 'neg'}`}>{signedKr(s.equityClose - s.equityOpen)} i perioden</span>
       </div>
+      <EstimateNote data={e.data} accountIds={s.rows.filter((r) => r.kind === 'valuation').map((r) => r.ref.slice(4))} date={s.period.end} />
     </div>
   );
 }

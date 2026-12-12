@@ -63,7 +63,7 @@ function completeCls(c: Classification, tx: Tx): Classification {
 
 const one = (tx: Tx, c: Classification): Split[] => [{ ...completeCls(c, tx), amount: tx.amount }];
 
-/** Anvend en husket opdeling: faste beløb med transaktionens fortegn, resten til linjen uden beløb. */
+/** Anvend en husket opdeling: faste beløb (positive følger transaktionens fortegn, negative går modsat), resten til linjen uden beløb. */
 export function splitLines(tx: Tx, splits: NonNullable<Rule['splits']>): Split[] {
   const sign = tx.amount < 0 ? -1 : 1;
   const fixed = splits.filter((s) => s.amount !== undefined).map((s) => ({ ...completeCls(s.cls, tx), amount: sign * s.amount! }));

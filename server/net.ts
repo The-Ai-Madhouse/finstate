@@ -1,6 +1,6 @@
 /**
- * Kun hjemmenetværket: Finstate svarer kun klienter med en privat (lokal) IP-adresse.
- * Kommer en forespørgsel nogensinde udefra (fx hvis routeren ved en fejl videresender en port), afvises den.
+ * Ekstra sikkerhed: Finstate svarer kun klienter med en privat (lokal) IP-adresse.
+ * Kommer en forespørgsel nogensinde udefra, afvises den.
  */
 import { isIP } from 'node:net';
 import type { IncomingMessage } from 'node:http';
@@ -25,8 +25,8 @@ export function isPrivateIp(raw: string | undefined): boolean {
 }
 
 /**
- * Klientens adresse. Står der en proxy på selve Pi'en foran (Caddy på 127.0.0.1), er den rigtige klient
- * den sidste adresse i X-Forwarded-For (Caddy sætter den selv og stoler ikke på, hvad klienten sender).
+ * Klientens adresse. Står der en proxy på samme maskine foran (på 127.0.0.1), er den rigtige klient
+ * den sidste adresse i X-Forwarded-For (proxyen sætter den selv og stoler ikke på, hvad klienten sender).
  */
 export function clientIp(req: IncomingMessage): string | undefined {
   const direct = req.socket.remoteAddress;

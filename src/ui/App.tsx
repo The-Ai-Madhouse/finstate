@@ -1,9 +1,15 @@
+import { GoalsView } from './views/GoalsView';
+import { PayslipsView } from './views/PayslipsView';
+import { SecuritiesView } from './views/SecuritiesView';
+import { UndoLayer } from './components/Undo';
 import { StatementSwitcher } from './components/PeriodPrompt';
 import { NEEDS_REVIEW } from '../domain/classify';
 import { inPeriod } from '../domain/engine';
 import { useEngine, usePeriod } from '../store/actions';
 import { useStore, type View } from '../store/store';
 import { VERSION_DETAILS, VERSION_LABEL } from '../version';
+import { DEMO } from '../demo';
+import { AppLockLayer, LockButton } from './components/AppLock';
 import { ViewHelp, nextStepOf, useGuide } from './components/Guide';
 import { BalanceView } from './views/BalanceView';
 import { ImportView } from './views/ImportView';
@@ -14,6 +20,7 @@ import { SlidesView } from './views/SlidesView';
 import { StatementView } from './views/StatementView';
 import { TransfersView } from './views/TransfersView';
 import { VersionsView } from './views/VersionsView';
+import { BudgetView } from './views/BudgetView';
 import { PairDialog } from './components/PairDialog';
 import { NavCallout, useNavFocus } from './components/NavFocus';
 
@@ -32,6 +39,7 @@ const RESULTS: { id: View; label: string; icon: string }[] = [
 
 export function App() {
   const saveMode = useStore((s) => s.saveStatus.mode);
+  const localMode = useStore((s) => s.saveStatus.local);
   const view = useStore((s) => s.view);
   const engine = useEngine();
   const period = usePeriod();
@@ -52,10 +60,16 @@ export function App() {
     <div className="app">
       <PairDialog />
       <NavCallout />
+      <UndoLayer />
+      <AppLockLayer />
       <nav className="nav" aria-label="Hovedmenu">
-        <div className="brand">◐ Finstate <small>lokalt & privat</small></div>
+        <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate {DEMO ? <small className="demo-tag" title="Fiktive data, der kun ligger i denne fane – intet gemmes">demo</small> : <small>lokalt & privat</small>}</div>
         <StatementSwitcher />
         <NavItem id="overview" label="Overblik" icon={<span className="step">⌂</span>} />
+
+        <div className="nav-label">Dagligt budget</div>
+        <NavItem id="budget" label="Abonnementer" icon={<span className="step bud-ic">◷</span>} />
+        <NavItem id="goals" label="Mål" icon={<span className="step goal-ic">★</span>} />
 
         <div className="nav-label">Arbejdsgang</div>
         {WORK.map((w) => {
@@ -77,17 +91,19 @@ export function App() {
         ))}
 
         <div className="nav-tools">
+          <NavItem id="securities" label="Værdipapirer" icon={<span className="step">↗</span>} />
+          <NavItem id="payslips" label="Lønsedler" icon={<span className="step">▤</span>} />
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
         </div>
         <div className="nav-foot">
-          Data forlader aldrig din computer. {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : 'Krypteret og kræver login med 2FA.'}
+          {DEMO ? 'Demo med fiktive data – intet gemmes, og dine rigtige data røres ikke.' : <>Data forlader aldrig din computer. {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : localMode ? 'Krypteret og kører kun på din computer.' : 'Krypteret og kræver login med 2FA.'}</>}
           <div className="nav-version" title={VERSION_DETAILS}>{VERSION_LABEL}</div>
         </div>
       </nav>
       <div className="main">
         <TopBar />
-        <div className="content">
-          {view !== 'overview' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
+        <div className="content" data-view={view} key={view}>
+          {view !== 'overview' && view !== 'budget' && view !== 'goals' && view !== 'payslips' && view !== 'securities' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
           {view === 'overview' && <OverviewView />}
           {view === 'import' && <ImportView />}
           {view === 'ledger' && <LedgerView />}
@@ -97,6 +113,10 @@ export function App() {
           {view === 'slides' && <SlidesView />}
           {view === 'settings' && <SettingsView />}
           {view === 'versions' && <VersionsView />}
+          {view === 'budget' && <BudgetView />}
+          {view === 'goals' && <GoalsView />}
+          {view === 'payslips' && <PayslipsView />}
+          {view === 'securities' && <SecuritiesView />}
         </div>
       </div>
     </div>
@@ -117,6 +137,7 @@ function NavItem({ id, label, icon, extra, title, disabled }: { id: View; label:
 }
 
 function TopBar() {
+  const view = useStore((s) => s.view);
   const storageError = useStore((s) => s.storageError);
   const save = useStore((s) => s.saveStatus);
   const setView = useStore((s) => s.setView);
@@ -124,17 +145,38 @@ function TopBar() {
   return (
     <>
       <div className="topbar">
-        {period
+        {view === 'budget'
+          ? <span className="crumb">Dagligt budget · <b>Abonnementer & regninger</b> <span className="muted">(adskilt fra financial statementet)</span></span>
+          : view === 'securities'
+          ? <span className="crumb">Formue · <b>Værdipapirer</b> <span className="muted">(kurser er vejledende – dine egne værdier tæller)</span></span>
+          : view === 'payslips'
+          ? <span className="crumb">Bilag · <b>Lønsedler</b> <span className="muted">(læses og gemmes kun på din computer)</span></span>
+          : view === 'goals'
+          ? <span className="crumb">Dagligt budget · <b>Mål</b> <span className="muted">(planlægning – flytter ingen penge)</span></span>
+          : period
           ? <span className="crumb">Financial statement · <b>{period.name}</b> <span className="muted">({period.start} – {period.end})</span></span>
           : <span className="crumb muted">Intet financial statement valgt</span>}
         <span className="spacer" />
-        {save.mode === 'file'
+        {DEMO
+          ? <DemoChip />
+          : save.mode === 'file'
           ? <span className="chip user" title={`Krypteret (AES-256) i ${save.dir}/finstate.json${save.savedAt ? ` · senest gemt ${new Date(save.savedAt).toLocaleString('da-DK')}` : ''}`}>🔒 Krypteret og gemt</span>
           : save.mode === 'error' ? <span className="chip review" title={save.error}>⚠ Ikke gemt</span> : null}
+        <LockButton />
         <button className="btn sm" onClick={() => setView('versions')} title="Gem en version (milepæl), se ændringer siden – og gå tilbage">🕘 Versioner</button>
       </div>
       {storageError && <div className="banner error" style={{ margin: '12px 24px 0' }}>{storageError}</div>}
       {save.mode === 'error' && save.error && <div className="banner warn" style={{ margin: '12px 24px 0' }}>{save.error}</div>}
     </>
+  );
+}
+
+/** Demo: en tydelig, men diskret markering – og en knap, der starter demoen forfra. */
+function DemoChip() {
+  return (
+    <span className="demo-chip" title="Alt her er opdigtet. Ændringer ligger kun i denne fane og forsvinder, når siden genindlæses.">
+      <span className="demo-dot" aria-hidden />Demo · fiktive data
+      <button className="linkish" onClick={() => { if (confirm('Start demoen forfra? Dine ændringer i demoen forsvinder.')) location.reload(); }}>Nulstil</button>
+    </span>
   );
 }

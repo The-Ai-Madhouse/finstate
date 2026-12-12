@@ -16,6 +16,10 @@ import { importCoverage } from '../../domain/engine';
 import { importFiles, removeImport, setImportRange, type ImportFile } from '../../domain/imports';
 import { dateDa } from '../../domain/format';
 import { AccountSelect, Empty, Money, SearchCombo, InfoBox } from '../components/common';
+import { BankCard } from '../components/BankConnect';
+import { newTrades, parseBrokerTrades, tradeTxs, withBrokerTrades, withTradesAsTransfers } from '../../domain/brokerTrades';
+import { resolveAll } from '../../domain/classify';
+import { syncDepots } from '../depotSync';
 
 interface Pending {
   key: string;
@@ -119,6 +123,7 @@ function ImportInner() {
     <div className="stack">
       <h1>Importér bankdata</h1>
       <CoverageCard />
+      <BankCard />
       <InfoBox label="Sådan henter du filen">
         Eksportér transaktioner som CSV fra netbanken for hver konto (typisk under kontoen → Eksportér). Filen læses kun her i browseren.
         Det er sikkert at importere overlappende perioder – transaktioner, der allerede findes, springes over.
@@ -159,6 +164,7 @@ const FIELDS: { k: keyof ColumnMapping; label: string; required?: boolean; help:
   { k: 'category', label: 'Bankens hovedkategori', help: 'Kun til forslag' },
   { k: 'subcategory', label: 'Bankens underkategori', help: 'Kun til forslag' },
   { k: 'accountName', label: 'Kontonavn', help: 'Vælger kontoen automatisk' },
+  { k: 'fee', label: 'Kurtage/gebyr', help: 'Værdipapirhandel: kurtagen skilles fra købsprisen' },
 ];
 
 function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: (p: Pending) => void; onDone: (msg: string) => void; onCancel: () => void }) {
@@ -171,9 +177,23 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
     const h = accountHint(p.sheet, p.mapping) ?? '';
     return broker && /^\d+$/.test(h.trim()) ? 'Depot' : h;
   });
-  const [setupSecurities, setSetupSecurities] = useState(true);
+  // Opret kun værdipapir-posten og interne flytninger, hvis man selv vælger det.
+  const [setupSecurities, setSetupSecurities] = useState(false);
+  // Køb/salg med ISIN og antal → depotets beholdning (så depotværdien kan estimeres ud fra kurser).
+  const brokerTrades = broker ? parseBrokerTrades(p.sheet) : { trades: [], skipped: [] };
+  const [useHoldings, setUseHoldingsState] = useState(() => { try { return localStorage.getItem('finstate:ui:brokerHoldings') === '1'; } catch { return false; } });
+  const setUseHoldings = (v: boolean) => { setUseHoldingsState(v); try { localStorage.setItem('finstate:ui:brokerHoldings', v ? '1' : '0'); } catch { /* ingen adgang */ } };
+  const valuationAssets = data.accounts.filter((a) => a.kind === 'valuation' && a.side === 'asset' && !a.archived);
+  const cashName = data.accounts.find((a) => a.id === p.accountId)?.name ?? newName;
+  const [holdTarget, setHoldTarget] = useState<string | undefined>(() =>
+    valuationAssets.find((a) => a.name === `${cashName} – værdipapirer`)?.id ?? (data.holdings ?? [])[0]?.accountId ?? valuationAssets.find((a) => /depot|værdipapir|aktie/i.test(a.name))?.id);
+  const newSecName = `${cashName || 'Depot'} – værdipapirer`;
+  const target = holdTarget ?? (setupSecurities ? 'new' : undefined);
+  const freshTrades = useHoldings && target ? (target === 'new' ? brokerTrades.trades : newTrades(data, target, brokerTrades.trades)) : [];
   const complete = isCompleteMapping(p.mapping);
   const [showCols, setShowCols] = useState(!complete);
+  const [showFile, setShowFile] = useState(false);
+  const [showTxs, setShowTxs] = useState(true);
   const built = complete && p.accountId ? buildTxs(p.sheet, p.mapping as ColumnMapping, p.accountId) : undefined;
   const fileDates = built?.txs.map((t) => t.date).sort() ?? [];
   const fileFirst = fileDates[0];
@@ -189,6 +209,9 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
   const fresh = preview?.txs.filter((t) => !existingById.has(t.id)) ?? [];
   // Allerede importerede transaktioner, som filen kan give en kommentar.
   const noteFills = preview?.txs.filter((t) => t.note && existingById.has(t.id) && !existingById.get(t.id)!.note) ?? [];
+  // Allerede importerede handler, hvor filen kan fortælle, hvad kurtagen var.
+  const tradeFills = preview?.txs.filter((t) => t.trade && existingById.has(t.id) && !existingById.get(t.id)!.trade) ?? [];
+  const trades = preview?.txs.filter((t) => t.trade).length ?? 0;
   const chain = preview ? orderChain(preview.txs) : undefined;
   const hint = accountHint(p.sheet, p.mapping);
   const useBank = data.settings.useBankCategories !== false;
@@ -211,17 +234,34 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
   const doImport = () => {
     if (!preview || !p.accountId) return;
     const notes = new Map(noteFills.map((t) => [t.id, t.note!]));
+    const tradeById = new Map(tradeFills.map((t) => [t.id, t.trade!]));
     const accountId = p.accountId;
+    let holdId: string | undefined;
     update((d) => {
       let next: typeof d = {
         ...d,
-        txs: [...d.txs.map((t) => (notes.has(t.id) ? { ...t, note: notes.get(t.id) } : t)), ...fresh],
+        txs: [...d.txs.map((t) => (notes.has(t.id) || tradeById.has(t.id)
+          ? { ...t, ...(notes.has(t.id) ? { note: notes.get(t.id) } : {}), ...(tradeById.has(t.id) ? { trade: tradeById.get(t.id) } : {}) }
+          : t)), ...fresh],
         imports: [...(d.imports ?? []), { id: uid('imp'), fileName: p.fileName, accountId, importedAt: new Date().toISOString(), txIds: preview.txs.map((t) => t.id), from, to }],
         importProfiles: { ...d.importProfiles, [p.sheet.headerSignature]: p.mapping as ColumnMapping },
       };
-      if (broker && setupSecurities) next = setupDepot(next, accountId, periodId);
+      // Har du valgt et depot til beholdningen, er det også dét, KØBT/SOLGT flytter penge til.
+      if (broker && setupSecurities) next = setupDepot(next, accountId, periodId, useHoldings && target && target !== 'new' ? target : undefined);
+      if (freshTrades.length && target) {
+        const tid = target === 'new' ? next.accounts.find((a) => a.name === newSecName)?.id : target;
+        if (tid) {
+          next = withBrokerTrades(next, tid, freshTrades).data;
+          holdId = tid;
+          // Køb og salg skal være flytninger til depotet – ellers tæller de som afkast. Dine egne valg røres ikke.
+          const loose = tradeTxs(next, resolveAll(next), tid).filter((x) => !x.ok && !x.tx.manual && !x.tx.splits?.length);
+          next = withTradesAsTransfers(next, tid, loose.map((x) => x.tx.id)).data;
+        }
+      }
       return next;
     });
+    // Find papirerne (ISIN), hent kurser og estimér depotværdien – i baggrunden, via Finstate på din computer.
+    if (holdId) void syncDepots([holdId]).catch(() => {});
     const name = data.accounts.find((a) => a.id === p.accountId)?.name;
     const dup = preview.txs.length - fresh.length;
     onDone(
@@ -230,6 +270,8 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
         (dup ? ` (${dup} fandtes allerede)` : '') +
         (outside ? `, ${outside} uden for perioden sprunget over` : '') +
         (noteFills.length ? `, ${noteFills.length} fik din kommentar tilføjet` : '') +
+        (trades ? `, ${trades} handler med kurtage fundet – kurtagen kan opdeles i Kategorisér` : '') +
+        (freshTrades.length ? `, ${freshTrades.length} køb/salg lagt i depotets beholdning (kurserne hentes nu – se Værdipapirer i menuen)` : '') +
         '. Næste trin: Kategorisér.',
     );
   };
@@ -248,6 +290,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
     ['Beløb', colName(p.mapping.amount)],
     ['Saldo', colName(p.mapping.balance)],
     ['Kommentar', colName(p.mapping.note)],
+    ['Kurtage', colName(p.mapping.fee)],
   ].filter(([, v]) => v);
 
   return (
@@ -278,21 +321,48 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
           <label htmlFor={`depot-${p.key}`} className="small">
             <b>Det ligner en depot-eksport (fx fra en netbroker).</b> Saldoen er depotets <i>kontanter</i>. Et køb af værdipapirer er ikke en udgift – pengene flytter bare til dine værdipapirer.
             <div className="ink2" style={{ marginTop: 4 }}>
-              Sæt kryds, så opretter jeg aktivposten <b>"{(data.accounts.find((a) => a.id === p.accountId)?.name ?? newName) || 'Depot'} – værdipapirer"</b>{data.settings.rulesEnabled ? ' og regler' : ''}, så KØBT/SOLGT bogføres som
+              Vil du have det, så sæt kryds – så {useHoldings && target && target !== 'new' ? <>bruger jeg <b>{data.accounts.find((a) => a.id === target)?.name}</b> (depotet til beholdningen herunder)</> : <>opretter jeg aktivposten <b>"{(data.accounts.find((a) => a.id === p.accountId)?.name ?? newName) || 'Depot'} – værdipapirer"</b></>}{data.settings.rulesEnabled ? ' og regler' : ''}, så KØBT/SOLGT bogføres som
               intern flytning dertil og UDBYTTE som indtægt. Skriv depotets værdi pr. periodeslut under Aktiver & passiver – stigningen bliver så til afkast.
             </div>
           </label>
         </div>
       )}
 
+      {broker && brokerTrades.trades.length > 0 && (
+        <div className="banner info" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
+          <input type="checkbox" id={`hold-${p.key}`} checked={useHoldings} style={{ marginTop: 3 }} onChange={(e) => setUseHoldings(e.target.checked)} />
+          <div className="small grow">
+            <label htmlFor={`hold-${p.key}`}><b>Læg køb og salg i depotets beholdning</b> – filen har {brokerTrades.trades.length} handler i {new Set(brokerTrades.trades.map((t) => t.isin)).size} papirer med ISIN, antal og kurs.</label>
+            <div className="ink2" style={{ marginTop: 4 }}>
+              Så slår Finstate papirerne op på ISIN og henter dagskurser (via Finstate på din computer – kun hvilket papir, aldrig antal eller beløb), og depotets værdi
+              <i> estimeres</i> måned for måned. De værdier, du selv taster på depotet, tæller altid i regnskabet – estimatet lægges ud imellem dem.
+              Alle handler i filen bruges (også uden for perioden), så beholdningen bliver rigtig; handler, der allerede er lagt ind, springes over.
+              Beholdning, kurser og grafer finder du bagefter under <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'securities' })}>Værdipapirer</button>.
+            </div>
+            {useHoldings && (
+              <div className="row" style={{ marginTop: 8, gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span>Depot:</span>
+                <SearchCombo className="sm" options={[...valuationAssets.map((a) => ({ id: a.id, label: a.name })), ...(setupSecurities && !valuationAssets.some((a) => a.name === newSecName) ? [{ id: 'new', label: `${newSecName} (oprettes)` }] : [])]}
+                  value={target} onChange={(id) => setHoldTarget(id === 'new' ? undefined : id)} placeholder="— vælg værdipost —" ariaLabel="Depot til beholdningen" searchPlaceholder="Søg post…" emptyText="Ingen post matcher" />
+                {target ? <span className="chip user">{freshTrades.length} nye køb/salg</span> : <span className="neg">Vælg en værdipost – eller sæt kryds herover, så oprettes den.</span>}
+                {brokerTrades.skipped.length > 0 && <span className="muted" title="Rækker med papir og antal, som ikke er køb eller salg – ret beholdningen selv under Kurser, hvis de ændrer antallet (fx split)">
+                  Ikke medregnet: {brokerTrades.skipped.map((x) => `${x.count} × ${x.type}`).join(', ')}</span>}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="section-label">2 · Hvad står i filens kolonner?</div>
-      {complete && !showCols ? (
+      {complete && !showCols ? (<>
         <div className="row" style={{ marginBottom: 12 }}>
           <span className="chip user">Genkendt automatisk ✓</span>
           <span className="small ink2">{detected.map(([k, v]) => `${k}: ${v}`).join(' · ')}</span>
           <button className="btn sm ghost" onClick={() => setShowCols(true)}>Ret kolonner</button>
+          <button className="btn sm ghost" onClick={() => setShowFile((x) => !x)} aria-expanded={showFile}>{showFile ? 'Skjul filen ▴' : `Vis filens ${p.sheet.rows.length} rækker ▾`}</button>
         </div>
-      ) : (
+        {showFile && <FileRows sheet={p.sheet} />}
+      </>) : (
         <>
           <InfoBox label="Hvad er kolonnevalget?">
             Her fortæller du kun Finstate, <b>hvilken kolonne i filen der indeholder hvad</b> – det har intet med din kategorisering at gøre.
@@ -304,14 +374,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
               <label key={f.k} className="field">{f.label} {colSelect(f.k, p.mapping[f.k] as number | undefined, !f.required)}<span className="muted">{f.help}</span></label>
             ))}
           </div>
-          <div className="table-wrap" style={{ marginBottom: 12 }}>
-            <table>
-              <thead><tr>{p.sheet.header.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
-              <tbody>
-                {p.sheet.rows.slice(0, 4).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="small ellipsis" style={{ maxWidth: 220 }}>{c}</td>)}</tr>)}
-              </tbody>
-            </table>
-          </div>
+          <FileRows sheet={p.sheet} />
         </>
       )}
 
@@ -354,6 +417,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
           <span className="chip user">{fresh.length} nye</span>
           {preview.txs.length - fresh.length > 0 && <span className="chip">{preview.txs.length - fresh.length} findes allerede</span>}
           {noteFills.length > 0 && <span className="chip user">{noteFills.length} får din kommentar</span>}
+          {trades > 0 && <span className="chip user" title="Købs-/salgspris og kurtage er fundet – i Kategorisér kan du opdele kurtagen for sig">{trades} handler med kurtage</span>}
           {outside > 0 && <span className="chip" title="Uden for den valgte periode – importeres ikke">{outside} uden for perioden</span>}
           {p.mapping.balance === undefined ? (
             <span className="chip review">Ingen saldo – kan ikke afstemmes automatisk</span>
@@ -364,11 +428,51 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
           )}
           {preview.errors.length > 0 && <span className="chip review" title={preview.errors.slice(0, 5).map((e) => `Række ${e.row}: ${e.reason}`).join('\n')}>{preview.errors.length} rækker sprunget over</span>}
           <span className="spacer" />
-          <button className="btn primary" disabled={rangeBad || (!fresh.length && !noteFills.length)} onClick={doImport}>
-            {fresh.length ? `Importér ${fresh.length} transaktioner` : `Tilføj ${noteFills.length} kommentarer`}
+          <button className="btn primary" disabled={rangeBad || (!fresh.length && !noteFills.length && !tradeFills.length && !freshTrades.length)} onClick={doImport}>
+            {fresh.length ? `Importér ${fresh.length} transaktioner` : noteFills.length ? `Tilføj ${noteFills.length} kommentarer` : tradeFills.length ? `Tilføj kurtage til ${tradeFills.length} handler` : `Læg ${freshTrades.length} køb/salg i beholdningen`}
           </button>
         </div>
       )}
+      {preview && preview.txs.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <button className="btn sm ghost" onClick={() => setShowTxs((x) => !x)} aria-expanded={showTxs}>
+            {showTxs ? '▾' : '▸'} De {preview.txs.length} transaktioner i filen{from && to ? ` (${dateDa(from)} – ${dateDa(to)})` : ''}
+          </button>
+          {showTxs && (
+            <div className="table-wrap import-scroll" style={{ marginTop: 6 }}>
+              <table className="small">
+                <thead><tr><th>Dato</th><th>Tekst</th><th className="num">Beløb</th><th className="num">Saldo</th><th>Kurtage</th><th /></tr></thead>
+                <tbody>
+                  {preview.txs.map((t) => (
+                    <tr key={t.id} className={existingById.has(t.id) ? 'muted' : ''}>
+                      <td style={{ whiteSpace: 'nowrap' }}>{dateDa(t.date)}</td>
+                      <td className="ellipsis" style={{ maxWidth: 360 }} title={t.text}>{t.text}</td>
+                      <td className="num"><Money v={t.amount} decimals colored /></td>
+                      <td className="num">{t.balance !== undefined ? <Money v={t.balance} decimals /> : ''}</td>
+                      <td className="num">{t.trade ? <Money v={t.trade.fee} decimals /> : ''}</td>
+                      <td>{existingById.has(t.id) ? <span className="chip">findes</span> : <span className="chip user">ny</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Hele filen, som den står – alle rækker, med lodret scroll og faste kolonneoverskrifter. */
+function FileRows({ sheet }: { sheet: ParsedSheet }) {
+  return (
+    <div className="table-wrap import-scroll" style={{ marginBottom: 12 }}>
+      <table>
+        <thead><tr><th className="muted">#</th>{sheet.header.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+        <tbody>
+          {sheet.rows.map((r, i) => <tr key={i}><td className="small muted num">{i + 1}</td>{r.map((c, j) => <td key={j} className="small ellipsis" style={{ maxWidth: 220 }}>{c}</td>)}</tr>)}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -430,11 +534,11 @@ function AccountsSummary() {
  * og udbytte en indtægt. Med regler slået til oprettes regler; ellers sættes valget direkte på depotkontoens
  * transaktioner, som du ikke selv har afgjort.
  */
-function setupDepot(d: import('../../domain/types').AppData, cashAccountId: string, periodId?: string) {
+function setupDepot(d: import('../../domain/types').AppData, cashAccountId: string, periodId?: string, depotId?: string) {
   const cash = d.accounts.find((a) => a.id === cashAccountId);
   if (!cash) return d;
   const name = `${cash.name} – værdipapirer`;
-  let sec = d.accounts.find((a) => a.name === name);
+  let sec = d.accounts.find((a) => (depotId ? a.id === depotId : a.name === name));
   const accounts = [...d.accounts];
   if (!sec) {
     sec = { id: uid('acc'), name, kind: 'valuation', side: 'asset', aliases: [], defaultCategoryId: suggestCategory(d.categories, 'asset') };

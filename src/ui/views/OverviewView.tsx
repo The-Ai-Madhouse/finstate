@@ -1,5 +1,6 @@
+import { tracksPrices, valueSource } from '../../domain/prices';
 import { NoPeriod } from '../components/PeriodPrompt';
-import { demoData } from '../../domain/demo';
+import { showcaseData } from '../../domain/showcase';
 import { comparePeriod, periodChecks } from '../../domain/engine';
 import { dateDa, kr, pctf, signedKr } from '../../domain/format';
 import { keyFigures } from '../../domain/insights';
@@ -33,7 +34,7 @@ export function OverviewView() {
         {firstTime && (
           <div className="row">
             <span className="muted small">Vil du bare se, hvordan det ser ud?</span>
-            <button className="btn" onClick={() => { replaceAll(demoData()); setPeriod('p-2026', { replace: true }); }}>Prøv med fiktive demodata</button>
+            <button className="btn" onClick={() => { replaceAll(showcaseData()); setPeriod('p-2026', { replace: true }); }}>Prøv med fiktive demodata</button>
           </div>
         )}
       </div>
@@ -56,18 +57,25 @@ export function OverviewView() {
     .filter((p, i, arr) => !arr.some((o, j) => j !== i && o.end === p.end && o.start > p.start))
     .map((p) => ({ label: p.name, value: e.statement(p).equityClose }));
 
+  // Depoter, hvis værdi ved periodens slut er et vejledende estimat ud fra kurser.
+  const estNames = e.data.accounts.filter((a) => a.kind === 'valuation' && tracksPrices(e.data, a.id) && valueSource(e.data, a.id, period.end)?.kind === 'estimate').map((a) => a.name);
   return (
     <div className="stack">
-      <div className="row">
-        <h1>Financial statement {period.name}</h1>
-        <span className="muted">{dateDa(period.start)} – {dateDa(period.end)}{prevP ? ` · sammenlignes med ${prevP.name}` : ''}</span>
-      </div>
+      <section className="hero" aria-label={`Financial statement ${period.name}`}>
+        <div>
+          <div className="hero-kicker">Financial statement {period.name} · {dateDa(period.start)} – {dateDa(period.end)}</div>
+          <div className="hero-big">{hasData ? kr(k.netWorth) : period.name}</div>
+          <div className="hero-sub">
+            {hasData
+              ? <>i nettoformue (egenkapital){prevP ? <> · sammenlignes med <b>{prevP.name}</b></> : ''}{estNames.length > 0 && <> · <span title="Værdien er et vejledende estimat ud fra kurser, fordi du ikke har tastet den pr. periodens slut. Tast den under Aktiver & passiver for at overskrive.">heraf ≈ vejledende ud fra kurser: {estNames.join(', ')}</span></>}</>
+              : `Nøgletal, status og udvikling vises her, når du har importeret bankdata for ${period.name}.`}
+          </div>
+        </div>
+        {hasData && <span className={`hero-pill ${k.netWorthDelta < 0 ? 'down' : ''}`}>{k.netWorthDelta >= 0 ? '↑' : '↓'} {signedKr(k.netWorthDelta)} i perioden</span>}
+      </section>
       {!allDone && <GuideCard />}
-      {!hasData ? (
-        <p className="small muted">Nøgletal, status og udvikling vises her, når du har importeret bankdata for {period.name}.</p>
-      ) : (<>
+      {hasData && (<>
       <div className="tiles">
-        <Tile label="Nettoformue (egenkapital)" value={kr(k.netWorth)} delta={`${signedKr(k.netWorthDelta)} i perioden`} deltaGood={k.netWorthDelta >= 0} />
         <Tile label="Indtægter" value={kr(k.income)} delta={kp ? `${signedKr(k.income - kp.income)} vs. ${prevP!.name}` : undefined} deltaGood={kp ? k.income >= kp.income : undefined} />
         <Tile label="Udgifter" value={kr(k.expense)} delta={kp ? `${signedKr(k.expense - kp.expense)} vs. ${prevP!.name}` : undefined} deltaGood={kp ? k.expense <= kp.expense : undefined} />
         <Tile label="Opsparingsrate" value={k.savingsRate === null ? '–' : pctf(k.savingsRate)} delta={kp?.savingsRate != null && k.savingsRate !== null ? `${kp.savingsRate <= k.savingsRate ? '+' : '−'}${pctf(Math.abs(k.savingsRate - kp.savingsRate))}-point` : undefined} deltaGood={kp?.savingsRate != null && k.savingsRate !== null ? k.savingsRate >= kp.savingsRate : undefined} />

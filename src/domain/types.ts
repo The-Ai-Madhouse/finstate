@@ -52,6 +52,8 @@ export interface Account {
   settle?: boolean;
   /** Ældre kommentar uden periode – migreres til notes. */
   note?: string;
+  /** Automatisk bankimport: kontoen i banken (Enable Banking identification_hash), som denne konto hentes fra. */
+  bankLink?: string;
   /** Manuel åbningssaldo for bankkonti (ellers udledes den af første transaktions saldo). */
   openingBalance?: number;
   archived?: boolean;
@@ -100,6 +102,32 @@ export interface Tx {
   noAutoPair?: boolean;
   /** "Hører sammen": transaktioner med samme værdi er knyttet sammen af brugeren (kun en note – ændrer ikke regnskabet). */
   link?: string;
+  /** Køb/salg af værdipapirer med kurtage (fundet ved import). Ændrer intet af sig selv – bruges til at foreslå en opdeling. */
+  trade?: TradeInfo;
+  /** Vedhæftede filer (fx lønsedlen). Selve filerne ligger krypteret i datamappen (attachments/<id>.json). */
+  attachments?: Attachment[];
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  /** Bytes. */
+  size: number;
+  type: string;
+  addedAt: string;
+  /** Hvad det er – vises i stedet for filnavnet, fx "Lønseddel". */
+  label?: string;
+  /** En lønseddel: det vigtigste fra aflæsningen (til oversigten over lønsedler). Beløb i øre. */
+  payslip?: { periodFrom?: string; periodTo?: string; payDate?: string; gross?: number; net?: number; provider?: string };
+}
+
+/** Kurtage på en handel (alle beløb i øre, uden fortegn). Køb: i alt = pris + kurtage. Salg: i alt = pris − kurtage. */
+export interface TradeInfo {
+  /** Kurtage og gebyrer. */
+  fee: number;
+  /** Købs- eller salgsprisen uden kurtage. */
+  gross: number;
+  side: 'buy' | 'sell';
 }
 
 /** En importeret fil: hvilke transaktioner den indeholdt (også dem, der fandtes i forvejen). */
@@ -123,8 +151,8 @@ export interface Rule {
   accountId?: string;
   then: Classification;
   /**
-   * Husket opdeling: faste beløb (positive øre, følger transaktionens fortegn) + præcis én linje uden
-   * beløb, der får resten. Fx en løn: [{Pension: 1.000 kr}, {Løn: resten}].
+   * Husket opdeling: faste beløb (øre; positivt = samme retning som transaktionen, negativt = modsat, fx skat på en
+   * løn) + præcis én linje uden beløb, der får resten. Fx en løn: [{Pension: 1.000 kr}, {Løn: resten}].
    */
   splits?: { cls: Classification; amount?: number }[];
   createdAt: string;
@@ -144,6 +172,48 @@ export interface Valuation {
   /** Specificerede dele af værdiændringen (fx renter, skat). Fortegn = effekt på egenkapital. */
   adjustments: { id: string; categoryId: string; amount: number; note?: string }[];
   note?: string;
+  /** Beregnet ud fra beholdning × kurs (se prices.ts) – erstattes, næste gang depotværdien opdateres. */
+  auto?: 'prices';
+}
+
+/** Hentede kurser for ét papir (aktie, ETF, investeringsforening). */
+export interface PriceSeries {
+  /** Kursleverandørens id, fx "NOVO-B.CO". */
+  symbol: string;
+  name: string;
+  /** Papirets egen valuta – kurserne herunder er omregnet til kroner. */
+  currency: string;
+  exchange?: string;
+  /** [dato, lukkekurs i øre pr. stk.], stigende efter dato. */
+  days: [string, number][];
+  fetchedAt: string;
+}
+
+/** Hvor mange stk. af et papir der ligger i et depot (en værdipost) – som ændringer over tid. */
+export interface Holding {
+  id: string;
+  symbol: string;
+  /** Værdiposten (depotet), papiret ligger i. */
+  accountId: string;
+  /** Papirets ISIN, når det kendes (fx fra en Nordnet-eksport). */
+  isin?: string;
+  /** Navnet fra eksporten – vises, indtil der er hentet kurser. */
+  name?: string;
+  /** Køb (+) og salg (−) i stk.; brøkdele er tilladt (fx månedsopsparing i en forening). */
+  changes: HoldingChange[];
+}
+
+export interface HoldingChange {
+  id: string;
+  date: string;
+  qty: number;
+  /** Rækkens nøgle i eksportfilen – så samme handel ikke kommer med to gange. */
+  ref?: string;
+  /** Handlens beløb i øre (kroner, uden fortegn) – fra eksporten. */
+  amount?: number;
+  /** Kursen i handlen, i papirets valuta. */
+  price?: number;
+  currency?: string;
 }
 
 /** Manuelt tilgodehavende/gæld over for en person. */
@@ -212,6 +282,8 @@ export interface ColumnMapping {
   note?: number;
   /** Kontonavn/-nummer i filen – bruges kun til at vælge konto automatisk. */
   accountName?: number;
+  /** Værdipapirhandel: kurtage/gebyrer – så kurtagen kan skilles fra købs-/salgsprisen. */
+  fee?: number;
 }
 
 export interface Settings {
@@ -233,6 +305,38 @@ export interface Settings {
   openingTransit: number;
   lastExportAt?: string;
   lastChangeAt?: string;
+  /**
+   * Regnskab: hovedkategorier, der vises netto – træk, der er opdelt fra samme transaktion (fx skat på en løn),
+   * modregnes i kategorien i stedet for at stå for sig. Resultatet er det samme. Uden: alt vises brutto.
+   */
+  netCategories?: string[];
+}
+
+/** Dagligt budget: hvor ofte et abonnement eller en fast udgift trækkes. */
+export type Cadence = 'monthly' | 'quarterly' | 'halfyear' | 'yearly';
+
+/** Et abonnement, brugeren selv har tilføjet – eller rettet (så har det key fra det fundne abonnement). */
+export interface Subscription {
+  id: string;
+  /** Nøglen på det automatisk fundne abonnement, der er rettet ("<konto>|<normaliseret tekst>"). Uden = tilføjet manuelt. */
+  key?: string;
+  name: string;
+  /** Beløb pr. træk (positive øre). */
+  amount: number;
+  cadence: Cadence;
+  /** En dato, hvor det trækkes – de øvrige regnes ud herfra. */
+  anchor: string;
+  accountId?: string;
+  /** Tekst i banken, der genkender trækket (manuelle abonnementer). Standard: navnet. */
+  match?: string;
+  note?: string;
+}
+
+/** Dagligt budget – helt adskilt fra financial statementet. Kun brugerens rettelser gemmes; resten findes i transaktionerne. */
+export interface BudgetData {
+  subscriptions: Subscription[];
+  /** Fundne abonnementer, brugeren har sagt ikke er abonnementer (nøgler). */
+  dismissed: string[];
 }
 
 export interface AppData {
@@ -258,6 +362,38 @@ export interface AppData {
   slideNotes: Record<string, Record<string, string>>;
   /** header-signatur -> kolonnemapping. */
   importProfiles: Record<string, ColumnMapping>;
+  /** Dagligt budget (abonnementer og faste udgifter). Mangler i ældre data. */
+  budget?: BudgetData;
+  /** Opsparingsmål (kun planlægning – flytter ingen penge og påvirker ikke regnskabet). Mangler i ældre data. */
+  goals?: Goal[];
+  /** Hentede kurser pr. papir (symbol → kurser). Mangler i ældre data. */
+  prices?: Record<string, PriceSeries>;
+  /** Beholdninger i depoter. Mangler i ældre data. */
+  holdings?: Holding[];
+}
+
+export type GoalKind = 'travel' | 'holiday' | 'buffer' | 'car' | 'home' | 'gift' | 'education' | 'other';
+
+/** En post i målets budget, fx "Fly 8.000 kr." (øre). */
+export interface GoalCost { id: string; label: string; amount: number }
+
+/** Et opsparingsmål – til at se, hvad der skal til, og om det er realistisk. */
+export interface Goal {
+  id: string;
+  name: string;
+  kind: GoalKind;
+  /** Målbeløbet (øre). Har målet budgetposter, er målet summen af dem. */
+  target: number;
+  costs?: GoalCost[];
+  /** Det, du allerede har sparet op til målet (skrevet ind af dig – flytter ingen penge). */
+  saved: number;
+  /** Hvornår pengene skal være der. */
+  deadline?: string;
+  /** Hvad du regner med at kunne spare op pr. måned til målet (øre). */
+  monthly?: number;
+  priority: 1 | 2 | 3;
+  note?: string;
+  createdAt: string;
 }
 
 export const bankKey = (cat?: string, sub?: string) => `${cat ?? ''}|${sub ?? ''}`;

@@ -14,6 +14,9 @@ import { valuationResultInPeriod } from '../../domain/ledger';
 import { BalanceSourcesDialog } from '../components/SourcesDialog';
 import { SettleToggle } from '../components/SettlePanel';
 import { isSettled } from '../../domain/settle';
+import { decodeBytes } from '../../domain/csv';
+import { tracksPrices, valueSource } from '../../domain/prices';
+import { lastPerMonth, readValueSheet, seriesFrom, withValueSeries, type ValueSheet } from '../../domain/valueSeries';
 
 export function BalanceView() {
   const period = usePeriod();
@@ -162,11 +165,14 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
   const vUltimo = vals.find((v) => v.date === period.end);
   const manual = acc.kind === 'valuation';
   const missing = manual && !vUltimo;
+  const tracked = manual && tracksPrices(e.data, acc.id);
+  // Ingen værdi pr. periodens slut, men et estimat fra kurser før den: vis det som forslag i feltet.
+  const estUltimo = tracked && !vUltimo && valueSource(e.data, acc.id, period.end)?.kind === 'estimate';
   const hasTx = acc.kind === 'bank' && e.data.txs.some((t) => t.accountId === acc.id);
   return (
     <Fragment>
       <tr data-postrow={acc.id} data-focus={`post:${acc.id}`} className={`click ${expanded ? 'expanded' : ''} ${over ? 'drop-over' : ''}`}
-        onClick={(ev) => { if (!(ev.target as HTMLElement).closest('input,button,select,.drag-handle')) onToggle(); }}
+        onClick={(ev) => { if (!(ev.target as HTMLElement).closest('input,button,select,.drag-handle,.combo-list')) onToggle(); }}
         draggable={draggable}
         onDragStart={(ev) => { dragging = { id: acc.id, side: row.side }; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', acc.id); }}
         onDragEnd={() => { dragging = undefined; setDraggable(false); }}
@@ -181,9 +187,11 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
           <>
             <td className="num" style={{ width: 150 }} data-focus={`post:${acc.id}:primo`} data-focus-field="">
               <AmountInput className="sm" value={vPrimo ? vPrimo.value * inSign : undefined} placeholder={kr(row.open * inSign)} onCommit={(v) => upsert(primoDate, v)} ariaLabel={`${acc.name} primo`} />
+              {vPrimo && tracked && (vPrimo.auto ? <EstTag /> : <OwnTag />)}
             </td>
             <td className="num" style={{ width: 150 }} data-focus={`post:${acc.id}:ultimo`} data-focus-field="">
-              <AmountInput className={`sm ${missing ? 'missing' : ''}`} value={vUltimo ? vUltimo.value * inSign : undefined} placeholder="angiv værdi" onCommit={(v) => upsert(period.end, v)} ariaLabel={`${acc.name} ultimo`} autoFocus={justAdded} />
+              <AmountInput className={`sm ${missing ? 'missing' : ''}`} value={vUltimo ? vUltimo.value * inSign : undefined} placeholder={estUltimo ? `≈ ${kr(row.close * inSign)}` : 'angiv værdi'} onCommit={(v) => upsert(period.end, v)} ariaLabel={`${acc.name} ultimo`} autoFocus={justAdded} />
+              {vUltimo && tracked ? (vUltimo.auto ? <EstTag /> : <OwnTag />) : estUltimo && <EstTag />}
             </td>
           </>
         ) : (
@@ -212,7 +220,9 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
   const sign = acc.side === 'asset' ? 1 : -1;
   const vals = data.valuations.filter((v) => v.accountId === acc.id).sort((a, b) => (a.date < b.date ? -1 : 1));
   const vUltimo = vals.find((v) => v.date === period.end);
-  const prev = vUltimo ? vals.filter((v) => v.date < vUltimo.date).pop() : undefined;
+  // Hele periodens ændring: fra værdien pr. primo (ellers den seneste før) – også når der er månedlige estimater imellem.
+  const primoVal = vals.find((v) => v.date === addDays(period.start, -1));
+  const prev = vUltimo ? primoVal ?? vals.filter((v) => v.date < vUltimo.date && v.date < period.start).pop() ?? vals.filter((v) => v.date < vUltimo.date)[0] : undefined;
   const moved = prev && vUltimo
     ? e.ledger.postings.filter((p) => p.ref === `acc:${acc.id}` && p.txId && p.date > prev.date && p.date <= vUltimo.date).reduce((s, p) => s + p.amount, 0)
     : 0;
@@ -274,6 +284,11 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
               </label>
               {!acc.defaultCategoryId && <span className="small neg">Vælg en kategori – ellers står ændringen som ukategoriseret.</span>}
               <span className="small muted">Værdien pr. periodens start og slut skriver du i rækken ovenfor.</span>
+              {tracksPrices(data, acc.id) && (
+                <span className="small"><span className="est-chip">≈ følger kurser</span> Mellem de værdier, du selv taster, estimeres værdien ud fra din beholdning × kurser – det er vejledende.
+                  Taster du en værdi, overskriver den estimatet på datoen.{' '}
+                  <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'securities' })}>Se Værdipapirer</button></span>
+              )}
             </>
           )}
         </section>
@@ -309,6 +324,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
           </section>
         )}
 
+        {acc.kind === 'valuation' && <ValueImport acc={acc} />}
         <AccountTransfers acc={acc} period={period} />
         <section className="drawer-sec full">
           <h4>Kommentar for {period.name}</h4>
@@ -487,6 +503,73 @@ function DeleteAccountButton({ acc }: { acc: Account }) {
 }
 
 /** I postens detaljer: periodens interne overførsler på posten – parret, direkte, undervejs eller uden modpost – med link til Overførsler. */
+/** En værdi beregnet ud fra beholdning × kurs – den tæller, indtil du selv taster værdien. */
+const EstTag = () => (
+  <div className="est-tag" title="Vejledende: beregnet ud fra din beholdning × kurser (se Værdipapirer). Tast selv værdien fra din depotoversigt i feltet – så er det din værdi, der tæller, og estimatet rettes ind efter den.">
+    <span className="est-chip">≈ vejledende · kurser</span> <span className="muted">tast for at overskrive</span>
+  </div>
+);
+/** Under feltet på en post, der følger kurser, men hvor værdien er din egen. */
+const OwnTag = () => <div className="est-tag" title="Du har selv tastet denne værdi – den tæller i regnskabet. Kurserne bruges kun til estimater imellem dine værdier."><span className="own-chip">✓ din værdi</span></div>;
+
+/** Værdier over tid fra en fil (fx depotets værdi dag for dag) – én pr. måned lægges ind som værdiansættelser. */
+function ValueImport({ acc }: { acc: Account }) {
+  const update = useStore((s) => s.update);
+  const [file, setFile] = useState<{ name: string; vs: ValueSheet }>();
+  const [col, setCol] = useState(0);
+  const [monthly, setMonthly] = useState(true);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string }>();
+  const read = async (f?: File) => {
+    if (!f) return;
+    const vs = readValueSheet(decodeBytes(await f.arrayBuffer()));
+    if (!vs) { setFile(undefined); setMsg({ ok: false, text: `${f.name}: fandt ikke en kolonne med datoer og en med beløb. Filen skal være CSV – gem den som CSV fra Excel/Numbers, hvis den er et regneark.` }); return; }
+    setFile({ name: f.name, vs }); setCol(vs.valueCols[0].index); setMsg(undefined);
+  };
+  const all = file ? seriesFrom(file.vs, col) : [];
+  const pts = monthly ? lastPerMonth(all) : all;
+  const apply = () => {
+    let res = { added: 0, updated: 0 };
+    update((d) => { const r = withValueSeries(d, acc, pts); res = r; return r.data; });
+    setMsg({ ok: true, text: `${res.added} nye værdier lagt ind${res.updated ? `, ${res.updated} rettet` : ''}. Dine øvrige værdier er urørte.` });
+    setFile(undefined);
+  };
+  return (
+    <section className="drawer-sec full">
+      <h4>Værdier fra fil</h4>
+      <span className="small muted">Har du en fil med værdien over tid (dato og værdi, fx eksporteret fra din netbank eller dit depot), kan du lægge den ind her. Filen læses kun på din computer.</span>
+      <div className="row">
+        <label className="btn sm">📄 Vælg CSV-fil
+          <input type="file" accept=".csv,.txt,text/csv,text/plain" hidden onChange={(ev) => { void read(ev.target.files?.[0]); ev.target.value = ''; }} />
+        </label>
+        {file && <span className="small">{file.name}</span>}
+      </div>
+      {file && (
+        <div className="value-import">
+          {file.vs.valueCols.length > 1 && (
+            <label className="field">Værdikolonne
+              <select value={col} onChange={(ev) => setCol(Number(ev.target.value))}>
+                {file.vs.valueCols.map((c) => <option key={c.index} value={c.index}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="seg" role="radiogroup" aria-label="Hvor mange værdier">
+            <button role="radio" aria-checked={monthly} className={monthly ? 'on plain' : ''} onClick={() => setMonthly(true)}>Sidste pr. måned</button>
+            <button role="radio" aria-checked={!monthly} className={!monthly ? 'on plain' : ''} onClick={() => setMonthly(false)}>Alle datoer</button>
+          </div>
+          {pts.length ? (
+            <>
+              <span className="small">{all.length} værdier fra {dateShort(all[0].date)} til {dateShort(all[all.length - 1].date)}{monthly && pts.length !== all.length ? ` → ${pts.length} månedsværdier` : ''}. Seneste: <b>{kr(pts[pts.length - 1].value)}</b> ({dateShort(pts[pts.length - 1].date)}).</span>
+              {!monthly && pts.length > 60 && <span className="small muted">Mange værdier gør listen lang – til nettoformuen pr. måned er én pr. måned nok.</span>}
+              <div><button className="btn sm primary" onClick={apply}>Læg {pts.length} værdier ind på {acc.name}</button> <button className="btn sm ghost" onClick={() => setFile(undefined)}>Annullér</button></div>
+            </>
+          ) : <span className="small neg">Kolonnen har ingen værdier med dato.</span>}
+        </div>
+      )}
+      {msg && <span className={`small ${msg.ok ? 'pos' : 'neg'}`}>{msg.text}</span>}
+    </section>
+  );
+}
+
 function AccountTransfers({ acc, period }: { acc: Account; period: Period }) {
   const e = useEngine();
   const ref = `acc:${acc.id}`;
