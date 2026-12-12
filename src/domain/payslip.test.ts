@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { linesFromItems, parsePayslip, type TextItem } from './payslip';
-import { DATALON, FAGFORENING, SHINE_SALARY, toPdf, type Row } from './testdata/payslips';
+import { DANLON, DATALON, FAGFORENING, SHINE_SALARY, toPdf, type Row } from './testdata/payslips';
 
 /** Som i appen: PDF → pdf.js → linjer → aflæsning. */
 async function readPdf(rows: Row[]) {
@@ -38,6 +38,20 @@ describe('lønseddel: aflæses lokalt fra PDF', () => {
     });
   });
 
+  it('Danløn – trækkene i en "Trukket"-kolonne uden minus, pension uden "medarbejder", skattefri kilometerpenge', async () => {
+    const p = await readPdf(DANLON);
+    expect(p).toMatchObject({
+      provider: 'Danløn', net: 21_027_73, aSkat: 7_537_00, amBidrag: 2_257_00, atp: 99_00, pensionOwn: 1_185_31, pensionEmployer: 2_370_62,
+      holiday: 296_33, other: [], additions: [{ label: 'Kilometerpenge (under 20.000 km)', amount: 2_606_04 }],
+      gross: 29_500_00, statedGross: 29_500_00, periodFrom: '2025-10-01', periodTo: '2025-10-31', payDate: '2025-10-31', missing: [],
+    });
+    const { payslipParts } = await import('./payslip');
+    const s = payslipParts(p, [], []);
+    expect(s.parts.at(-1)).toMatchObject({ label: 'Kilometerpenge (under 20.000 km)', cls: { type: 'income' }, amt: 2_606_04, dir: 1 });
+    // Udbetalt = løn før skat − træk + skattefrit.
+    expect(p.gross! + s.parts.reduce((t, x) => t + x.dir * x.amt, 0)).toBe(p.net);
+  });
+
   it('siger til, hvad der mangler, når det ikke er en lønseddel', () => {
     expect(parsePayslip(['Faktura 1234', 'Beløb i alt  1.000,00']).missing).toEqual(['beløbet til udbetaling', 'A-skat', 'AM-bidrag']);
   });
@@ -60,6 +74,6 @@ describe('lønseddel → opdeling af lønnen', async () => {
       ['Egen pension', 'internal', 'acc-pension', 1_250_00],
       ['Egenbetaling Frokostordning', 'expense', undefined, 400_00],
     ]);
-    expect(p.net! + s.parts.reduce((t, x) => t + x.amt, 0)).toBe(p.gross);
+    expect(p.net! - s.parts.reduce((t, x) => t + x.dir * x.amt, 0)).toBe(p.gross);
   });
 });

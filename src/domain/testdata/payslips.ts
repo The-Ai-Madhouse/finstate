@@ -128,3 +128,42 @@ export function toPdf(rows: Row[]): Uint8Array {
   out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return new Uint8Array(Buffer.from(out, 'latin1'));
 }
+
+/** Danløn: "Forstå din lønseddel fra A til Z" (danlon.dk, fastlønnet funktionær, oktober 2025) – trækkene i en "Trukket"-kolonne uden minus. */
+export const DANLON: Row[] = [
+  [[300, 'Restaurant Danlon ApS']],
+  [[40, 'Lønsedlen er altid ved hånden med Danlon appen'], [300, 'Engholm Parkvej 8']],
+  [[40, 'Hent den i Google Play eller App Store'], [300, '3450 Allerød']],
+  [[300, 'CVR:'], [420, 'XXXXXXXX']],
+  [[40, 'Kirsten Kristensen'], [310, 'CPR-nummer:'], [430, 'XXXXXXXXXX']],
+  [[40, 'Fordvænget 54'], [310, 'Lønperiode:'], [430, '01.10.2025 - 31.10.2025']],
+  [[310, 'Medarbejdernummer:'], [430, '10201']],
+  [[40, '2800 Kongens Lyngby'], [310, 'Dispositionsdag:'], [430, '31.10.2025']],
+  [[310, 'Konto:'], [430, 'NemKonto']],
+  [[310, 'Afregningsnummer:'], [430, '3']],
+  [[42, 'Tekst'], [330, 'Grundlag'], [400, 'Sats'], [460, 'Udbetalt'], [530, 'Trukket']],
+  [[42, 'Grundløn'], [340, '160,33'], [455, '29.500,00']],
+  [[42, 'ATP af løn'], [340, '160,33'], [540, '99,00']],
+  [[42, 'Pension, 3 (Danica)'], [330, '29.632,75'], [410, '4%'], [530, '1.185,31']],
+  [[42, 'AM-indkomst'], [330, '28.215,69']],
+  [[42, 'AM-bidrag'], [330, '28.215,69'], [410, '8%'], [530, '2.257,00']],
+  [[42, 'A-skat (Fradrag: 6.125,00)'], [330, '19.833,69'], [410, '38%'], [530, '7.537,00']],
+  [[42, 'Kilometerpenge (under 20.000 km)'], [340, '684,00'], [400, '3,81'], [460, '2.606,04']],
+  [[42, 'Til udbetaling'], [455, '21.027,73']],
+  [[42, 'Den samlede faste løn er: 32.497,70']],
+  [[42, 'Ferieregnskab'], [180, 'Perioden'], [230, 'Ferieår til dato'], [310, 'Ferieregnskab'], [540, 'Saldo']],
+  [[42, 'Afholdte feriedage'], [200, '0,00'], [310, 'Feriedage til afholdelse til og med 31.12.2025'], [540, '2,08']],
+  [[42, 'Optjente feriedage 2025'], [200, '2,08'], [260, '4,16']],
+  [[42, 'Optjent ferietillæg 2025'], [190, '296,33'], [250, '592,66'], [310, 'Ferietillæg til gode for 2025'], [530, '592,66']],
+  [[42, 'Ferieberettigende løn 2025'], [180, '29.632,75'], [245, '59.265,50']],
+  [[42, 'Saldo'], [180, 'Perioden'], [250, 'År til dato']],
+  [[42, 'AM-indkomst'], [180, '28.215,69'], [245, '85.076,15']],
+  [[42, 'Samlet A-skat'], [190, '7.537,00'], [245, '22.761,00']],
+  [[42, 'Samlet AM-bidrag'], [190, '2.257,00'], [250, '6.806,00']],
+  [[42, 'ATP'], [200, '99,00'], [260, '297,00']],
+  [[42, 'Pension, eget bidrag'], [190, '1.185,31'], [250, '3.555,93']],
+  [[42, 'Pension, firmabidrag'], [190, '2.370,62'], [250, '7.111,86']],
+  [[42, 'Skattefri rejse/befordring'], [190, '2.606,04'], [250, '3.364,23']],
+  [[42, 'Timer'], [200, '160,33'], [260, '480,99']],
+  [[42, 'Danlon - www.danlon.dk'], [220, 'Udskrevet: 23.11.2026 (Leveret til e-Boks)'], [520, 'Side 1']],
+];

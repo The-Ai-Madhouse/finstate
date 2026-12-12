@@ -44,7 +44,9 @@ export interface Payslip {
   holiday?: number;
   /** Andre træk i nettolønnen (fx frokostordning, personaleforening). */
   other: PayslipLine[];
-  /** Løn før skat: udbetalt + alle træk. */
+  /** Skattefri beløb, der er lagt oven i lønnen (fx kilometerpenge, diæter, udlæg) – ikke en del af lønnen før skat. */
+  additions: PayslipLine[];
+  /** Løn før skat: udbetalt + alle træk − skattefri beløb. */
   gross?: number;
   /** Bruttoløn, som lønsedlen selv skriver den (til kontrol), hvis den findes. */
   statedGross?: number;
@@ -73,7 +75,9 @@ export function amountsIn(line: string): number[] {
 function niceLabel(line: string): string {
   return line
     .replace(/^\s*(\d{1,3}[A-Z]?|\d{4}|\d{3}[A-Z])\s+/, '')
-    .split(/\s{2,}|\s(?=-?\d)/)[0]
+    .split(/\s{2,}/)[0]
+    // Står beløbet i samme tekststykke, så skær det fra (men ikke "20.000 km" eller "(Fradrag: 6.125,00)").
+    .split(/\s(?=-?\d{1,3}(?:\.\d{3})*,\d{2}(?:\s|$))/)[0]
     .trim();
 }
 const labelOf = (line: string) => niceLabel(line).toLowerCase();
@@ -98,6 +102,8 @@ const IS = {
   benefit: /(udligning|værdi af|beskatning af|fri telefon|fri bil|fri internet|sundhedsforsikring|personalegode)/,
   /** Kendte træk i nettolønnen, når lønsedlen skriver trækkene uden minus. */
   otherKnown: /(frokost|madordning|kantine|personaleforening|gavekasse|fagforening|kontingent|kaffeordning|fitness)/,
+  /** Skattefri beløb oven i lønnen. */
+  addition: /(kilometerpenge|kørselsgodtgørelse|befordring|diæter|time- og kostpenge|skattefri|udlæg|refusion|rejsegodtgørelse)/,
   /** Linjer, der kun er grundlag eller saldi – aldrig træk. */
   info: /(grundlag|pligtig|indkomst|fradrag|timer|saldo|i alt|samlet|år til dato|optjent|opsparet|afholdt|rest|arbejdsdage)/,
 };
@@ -121,7 +127,12 @@ export function parsePayslip(lines: string[]): Payslip {
   const iSkat = first((l) => IS.aSkat.test(l.label));
   const iAm = first((l) => IS.am.test(l.label));
   const iAtp = first((l) => IS.atp.test(l.label) && !IS.atpEmployer.test(l.label));
-  const iPen = first((l) => IS.pension.test(l.label) && IS.pensionOwn.test(l.label) && !IS.pensionEmployer.test(l.label) && !IS.pensionSkip.test(l.label));
+  // Egen pension: en linje, der siger det ("medarbejder", "eget bidrag" …) – eller (Danløn: "Pension, 3 (Danica)")
+  // en pensionslinje blandt trækkene før AM-bidraget, som ikke er arbejdsgiverens.
+  const ownPen = (l: (typeof L)[number]) => IS.pension.test(l.label) && !IS.pensionEmployer.test(l.label) && !IS.pensionSkip.test(l.label);
+  let iPen = first((l) => ownPen(l) && IS.pensionOwn.test(l.label));
+  const iPenTable = first((l, i) => ownPen(l) && /^[a-zæøå-]*pension/.test(l.label) && iAm >= 0 && i < iAm);
+  if (iPenTable >= 0 && (iPen < 0 || iPenTable < iPen)) iPen = iPenTable;
   let iPenEmp = first((l) => IS.pension.test(l.label) && IS.pensionEmployer.test(l.label) && !/i alt|samlet/.test(l.label));
   // Dataløn: "Pension overføres til …" med arbejdsgiverens del (fx "Virksomhedsprocent") på linjerne under.
   if (iPenEmp < 0) {
@@ -137,10 +148,13 @@ export function parsePayslip(lines: string[]): Payslip {
   const used = new Set([iSkat, iAm, iAtp, iPen, iNet]);
   const end = iNet >= 0 ? iNet : L.length;
   const other: PayslipLine[] = [];
+  const additions: PayslipLine[] = [];
   for (let i = 0; i < end; i++) {
     const l = L[i];
-    if (!l.amounts.length || used.has(i) || IS.benefit.test(l.label) || IS.info.test(l.label) || IS.pension.test(l.label) || IS.atp.test(l.label)) continue;
+    if (!l.amounts.length || used.has(i) || IS.benefit.test(l.label) || IS.pension.test(l.label) || IS.atp.test(l.label)) continue;
     const v = l.amounts[l.amounts.length - 1];
+    if (IS.addition.test(l.label) && v > 0) { additions.push({ label: niceLabel(l.raw), amount: v }); continue; }
+    if (IS.info.test(l.label)) continue;
     // Med fortegn: alle negative linjer er træk. Uden fortegn: kun de kendte træk.
     if ((signed && v < 0) || (!signed && IS.otherKnown.test(l.label))) other.push({ label: niceLabel(l.raw), amount: Math.abs(v) });
   }
@@ -151,9 +165,12 @@ export function parsePayslip(lines: string[]): Payslip {
   const amBidrag = abs(last(iAm));
   const atp = abs(last(iAtp));
   const pensionOwn = abs(last(iPen));
-  const holidayLine = iHol >= 0 ? L[iHol] : undefined;
-  const holiday = holidayLine ? Math.abs(/%/.test(holidayLine.raw) ? holidayLine.amounts[holidayLine.amounts.length - 1] : holidayLine.amounts[0]) : undefined;
-  const gross = net !== undefined ? net + (aSkat ?? 0) + (amBidrag ?? 0) + (atp ?? 0) + (pensionOwn ?? 0) + other.reduce((s, o) => s + o.amount, 0) : undefined;
+  // Linjer med sats (%) har beløbet til sidst; saldolinjer ("perioden  år til dato") har periodens beløb først.
+  const periodAmount = (i: number) => (i < 0 ? undefined : Math.abs(/%/.test(L[i].raw) ? L[i].amounts[L[i].amounts.length - 1] : L[i].amounts[0]));
+  const holiday = periodAmount(iHol);
+  const gross = net !== undefined
+    ? net + (aSkat ?? 0) + (amBidrag ?? 0) + (atp ?? 0) + (pensionOwn ?? 0) + other.reduce((s, o) => s + o.amount, 0) - additions.reduce((s, o) => s + o.amount, 0)
+    : undefined;
 
   // Perioden og udbetalingsdagen.
   const text = lines.join('\n');
@@ -164,7 +181,7 @@ export function parsePayslip(lines: string[]): Payslip {
   const fra = lines.find((s) => /\bfra\b/i.test(s) && datesIn(s).length), til = lines.find((s) => /(^|\s)til\s+\d/i.test(s));
   if (!periodFrom && fra && til) { periodFrom = datesIn(fra)[0]; periodTo = datesIn(til)[0]; }
   for (let i = 0; i < lines.length && !payDate; i++) {
-    if (/udbetalingsdato|dispositionsdato|disp\.|udbetales den|betalingsdato/i.test(lines[i])) {
+    if (/udbetalingsdato|dispositionsdato|dispositionsdag|disp\.|udbetales den|betalingsdato/i.test(lines[i])) {
       const ds = datesIn(lines[i]);
       payDate = ds.length ? ds[ds.length - 1] : datesIn(lines[i + 1] ?? '')[0];
     }
@@ -175,7 +192,7 @@ export function parsePayslip(lines: string[]): Payslip {
   if (aSkat === undefined) missing.push('A-skat');
   if (amBidrag === undefined) missing.push('AM-bidrag');
   return {
-    net, aSkat, amBidrag, atp, pensionOwn, pensionEmployer: abs(last(iPenEmp)), holiday, other, gross,
+    net, aSkat, amBidrag, atp, pensionOwn, pensionEmployer: periodAmount(iPenEmp), holiday, other, additions, gross,
     statedGross: abs(last(iGross)), periodFrom, periodTo, payDate, provider: detectProvider(text), missing,
   };
 }
@@ -183,7 +200,8 @@ export function parsePayslip(lines: string[]): Payslip {
 // ------------------------------------------------------------------ lønseddel → opdeling af lønnen
 
 
-export interface PayslipPart { label: string; cls: Classification; amt: number }
+/** dir: −1 = trukket (penge ud), +1 = lagt oven i (penge ind, fx kilometerpenge). */
+export interface PayslipPart { label: string; cls: Classification; amt: number; dir: 1 | -1 }
 
 /** Første kategori, hvis navn passer – i den rækkefølge, slagsene er nævnt (fx en udgift før en "begge veje"). */
 function findCat(cats: Category[], re: RegExp, kinds: Category['kind'][]): Category | undefined {
@@ -208,10 +226,13 @@ export function payslipParts(p: Payslip, categories: Category[], accounts: Accou
   const lon = findCat(categories, /^(fast )?løn\b|^løn/i, ['income']);
   const exp = (categoryId?: string): Classification => ({ type: 'expense', categoryId });
   const parts: PayslipPart[] = [];
-  if (p.aSkat) parts.push({ label: 'A-skat', cls: exp(skat?.id), amt: p.aSkat });
-  if (p.amBidrag) parts.push({ label: 'AM-bidrag', cls: exp(am?.id), amt: p.amBidrag });
-  if (p.atp) parts.push({ label: 'ATP', cls: exp(atp?.id), amt: p.atp });
-  if (p.pensionOwn) parts.push({ label: 'Egen pension', cls: pensionAcc ? { type: 'internal', targetAccountId: pensionAcc.id } : exp(pensionCat?.id), amt: p.pensionOwn });
-  for (const o of p.other) parts.push({ label: o.label, cls: exp(), amt: o.amount });
+  if (p.aSkat) parts.push({ label: 'A-skat', cls: exp(skat?.id), amt: p.aSkat, dir: -1 });
+  if (p.amBidrag) parts.push({ label: 'AM-bidrag', cls: exp(am?.id), amt: p.amBidrag, dir: -1 });
+  if (p.atp) parts.push({ label: 'ATP', cls: exp(atp?.id), amt: p.atp, dir: -1 });
+  if (p.pensionOwn) parts.push({ label: 'Egen pension', cls: pensionAcc ? { type: 'internal', targetAccountId: pensionAcc.id } : exp(pensionCat?.id), amt: p.pensionOwn, dir: -1 });
+  for (const o of p.other) parts.push({ label: o.label, cls: exp(), amt: o.amount, dir: -1 });
+  // Skattefri beløb (fx kilometerpenge) er penge ind ved siden af lønnen.
+  const extra = findCat(categories, /kørsel|kilometer|refusion|godtgørelse|diverse indtægt/i, ['income', 'both']);
+  for (const a of p.additions) parts.push({ label: a.label, cls: { type: 'income', categoryId: extra?.id }, amt: a.amount, dir: 1 });
   return { rest: { type: 'income', categoryId: lon?.id }, parts };
 }

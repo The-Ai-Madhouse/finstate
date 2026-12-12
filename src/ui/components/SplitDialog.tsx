@@ -83,7 +83,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
       const p = await readPayslip(file);
       if (p.missing.length) { setSlip({ name: file.name, error: `Kunne ikke finde ${p.missing.join(', ')} – er det en lønseddel?` }); return; }
       const s = payslipParts(p, categories, accounts);
-      setParts(s.parts.map((x) => ({ cls: x.cls, amt: x.amt, dir: -1, label: x.label })));
+      setParts(s.parts.map((x) => ({ cls: x.cls, amt: x.amt, dir: x.dir, label: x.label })));
       // Har du allerede valgt en lønkategori, bevares den.
       setRest((r) => (r.type === 'income' && r.categoryId ? r : s.rest));
       setGen((g) => g + 1);
@@ -210,6 +210,7 @@ function PayslipSummary({ p, txAmount }: { p: Payslip; txAmount: number }) {
       {diff
         ? <> Men der kom <b>{kr2f(txAmount)} kr.</b> ind på kontoen ({diff > 0 ? 'mindre' : 'mere'} end lønsedlen) – tjek, at det er den rigtige lønseddel.</>
         : <> ✓ Passer med indbetalingen.</>}
+      {p.additions.length > 0 && <div style={{ marginTop: 4 }}>Skattefrit oven i lønnen: {p.additions.map((a) => `${a.label} ${kr2f(a.amount)} kr.`).join(', ')} – lagt ind som en indtægt for sig.</div>}
       {extra.length > 0 && <div className="muted" style={{ marginTop: 4 }}>Til orientering (ikke penge på kontoen): {extra.join(' · ')}</div>}
     </div>
   );
