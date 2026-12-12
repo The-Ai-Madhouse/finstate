@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { categoryPath } from '../../domain/categories';
 import { dateShort, kr } from '../../domain/format';
-import { biggestExpense, categoryTrend, monthlyRows, topExpenseCategories, type MonthRow } from '../../domain/monthly';
+import { balancesBefore, biggestExpense, categoryTrend, equityExcluding, monthlyRows, topExpenseCategories, type MonthRow } from '../../domain/monthly';
+import type { BsRow } from '../../domain/ledger';
 import { CategoryCombo } from './common';
 import { MonthDetail } from './MonthDetail';
 import type { Period } from '../../domain/types';
@@ -162,13 +163,45 @@ const Tile = ({ label, value, sub }: { label: string; value: ReactNode; sub?: Re
 );
 
 /** Nederst i regnskabet: periodens økonomi måned for måned. */
-export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal }: { period: Period; equityOpen: number; result: number; incomeTotal: number; expenseTotal: number }) {
+const EXCL_KEY = 'finstate:ui:netWorthExclude';
+const readExcl = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(EXCL_KEY) ?? '[]') as string[]); } catch { return new Set(); } };
+
+/** Vælg hvilke poster (aktiver og gæld), der tæller med i nettoformue-grafen. Huskes på tværs af perioder. */
+function PostPicker({ posts, exclude, onToggle, onReset }: { posts: BsRow[]; exclude: Set<string>; onToggle: (ref: string) => void; onReset: () => void }) {
+  const group = (side: BsRow['side']) => posts.filter((p) => p.side === side);
+  const off = posts.filter((p) => exclude.has(p.ref)).length;
+  return (
+    <div className="post-pick">
+      {(['asset', 'liability'] as const).map((side) => group(side).length > 0 && (
+        <div key={side} className="post-pick-row">
+          <span className="small ink2">{side === 'asset' ? 'Aktiver' : 'Gæld'}</span>
+          {group(side).map((p) => {
+            const on = !exclude.has(p.ref);
+            return <button key={p.ref} className={`post-chip${on ? ' on' : ''}`} aria-pressed={on} title={on ? 'Tæller med – klik for at fravælge' : 'Fravalgt – klik for at tage med'} onClick={() => onToggle(p.ref)}>{on ? '✓ ' : ''}{p.label}</button>;
+          })}
+        </div>
+      ))}
+      {off > 0 && <button className="btn sm ghost" onClick={onReset}>Tag alle med ({off} fravalgt)</button>}
+    </div>
+  );
+}
+
+export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal, posts = [] }: { period: Period; equityOpen: number; result: number; incomeTotal: number; expenseTotal: number; posts?: BsRow[] }) {
   const e = useEngine();
   const showTx = useStore((s) => s.showTx);
   const [asTable, setAsTable] = useState(false);
   const [detail, setDetail] = useState<string>();
   const rows: MonthRow[] = useMemo(() => monthlyRows(e.data.categories, e.ledger, period), [e, period]);
+  const [exclude, setExcludeState] = useState(readExcl);
+  const [pickOpen, setPickOpen] = useState(false);
+  const setExclude = (x: Set<string>) => { setExcludeState(x); try { localStorage.setItem(EXCL_KEY, JSON.stringify([...x])); } catch { /* ingen adgang */ } };
+  const toggleExcl = (ref: string) => { const x = new Set(exclude); if (x.has(ref)) x.delete(ref); else x.add(ref); setExclude(x); };
+  // Kun fravalg af poster, der findes i perioden, tæller (et fravalg huskes, men gemmer sig, når posten ikke er med).
+  const active = new Set(posts.filter((p) => exclude.has(p.ref)).map((p) => p.ref));
+  const primo = useMemo(() => balancesBefore(e.ledger, period), [e, period]);
   if (rows.length < 2) return null;
+  const eqValues = active.size ? rows.map((r) => equityExcluding(r.balances, active)) : rows.map((r) => r.equity);
+  const eqStart = active.size ? equityExcluding(primo, active) : equityOpen;
   const months = rows.map((r) => r.month);
   const withYear = months[0].slice(0, 4) !== months[months.length - 1].slice(0, 4);
   const top = topExpenseCategories(rows, 5);
@@ -222,9 +255,14 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
             tooltip={(i) => <div className="viz-tip-row"><span>{rows[i].net >= 0 ? 'Overskud' : 'Underskud'}</span><b>{kr(Math.abs(rows[i].net))}</b></div>} />
         </div>
         <div>
-          <h3 className="viz-title">Nettoformue gennem perioden</h3>
-          <div className="viz-legend"><span className="muted">Primo {kr(equityOpen)} · ultimo {kr(rows[rows.length - 1].equity)}</span></div>
-          <EquityLine months={months} withYear={withYear} values={rows.map((r) => r.equity)} start={equityOpen} />
+          <div className="row" style={{ alignItems: 'baseline' }}>
+            <h3 className="viz-title grow">Nettoformue gennem perioden{active.size ? ' – udvalgte poster' : ''}</h3>
+            {posts.length > 1 && <button className="btn sm ghost" aria-expanded={pickOpen} onClick={() => setPickOpen(!pickOpen)}>{pickOpen ? 'Luk' : active.size ? `Vælg poster (${active.size} fravalgt)` : 'Vælg poster'}</button>}
+          </div>
+          {!pickOpen && active.size > 0 && <div className="small muted">Uden {posts.filter((p) => active.has(p.ref)).map((p) => p.label).join(', ')}</div>}
+          {pickOpen && posts.length > 1 && <PostPicker posts={posts} exclude={active} onToggle={toggleExcl} onReset={() => setExclude(new Set([...exclude].filter((r) => !active.has(r))))} />}
+          <div className="viz-legend"><span className="muted">Primo {kr(eqStart)} · ultimo {kr(eqValues[eqValues.length - 1])}{active.size ? ` · hele nettoformuen ultimo ${kr(rows[rows.length - 1].equity)}` : ''}</span></div>
+          <EquityLine months={months} withYear={withYear} values={eqValues} start={eqStart} />
         </div>
         <div>
           <div className="row" style={{ alignItems: 'baseline' }}>

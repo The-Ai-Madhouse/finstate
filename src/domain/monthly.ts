@@ -17,6 +17,8 @@ export interface MonthRow {
   net: number;
   /** Nettoformue (egenkapital) ved månedens udgang. */
   equity: number;
+  /** Saldo pr. balancepost (ref → beløb, aktiv +, gæld −) ved månedens udgang – så nettoformuen kan vises for udvalgte poster. */
+  balances: Map<string, number>;
   /** Udgifter pr. hovedkategori (id → beløb, positivt = udgift). */
   byCategory: Map<string, number>;
 }
@@ -43,7 +45,7 @@ const monthEnd = (month: string) => {
 
 export function monthlyRows(categories: Category[], ledger: Ledger, p: Pick<Period, 'start' | 'end'>, today?: string): MonthRow[] {
   const months = monthsOf(p, today);
-  const rows = new Map(months.map((m) => [m, { month: m, income: 0, expense: 0, net: 0, equity: 0, byCategory: new Map<string, number>() } as MonthRow]));
+  const rows = new Map(months.map((m) => [m, { month: m, income: 0, expense: 0, net: 0, equity: 0, balances: new Map<string, number>(), byCategory: new Map<string, number>() } as MonthRow]));
   const kindOf = new Map(categories.map((c) => [c.id, c.kind]));
   const rootOf = new Map<string, string>();
   const root = (id: string) => rootOf.get(id) ?? rootOf.set(id, ancestors(categories, id)[0]?.id ?? id).get(id)!;
@@ -79,10 +81,24 @@ export function monthlyRows(categories: Category[], ledger: Ledger, p: Pick<Peri
     r.net = r.income - r.expense;
     const b = balancesAt(ledger, monthEnd(r.month) > p.end ? p.end : monthEnd(r.month));
     let eq = 0;
-    for (const [ref, v] of b) if (isBalanceRef(ref)) eq += v;
+    for (const [ref, v] of b) if (isBalanceRef(ref)) { eq += v; r.balances.set(ref, v); }
     r.equity = eq;
   }
   return [...rows.values()];
+}
+
+/** Nettoformue for udvalgte poster: summen af saldi undtagen de fravalgte refs. */
+export function equityExcluding(balances: Map<string, number>, exclude: ReadonlySet<string>): number {
+  let s = 0;
+  for (const [ref, v] of balances) if (!exclude.has(ref)) s += v;
+  return s;
+}
+
+/** Saldi pr. balancepost dagen før periodens start (primo). */
+export function balancesBefore(ledger: Ledger, p: Pick<Period, 'start'>): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const [ref, v] of balancesAt(ledger, addDays(p.start, -1))) if (isBalanceRef(ref)) m.set(ref, v);
+  return m;
 }
 
 /** De største udgiftskategorier i perioden (hovedkategorier), så resten samles i "Andet". */

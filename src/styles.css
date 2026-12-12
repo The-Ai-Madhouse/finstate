@@ -1218,3 +1218,19 @@ li.bud-row { cursor: default; }
 .pdf-preview { margin-bottom: 12px; max-height: 460px; overflow: auto; border-radius: 16px; border: 1px solid var(--line); background: var(--surface-2); padding: 10px; }
 .pdf-pages { display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .pdf-page { border-radius: 8px; box-shadow: 0 1px 4px rgba(19, 48, 31, 0.15); max-width: 100%; }
+
+/* Nettoformue: vælg poster til og fra */
+.post-pick { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+.post-pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.post-pick-row > .small { min-width: 52px; }
+.post-pick > .btn { align-self: flex-start; }
+.post-chip { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 11px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; text-decoration: line-through; transition: background .15s, color .15s; }
+.post-chip.on { background: var(--mint); color: var(--pastel-ink); border-color: transparent; text-decoration: none; }
+.post-chip:hover { border-color: var(--brand); }
+.value-import { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); }
+/* Mobil: detaljeskuffen følger skærmen, selv når balancetabellen skal rulles vandret. */
+@media (max-width: 720px) {
+  .drawer { position: sticky; left: 0; width: calc(100vw - 58px); margin-left: 0; padding: 14px; }
+  .drawer-grid { grid-template-columns: minmax(0, 1fr); }
+  .drawer-fields { grid-template-columns: minmax(0, 1fr); }
+}

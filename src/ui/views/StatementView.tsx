@@ -129,7 +129,7 @@ export function StatementView() {
         <div className="card"><h2>Udgifter pr. kategori</h2><BarCompare rows={rowsFor(s.expense, prev?.expense)} nowLabel={view.name} prevLabel={prevP?.name} /></div>
         <div className="card"><h2>Indtægter pr. kategori</h2><BarCompare rows={rowsFor(s.income, prev?.income)} nowLabel={view.name} prevLabel={prevP?.name} /></div>
       </div>
-      <Insights period={view} equityOpen={s.equityOpen} result={s.result} incomeTotal={s.incomeTotal} expenseTotal={s.expenseTotal} />
+      <Insights period={view} equityOpen={s.equityOpen} result={s.result} incomeTotal={s.incomeTotal} expenseTotal={s.expenseTotal} posts={s.rows} />
 
       <p className="small muted row">
         Kontrol: egenkapital primo {kr(s.equityOpen)} + resultat {kr(s.result)}{s.openingInPeriod ? ` + åbningsposter ${kr(s.openingInPeriod)}` : ''} = ultimo {kr(s.equityClose)}{' '}

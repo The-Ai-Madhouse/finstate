@@ -14,6 +14,8 @@ import { valuationResultInPeriod } from '../../domain/ledger';
 import { BalanceSourcesDialog } from '../components/SourcesDialog';
 import { SettleToggle } from '../components/SettlePanel';
 import { isSettled } from '../../domain/settle';
+import { decodeBytes } from '../../domain/csv';
+import { lastPerMonth, readValueSheet, seriesFrom, withValueSeries, type ValueSheet } from '../../domain/valueSeries';
 
 export function BalanceView() {
   const period = usePeriod();
@@ -309,6 +311,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
           </section>
         )}
 
+        {acc.kind === 'valuation' && <ValueImport acc={acc} />}
         <AccountTransfers acc={acc} period={period} />
         <section className="drawer-sec full">
           <h4>Kommentar for {period.name}</h4>
@@ -487,6 +490,64 @@ function DeleteAccountButton({ acc }: { acc: Account }) {
 }
 
 /** I postens detaljer: periodens interne overførsler på posten – parret, direkte, undervejs eller uden modpost – med link til Overførsler. */
+/** Værdier over tid fra en fil (fx depotets værdi dag for dag) – én pr. måned lægges ind som værdiansættelser. */
+function ValueImport({ acc }: { acc: Account }) {
+  const update = useStore((s) => s.update);
+  const [file, setFile] = useState<{ name: string; vs: ValueSheet }>();
+  const [col, setCol] = useState(0);
+  const [monthly, setMonthly] = useState(true);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string }>();
+  const read = async (f?: File) => {
+    if (!f) return;
+    const vs = readValueSheet(decodeBytes(await f.arrayBuffer()));
+    if (!vs) { setFile(undefined); setMsg({ ok: false, text: `${f.name}: fandt ikke en kolonne med datoer og en med beløb. Filen skal være CSV – gem den som CSV fra Excel/Numbers, hvis den er et regneark.` }); return; }
+    setFile({ name: f.name, vs }); setCol(vs.valueCols[0].index); setMsg(undefined);
+  };
+  const all = file ? seriesFrom(file.vs, col) : [];
+  const pts = monthly ? lastPerMonth(all) : all;
+  const apply = () => {
+    let res = { added: 0, updated: 0 };
+    update((d) => { const r = withValueSeries(d, acc, pts); res = r; return r.data; });
+    setMsg({ ok: true, text: `${res.added} nye værdier lagt ind${res.updated ? `, ${res.updated} rettet` : ''}. Dine øvrige værdier er urørte.` });
+    setFile(undefined);
+  };
+  return (
+    <section className="drawer-sec full">
+      <h4>Værdier fra fil</h4>
+      <span className="small muted">Har du en fil med værdien over tid (dato og værdi, fx eksporteret fra din netbank eller dit depot), kan du lægge den ind her. Filen læses kun på din computer.</span>
+      <div className="row">
+        <label className="btn sm">📄 Vælg CSV-fil
+          <input type="file" accept=".csv,.txt,text/csv,text/plain" hidden onChange={(ev) => { void read(ev.target.files?.[0]); ev.target.value = ''; }} />
+        </label>
+        {file && <span className="small">{file.name}</span>}
+      </div>
+      {file && (
+        <div className="value-import">
+          {file.vs.valueCols.length > 1 && (
+            <label className="field">Værdikolonne
+              <select value={col} onChange={(ev) => setCol(Number(ev.target.value))}>
+                {file.vs.valueCols.map((c) => <option key={c.index} value={c.index}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="seg" role="radiogroup" aria-label="Hvor mange værdier">
+            <button role="radio" aria-checked={monthly} className={monthly ? 'on plain' : ''} onClick={() => setMonthly(true)}>Sidste pr. måned</button>
+            <button role="radio" aria-checked={!monthly} className={!monthly ? 'on plain' : ''} onClick={() => setMonthly(false)}>Alle datoer</button>
+          </div>
+          {pts.length ? (
+            <>
+              <span className="small">{all.length} værdier fra {dateShort(all[0].date)} til {dateShort(all[all.length - 1].date)}{monthly && pts.length !== all.length ? ` → ${pts.length} månedsværdier` : ''}. Seneste: <b>{kr(pts[pts.length - 1].value)}</b> ({dateShort(pts[pts.length - 1].date)}).</span>
+              {!monthly && pts.length > 60 && <span className="small muted">Mange værdier gør listen lang – til nettoformuen pr. måned er én pr. måned nok.</span>}
+              <div><button className="btn sm primary" onClick={apply}>Læg {pts.length} værdier ind på {acc.name}</button> <button className="btn sm ghost" onClick={() => setFile(undefined)}>Annullér</button></div>
+            </>
+          ) : <span className="small neg">Kolonnen har ingen værdier med dato.</span>}
+        </div>
+      )}
+      {msg && <span className={`small ${msg.ok ? 'pos' : 'neg'}`}>{msg.text}</span>}
+    </section>
+  );
+}
+
 function AccountTransfers({ acc, period }: { acc: Account; period: Period }) {
   const e = useEngine();
   const ref = `acc:${acc.id}`;
