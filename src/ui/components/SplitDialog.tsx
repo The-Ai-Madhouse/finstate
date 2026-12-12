@@ -121,7 +121,12 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
   const restDir: 'income' | 'expense' = (restSigned === 0 ? tx.amount : restSigned) > 0 ? 'income' : 'expense';
   const flipped = restSigned !== 0 && Math.sign(restSigned) !== sign;
   const pick = (i: number, k: PartKind) => setParts((ps) => ps.map((p, j) => (j === i ? withKind(p, k, sign, categories) : p)));
-  const ok = parts.length > 0 && parts.every((p) => p.amt > 0 && isComplete(p.cls)) && (restAmt === 0 || isComplete(rest));
+  // Dele uden beløb tæller ikke. Med en lønseddel kan der altid gemmes – også uden træk (fx frikort) eller uden ændringer,
+  // så lønsedlen bliver knyttet til transaktionen; så er det hele beløbet "resten" (fx Løn).
+  const filled = parts.filter((p) => p.amt > 0);
+  const ok = filled.length > 0
+    ? filled.every((p) => isComplete(p.cls)) && (restAmt === 0 || isComplete(rest))
+    : !!slip?.p && isComplete(rest);
 
   // Skifter resten retning, skifter dens type med (indtægt ↔ udgift). En kategori, der går begge veje, bevares.
   // Det sidste valg for hver retning huskes, så man ikke mister det, hvis man skriver sig forbi og retter igen.
@@ -146,9 +151,10 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
   const save = () => {
     if (!ok) return;
     if (slipIssues.length && !confirm(`Opdelingen passer ikke med lønsedlen:\n\n• ${slipIssues.join('\n• ')}\n\nGem alligevel?`)) return;
-    if (rulesOn && remember) saveSplitRule(tx, rest, parts.map((p) => ({ cls: p.cls, amount: p.dir * p.amt })));
-    else if (restAmt === 0 && parts.length === 1) setManual([tx.id], parts[0].cls);
-    else setSplits(tx.id, [...(restAmt ? [{ ...rest, amount: restSigned }] : []), ...parts.map((p) => ({ ...p.cls, amount: p.dir * p.amt }))]);
+    if (!filled.length) setManual([tx.id], rest);
+    else if (rulesOn && remember) saveSplitRule(tx, rest, filled.map((p) => ({ cls: p.cls, amount: p.dir * p.amt })));
+    else if (restAmt === 0 && filled.length === 1) setManual([tx.id], filled[0].cls);
+    else setSplits(tx.id, [...(restAmt ? [{ ...rest, amount: restSigned }] : []), ...filled.map((p) => ({ ...p.cls, amount: p.dir * p.amt }))]);
     // Lønsedlen gemmes (krypteret) og knyttes til transaktionen, så den kan findes igen.
     if (slip?.file && slip.p) {
       const period = slip.p.periodFrom ? ` ${slip.p.periodFrom.slice(5, 7)}/${slip.p.periodFrom.slice(0, 4)}` : '';

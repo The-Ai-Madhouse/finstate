@@ -286,3 +286,14 @@ export const SHINE_SALARY_SALDI: Row[] = [
   [[40, 'A-skat'], [295, '6.594,00'], [390, '13.188,00']],
   [[40, 'Udbetalt'], [290, '14.750,35'], [390, '29.500,70']],
 ];
+
+/** Studiejob på frikort: ingen A-skat (0,00) – kun AM-bidrag trækkes. */
+export const FRIKORT: Row[] = [
+  [[40, 'Shine Salary'], [440, 'Lønseddel']],
+  [[40, 'Løn for perioden 01-03-2026 - 31-03-2026']],
+  [[40, 'Beskrivelse'], [340, 'Sats'], [420, 'Enheder'], [500, 'Beløb']],
+  [[40, 'Timeløn'], [340, '150,00'], [420, '20,00'], [500, '3.000,00']],
+  [[40, 'AM bidrag'], [340, '8,00 %'], [420, '3.000,00'], [500, '-240,00']],
+  [[40, 'A-skat (frikort)'], [340, '0,00 %'], [420, '2.760,00'], [500, '0,00']],
+  [[40, 'Udbetalt 3546 898776765'], [260, 'Dispositionsdato 31-03-2026'], [500, '2.760,00']],
+];

@@ -233,8 +233,8 @@ export function parsePayslip(lines: string[]): Payslip {
 
   const missing: string[] = [];
   if (net === undefined) missing.push('beløbet til udbetaling');
-  if (aSkat === undefined) missing.push('A-skat');
-  if (amBidrag === undefined) missing.push('AM-bidrag');
+  // A-skat er ikke et krav (fx frikort) – men der skal være noget, der ligner en lønseddel.
+  if (aSkat === undefined && amBidrag === undefined && atp === undefined && last(iGross) === undefined) missing.push('løn, A-skat eller AM-bidrag');
   return {
     net, aSkat, amBidrag, atp, pensionOwn, pensionEmployer: periodAmount(iPenEmp), holiday, other, additions, gross,
     statedGross: abs(last(iGross)), periodFrom, periodTo, payDate, provider: detectProvider(text), missing,

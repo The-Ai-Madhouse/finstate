@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { linesFromItems, parsePayslip, type TextItem } from './payslip';
-import { DANLON, DATALON, DATALON_14, DATALON_2025, DATALON_EN, FAGFORENING, SHINE_SALARY, SHINE_SALARY_SALDI, toPdf, type Row } from './testdata/payslips';
+import { DANLON, DATALON, DATALON_14, DATALON_2025, DATALON_EN, FAGFORENING, FRIKORT, SHINE_SALARY, SHINE_SALARY_SALDI, toPdf, type Row } from './testdata/payslips';
 
 /** Som i appen: PDF → pdf.js → linjer → aflæsning. */
 async function readPdf(rows: Row[]) {
@@ -85,8 +85,17 @@ describe('lønseddel: aflæses lokalt fra PDF', () => {
     });
   });
 
+  it('frikort: ingen A-skat (0,00) er ikke en fejl – kun AM-bidrag bliver en del, og det går op', async () => {
+    const p = await readPdf(FRIKORT);
+    expect(p).toMatchObject({ net: 2_760_00, aSkat: 0, amBidrag: 240_00, gross: 3_000_00, missing: [] });
+    const { payslipParts, payslipIssues } = await import('./payslip');
+    const parts = payslipParts(p, [], []).parts;
+    expect(parts.map((x) => x.label)).toEqual(['AM-bidrag']);
+    expect(payslipIssues(p, parts, { signed: 3_000_00, type: 'income' }, 2_760_00)).toEqual([]);
+  });
+
   it('siger til, hvad der mangler, når det ikke er en lønseddel', () => {
-    expect(parsePayslip(['Faktura 1234', 'Beløb i alt  1.000,00']).missing).toEqual(['beløbet til udbetaling', 'A-skat', 'AM-bidrag']);
+    expect(parsePayslip(['Faktura 1234', 'Beløb i alt  1.000,00']).missing).toEqual(['beløbet til udbetaling', 'løn, A-skat eller AM-bidrag']);
   });
 });
 
