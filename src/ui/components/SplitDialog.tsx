@@ -3,11 +3,14 @@ import { clsOfLine, type Resolved } from '../../domain/classify';
 import { kr } from '../../domain/format';
 import type { Classification, Split, Tx } from '../../domain/types';
 import { saveSplitRule, setManual, setSplits } from '../../store/actions';
+import { kr2f } from '../../domain/format';
+import { payslipParts, type Payslip } from '../../domain/payslip';
+import { readPayslip } from '../payslipPdf';
 import { useStore } from '../../store/store';
 import { AmountInput, ClassEditor, Money, isComplete } from './common';
 
 /** En del: beløb uden fortegn + retning (penge ind = +1, ud = −1). Indtægt er altid ind, udgift altid ud. */
-interface Part { cls: Classification; amt: number; dir: 1 | -1 }
+interface Part { cls: Classification; amt: number; dir: 1 | -1; /** Fx "A-skat" – når delen kommer fra en lønseddel. */ label?: string }
 const clsOf = (l: Split): Classification => clsOfLine(l);
 type PartKind = 'income' | 'expense' | 'internal';
 const kindOf = (c: Classification): PartKind => (c.type === 'income' ? 'income' : c.type === 'expense' ? 'expense' : 'internal');
@@ -58,6 +61,26 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
     (initial.length > 1 ? initial.slice(1).map((l) => ({ cls: clsOf(l), amt: Math.abs(l.amount), dir: (l.amount < 0 ? -1 : 1) as 1 | -1 })) : [blank()]),
   );
   const [remember, setRemember] = useState(false);
+  const accounts = useStore((s) => s.data.accounts);
+  // Lønseddel (PDF): aflæses lokalt og udfylder delene. gen: tegn delene på ny, når de er udfyldt udefra.
+  const [slip, setSlip] = useState<{ p?: Payslip; error?: string; busy?: boolean; name?: string }>();
+  const [gen, setGen] = useState(0);
+  const fromPayslip = async (file?: File) => {
+    if (!file) return;
+    setSlip({ busy: true, name: file.name });
+    try {
+      const p = await readPayslip(file);
+      if (p.missing.length) { setSlip({ name: file.name, error: `Kunne ikke finde ${p.missing.join(', ')} – er det en lønseddel?` }); return; }
+      const s = payslipParts(p, categories, accounts);
+      setParts(s.parts.map((x) => ({ cls: x.cls, amt: x.amt, dir: -1, label: x.label })));
+      // Har du allerede valgt en lønkategori, bevares den.
+      setRest((r) => (r.type === 'income' && r.categoryId ? r : s.rest));
+      setGen((g) => g + 1);
+      setSlip({ p, name: file.name });
+    } catch (e) {
+      setSlip({ name: file.name, error: `Lønsedlen kunne ikke læses: ${(e as Error).message}` });
+    }
+  };
   const rulesOn = useStore((s) => s.data.settings.rulesEnabled === true);
   const categories = useStore((s) => s.data.categories);
   const [focusIdx, setFocusIdx] = useState(initial.length > 1 || preset ? -1 : 0);
@@ -115,6 +138,17 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
           uanset om pengene kom ind eller gik ud (fx en løn, hvor en del er betalt skat). <b>Resten</b> regnes automatisk.
         </p>
         {preset?.note && <div className="banner info small" style={{ marginBottom: 12 }}>{preset.note}</div>}
+        {tx.amount > 0 && (
+          <div className="payslip-bar">
+            <label className="btn sm" title="Vælg lønsedlen som PDF – den læses kun her på din computer">
+              📄 {slip?.busy ? 'Læser lønsedlen …' : slip?.p ? 'Vælg en anden lønseddel' : 'Udfyld fra lønseddel (PDF)'}
+              <input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { void fromPayslip(e.target.files?.[0]); e.target.value = ''; }} />
+            </label>
+            {!slip && <span className="small muted">A-skat, AM-bidrag, ATP, pension og andre træk udfyldes – lønsedlen læses kun lokalt.</span>}
+            {slip?.error && <span className="small" style={{ color: 'var(--critical)' }}>{slip.error}</span>}
+          </div>
+        )}
+        {slip?.p && <PayslipSummary p={slip.p} txAmount={tx.amount} />}
 
         <div className="split-list" ref={listRef}>
           <div className="split-line rest">
@@ -126,8 +160,9 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
             <span />
           </div>
           {parts.map((p, i) => (
-            <div key={i} className="split-line">
+            <div key={`${gen}-${i}`} className="split-line">
               <div className="split-amt">
+                {p.label && <span className="small muted">{p.label}</span>}
                 <AmountInput className="sm" value={p.amt || undefined} placeholder="beløb" ariaLabel={`Beløb for del ${i + 1}`} autoFocus={i === focusIdx}
                   onLive={(v) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, amt: Math.abs(v ?? 0) } : x)))}
                   onCommit={(v) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, amt: Math.abs(v ?? 0) } : x)))} />
@@ -152,6 +187,25 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
           <button className="btn sm primary" disabled={!ok} onClick={save}>Gem opdeling</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Hvad lønsedlen sagde – og om det passer med det, der kom ind på kontoen. */
+function PayslipSummary({ p, txAmount }: { p: Payslip; txAmount: number }) {
+  const diff = (p.net ?? 0) - txAmount;
+  const period = p.periodFrom && p.periodTo ? `${p.periodFrom.split('-').reverse().join('.')}–${p.periodTo.split('-').reverse().join('.')}` : undefined;
+  const extra = [
+    p.pensionEmployer ? `arbejdsgiverens pension ${kr2f(p.pensionEmployer)} kr.` : '',
+    p.holiday ? `ferietillæg/feriepenge optjent ${kr2f(p.holiday)} kr.` : '',
+  ].filter(Boolean);
+  return (
+    <div className={`banner ${diff ? 'warn' : 'info'} small`} style={{ marginBottom: 12, display: 'block' }}>
+      <b>Lønseddel{p.provider ? ` fra ${p.provider}` : ''}{period ? ` · ${period}` : ''}:</b> løn før skat {kr2f(p.gross ?? 0)} kr. – til udbetaling {kr2f(p.net ?? 0)} kr.
+      {diff
+        ? <> Men der kom <b>{kr2f(txAmount)} kr.</b> ind på kontoen ({diff > 0 ? 'mindre' : 'mere'} end lønsedlen) – tjek, at det er den rigtige lønseddel.</>
+        : <> ✓ Passer med indbetalingen.</>}
+      {extra.length > 0 && <div className="muted" style={{ marginTop: 4 }}>Til orientering (ikke penge på kontoen): {extra.join(' · ')}</div>}
     </div>
   );
 }

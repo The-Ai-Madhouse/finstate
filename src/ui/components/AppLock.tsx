@@ -5,10 +5,12 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { flushSave, useStore } from '../../store/store';
+import { DEMO } from '../../demo';
 
 interface Ping { lock: boolean; unlocked: boolean; idleMinutes?: number }
 
-export const appPing = (): Promise<Ping | undefined> =>
+// Demoen har ingen server-API (og ingen applås).
+export const appPing = (): Promise<Ping | undefined> => DEMO ? Promise.resolve(undefined) :
   fetch('/api/app/ping', { cache: 'no-store' }).then((r) => (r.ok ? (r.json() as Promise<Ping>) : undefined)).catch(() => undefined);
 
 export const lockNow = async () => {

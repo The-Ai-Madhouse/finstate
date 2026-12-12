@@ -17,6 +17,12 @@ npm test         # tests af regnskabsmotoren
 > Kun bogførte transaktioner hentes, og det er sikkert at hente samme periode igen – intet importeres to gange.
 > Kræver Finstate på din egen computer (`npm start` / Mac-appen) – ikke demoen.
 
+> **Lønseddel → opdeling:** Åbn *Opdel* på en lønindbetaling og vælg *Udfyld fra lønseddel (PDF)*. Lønsedlen læses
+> lokalt i browseren (pdf.js) – A-skat, AM-bidrag, ATP, egen pension og andre træk bliver dele, og resten er lønnen før
+> skat. Finstate tjekker, at "til udbetaling" passer med indbetalingen, og viser arbejdsgiverens pension og optjent
+> ferietillæg til orientering. Testet på Dataløn- og Shine Salary-lønsedler (genskabt efter deres offentlige eksempler) og
+> en lønseddel uden fortegn; andre lønsystemer (fx Danløn) bruger de samme betegnelser. Kun PDF'er med tekst – ikke scanninger.
+
 > **Demo til fremvisning:** `npm run demo` starter den samme app på sin egen port (5190) med fem års fiktive financial
 > statements (2022–2026) – abonnementer, mål, kurtage, afstemning, overførsler, versioner og indsigter har alle noget at vise.
 > Øverst står en lilla markering *Demo · fiktive data*. Alt ligger kun i hukommelsen i fanen: intet gemmes, serveren svarer

@@ -1,0 +1,130 @@
+/**
+ * Lønsedler til tests – genskabt efter de offentlige eksempler fra lønsystemerne (fiktive personer og tal):
+ *  · Dataløn: "Sådan læser du din lønseddel" (dataloen.dk, månedslønnet, februar 2024)
+ *  · Shine Salary: eksemplet på salary.dk ("Hvad er en lønseddel?", februar 2020)
+ *  · Fagforening (Det Faglige Hus): fiktiv lønseddel uden fortegn på trækkene
+ * Hver række: [x, tekst] pr. kolonne – så testen kan lave en rigtig PDF med kolonnerne samme sted som originalen.
+ */
+export type Row = [number, string][];
+
+export const DATALON: Row[] = [
+  [[420, 'VISMA | DataLøn']],
+  [[60, 'Ella Lønsum'], [380, 'DataLøn']],
+  [[60, 'Løn Allé 24']],
+  [[60, '1799 København V'], [380, 'CVR-nr. XXXXXXXX']],
+  [[60, 'Medarbejder nr.'], [140, 'XXXX']],
+  [[60, 'CPR. nr.'], [140, 'XXXXXX-XXXX']],
+  [[60, 'Lønkonto'], [140, 'XXXX XXXXXXXXXX'], [420, 'Lønseddel']],
+  [[60, 'LØNPERIODE'], [230, 'UDBETALINGSDATO'], [430, 'TIL UDBETALING']],
+  [[60, 'Februar 2024'], [230, '19.02.2024'], [430, '30.239,36 kr.']],
+  [[60, '01.02.2024 - 29.02.2024']],
+  [[80, 'Beskrivelse'], [300, 'Grundlag'], [390, 'Sats'], [470, 'Total']],
+  [[60, '0001'], [80, 'Arbejdstimer'], [300, '160,33']],
+  [[60, '0002'], [80, 'Ferieberettiget løn'], [470, '50.000,00']],
+  [[60, '002X'], [80, 'Store bededagstillæg med pension'], [470, '247,50']],
+  [[80, 'Pension, medarbejderprocent'], [300, '50.247,50'], [390, '4,5%'], [470, '-2.261,14']],
+  [[80, 'ATP-bidrag af løn'], [470, '-99,00']],
+  [[60, '007L'], [80, 'Beskatning af sundhedsforsikring'], [470, '83,76']],
+  [[80, 'AM-bidrag'], [300, '47.971,12'], [390, '8%'], [470, '-3.838,00']],
+  [[80, 'A-skat'], [300, '36.340,00'], [390, '38%'], [470, '-13.810,00']],
+  [[95, 'A-Indkomst'], [300, '44.133,12']],
+  [[95, 'Skattefradrag (Hovedkort)'], [300, '7.784,00']],
+  [[80, 'Sundhedsforsikring udligning'], [470, '-83,76']],
+  [[80, 'Til udbetaling'], [470, '30.239,36']],
+  [[80, 'Pension overføres til (50000109)'], [470, '6.783,42']],
+  [[95, 'Virksomhedsprocent (9,00%)'], [300, '4.522,28']],
+  [[95, 'Medarbejderbidrag'], [300, '2.261,14']],
+  [[80, 'Ferietillæg, opsparet'], [300, '50.331,26'], [390, '1%'], [470, '503,32']],
+  [[80, 'Store bededagstillæg, opsparet'], [300, '55.000,84'], [390, '0,45%'], [470, '247,50']],
+  [[60, 'FERIEDAGE'], [160, 'Optjent'], [210, 'Afholdt'], [250, 'Rest'], [290, 'SALDI'], [470, 'År til dato']],
+  [[60, 'Lovpligtige, indeværende år'], [160, '12,48'], [210, '0,00'], [250, '12,48'], [290, 'Arbejdstimer'], [470, '320,66']],
+  [[60, 'FERIEPENGE'], [160, 'I perioden'], [230, 'I ferieåret'], [290, 'AM-bidrag, samlet'], [470, '11.064,00']],
+  [[60, 'Feriepengegrundlag'], [160, '50.331,26'], [230, '315.180,39'], [290, 'ATP, medarbejderbidrag'], [470, '198,00']],
+  [[60, 'Feriepengeopsparing'], [160, '6.291,41'], [230, '39.397,56'], [290, 'A-skat, samlet'], [470, '42.428,00']],
+  [[60, 'Ferietillæg'], [160, '3.151,81'], [210, '0,00'], [250, '3.151,81'], [290, 'Pension, virksomhedsbidrag'], [470, '9.044,73']],
+  [[260, 'Bilag nr. 69'], [470, 'Side 1 af 1']],
+];
+
+export const SHINE_SALARY: Row[] = [
+  [[40, 'Salary.dk ApS'], [480, 'Salary']],
+  [[40, 'Dampfærgevej 8 2.']],
+  [[40, '2100 København Ø']],
+  [[40, 'CVR : 37628409']],
+  [[40, 'Anna Larsen']],
+  [[40, 'CPR : XXXXXXXXXX']],
+  [[40, 'Løn for perioden 01-02-2020 - 29-02-2020']],
+  [[40, 'Beskrivelse'], [340, 'Sats'], [420, 'Enheder'], [500, 'Beløb']],
+  [[40, 'Grundløn'], [500, '25.000,00']],
+  [[40, 'Værdi af fri telefon'], [260, '241,67']],
+  [[40, 'Medarbejderbetalt pension (Velliv)'], [340, '5,00 %'], [420, '25.000,00'], [500, '-1.250,00']],
+  [[40, 'ATP medarbejderbidrag'], [340, '33,33 %'], [420, '284,00'], [500, '-94,65']],
+  [[40, 'AM bidrag'], [340, '8,00 %'], [420, '23.897,02'], [500, '-1.911,00']],
+  [[40, 'Beregning af A-skat']],
+  [[40, 'A-indkomst'], [260, '21.986,02']],
+  [[40, 'Personligt fradrag'], [260, '-5.500,00']],
+  [[40, 'A-skat'], [340, '40,00 %'], [420, '16.486,02'], [500, '-6.594,00']],
+  [[40, 'Egenbetaling Frokostordning'], [340, '1,00'], [420, '400,00'], [500, '-400,00']],
+  [[40, 'Pension for 01/02 - 29/02']],
+  [[40, 'ATP medarbejderbidrag'], [260, '94,65']],
+  [[40, 'ATP arbejdsgiverbidrag'], [260, '189,35']],
+  [[40, 'ATP i alt'], [260, '284,00']],
+  [[40, 'Arbejdsgiverbetalt pension (Velliv)'], [260, '2.500,00']],
+  [[40, 'Medarbejderbetalt pension (Velliv)'], [260, '1.250,00']],
+  [[40, 'Pension i alt'], [260, '3.750,00']],
+  [[40, 'Udbetalt 3546 898776765'], [260, 'Dispositionsdato 28-02-2020'], [500, '14.750,35']],
+  [[40, 'Løn i år'], [200, 'Pension i år'], [380, 'Diverse Saldi']],
+  [[40, 'Bruttoløn :'], [150, '25.000,00'], [200, 'ATP i alt :'], [320, '284,00'], [380, 'Timer i perioden :'], [500, '160,33']],
+  [[40, 'AM-indkomst :'], [150, '23.897,02'], [200, 'Egen pension :'], [320, '1.250,00']],
+  [[40, 'AM-bidrag :'], [150, '1.911,00'], [200, 'Firma pension :'], [320, '2.500,00']],
+  [[40, 'A-skat :'], [150, '6.594,00'], [200, 'Overgangsåret Feriefond :'], [320, '3.155,21']],
+  [[40, 'Udbetalt via Salary :'], [150, '14.750,35']],
+  [[40, 'Ferie og fridage 01-02-2020 - 29-02-2020']],
+];
+
+export const FAGFORENING: Row[] = [
+  [[375, 'Lønseddel']],
+  [[78, 'Hans Hansen'], [375, 'Cpr.'], [467, '123456-7890']],
+  [[78, 'Paradisæblevej 111'], [375, 'Disp.'], [475, '28/02-2016']],
+  [[78, '6831 Åby'], [375, 'Fra'], [475, '01/02-2016']],
+  [[375, 'Til'], [475, '28/02-2016']],
+  [[81, 'Tekst'], [338, 'Antal'], [387, 'Sats'], [499, 'Beløb']],
+  [[66, '1'], [81, 'Månedsløn'], [331, '160,33'], [483, '20.000,00']],
+  [[66, '2'], [81, 'Fri telefon'], [495, '225,00']],
+  [[66, '3'], [81, 'Bruttoindkomst'], [483, '20.225,00']],
+  [[66, '4'], [81, 'ATP, Lønmodtager'], [500, '99,00']],
+  [[66, '5'], [81, 'Firmapension medarbejder'], [318, '20.000,00'], [379, '4,00%'], [495, '800,00']],
+  [[66, '6'], [81, 'AM-bidragspligtig indkomst'], [483, '19.326,00']],
+  [[66, '7'], [81, 'AM-bidrag'], [318, '19.320,00'], [392, '8%'], [488, '1.546,00']],
+  [[66, '10'], [81, 'Indeholdt A-skat'], [318, '13.780,00'], [387, '39%'], [488, '5.374,00']],
+  [[66, '11'], [81, 'Værdi af fri telefon'], [495, '225,00']],
+  [[66, '12'], [81, 'Madordning og personaleforening'], [495, '350,00']],
+  [[81, 'Nettoløn overført til konto 1234 1234567890'], [483, '11.831,00']],
+  [[81, 'Firmapension, arbejdsgiver'], [318, '20.000,00'], [379, '8,00%'], [488, '1.600,00']],
+  [[81, 'Optjent ferietillæg 2016'], [250, '200,00'], [300, '400,00']],
+  [[81, 'AM-bidrag'], [250, '1.546,00'], [300, '3.092,00']],
+  [[81, 'A-skat'], [250, '5.374,00'], [300, '10.748,00']],
+];
+
+/** En lille, rigtig PDF (Helvetica, WinAnsi) med rækkerne – som en lønseddel fra et lønsystem. */
+export function toPdf(rows: Row[]): Uint8Array {
+  const esc = (s: string) => [...s].map((ch) => {
+    const c = ch.charCodeAt(0);
+    if (ch === '(' || ch === ')' || ch === '\\') return `\\${ch}`;
+    return c > 126 ? `\\${c.toString(8).padStart(3, '0')}` : ch;
+  }).join('');
+  const ops = rows.flatMap((row, i) => row.map(([x, s]) => `BT /F1 9 Tf ${x} ${800 - i * 14} Td (${esc(s)}) Tj ET`)).join('\n');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${Buffer.byteLength(ops, 'latin1')} >>\nstream\n${ops}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(Buffer.byteLength(out, 'latin1')); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = Buffer.byteLength(out, 'latin1');
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(out, 'latin1'));
+}
