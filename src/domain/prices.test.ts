@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { demoData } from './demo';
 import { buildEngine } from './engine';
-import { depotValueAt, depotValuePoints, fetchFrom, mergeDays, priceAt, qtyAt, withDepotValues, withPrices } from './prices';
+import { withValuation } from './accountTypes';
+import { anchorOffset, depotValueAt, depotValuePoints, fetchFrom, mergeDays, priceAt, qtyAt, withDepotValues, withPrices } from './prices';
 import type { AppData } from './types';
 
 /** Demo-data med et depot, to papirer og kurser hver hverdag i 2025–2026 (stiger 1 kr. om dagen). */
@@ -46,26 +47,46 @@ describe('depotværdi ud fra kurser', () => {
     expect(fetchFrom({ ...d, prices: {} }, 'AAA.CO')).toBe('2024-05-25');
   });
 
-  it('writes month-end values plus the latest price, replaces only its own values on later updates', () => {
+  it('estimates month-end values between your own values, which always count', () => {
     const d = withDepot();
     const pts = depotValuePoints(d, 'acc-depot', '2026-12-11');
     expect(pts[0].date).toBe(d.settings.bookStart);
     expect(pts.at(-2)!.date).toBe('2026-11-30');
     expect(pts.at(-1)!.date).toBe('2026-12-11');
-    const { data, written, replaced } = withDepotValues(d, 'acc-depot', '2026-12-11');
-    expect(written).toBe(pts.length);
-    // Demoens egne værdier (2024-12-31, 2025-06-30, 2025-12-31, 2026-06-30) ligger på månedsskift og erstattes.
-    expect(replaced).toBe(4);
+    const own = d.valuations.filter((v) => v.accountId === 'acc-depot').map((v) => [v.date, v.value]).sort();
+    const { data, written, anchors } = withDepotValues(d, 'acc-depot', '2026-12-11');
+    // Demoens egne værdier (2024-12-31, 2025-06-30, 2025-12-31, 2026-06-30) bliver stående – estimater kun på de andre datoer.
+    expect(anchors).toBe(4);
+    expect(written).toBe(pts.length - 4);
     const mine = data.valuations.filter((v) => v.accountId === 'acc-depot');
-    expect(mine.every((v) => v.auto === 'prices')).toBe(true);
+    expect(mine.filter((v) => !v.auto).map((v) => [v.date, v.value]).sort()).toEqual(own);
+    // Estimatet = beholdning × kurs + forskellen til dine værdier, lagt lineært ud imellem dem.
+    const calc = (date: string) => depotValueAt(d, 'acc-depot', date).value;
+    const off1 = 31000_00 - calc('2025-06-30'), off2 = 35650_00 - calc('2025-12-31'), off3 = 40100_00 - calc('2026-06-30');
+    const est = (date: string) => mine.find((v) => v.date === date)!.value;
+    expect(est('2025-09-30')).toBe(calc('2025-09-30') + Math.round(off1 + (off2 - off1) * (92 / 184)));
+    expect(est('2026-11-30')).toBe(calc('2026-11-30') + off3);
+    expect(anchorOffset(d, 'acc-depot')('2025-06-30')).toBe(off1);
     // Næste opdatering (nye kurser): ingen dubletter.
     const again = withDepotValues(data, 'acc-depot', '2026-12-11');
     expect(again.data.valuations.filter((v) => v.accountId === 'acc-depot')).toHaveLength(mine.length);
-    expect(again.replaced).toBe(0);
-    // Regnskabet går stadig op, og depotets ultimo 2025 er beholdning × kurs.
+    // Regnskabet bruger din egen værdi ultimo 2025 og går stadig op.
     const e = buildEngine(again.data);
     const s = e.statement(again.data.periods[0]);
-    expect(s.rows.find((r) => r.ref === 'acc:acc-depot')!.close).toBe(depotValueAt(d, 'acc-depot', '2025-12-31').value);
+    expect(s.rows.find((r) => r.ref === 'acc:acc-depot')!.close).toBe(35650_00);
     expect(s.equityOpen + s.result + s.openingInPeriod).toBe(s.equityClose);
+  });
+
+  it('re-aligns the estimates when you change one of your own values', () => {
+    const { data } = withDepotValues(withDepot(), 'acc-depot', new Date().toISOString().slice(0, 10));
+    const before = data.valuations.find((v) => v.accountId === 'acc-depot' && v.date === '2025-09-30')!.value;
+    const acc = data.accounts.find((a) => a.id === 'acc-depot')!;
+    const after = withValuation(data, acc, '2025-12-31', 39650_00);
+    const v = after.valuations.find((x) => x.accountId === 'acc-depot' && x.date === '2025-09-30')!;
+    expect(v.auto).toBe('prices');
+    expect(v.value - before).toBe(Math.round(4000_00 * (92 / 184)));
+    // At rette et estimat gør det til din egen værdi.
+    const fixed = withValuation(after, acc, '2025-09-30', 33000_00);
+    expect(fixed.valuations.find((x) => x.accountId === 'acc-depot' && x.date === '2025-09-30')).toMatchObject({ value: 33000_00, auto: undefined });
   });
 });

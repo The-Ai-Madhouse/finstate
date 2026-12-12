@@ -53,6 +53,11 @@ export async function pricesAvailable(): Promise<boolean> {
 export async function searchPapers(q: string): Promise<Security[]> {
   if (DEMO) {
     const s = q.trim().toLowerCase();
+    // ISIN fra en eksport: demoen kender ingen rigtige papirer – giv et fast, fiktivt papir pr. ISIN.
+    if (/^[A-Z]{2}[A-Z0-9]{9}\d$/i.test(q.trim())) {
+      const p = DEMO_PAPERS[[...q.trim().toUpperCase()].reduce((a, c) => a + c.charCodeAt(0), 0) % DEMO_PAPERS.length];
+      return [{ symbol: p.symbol, name: p.name, exchange: p.exchange, type: p.type }];
+    }
     const hit = DEMO_PAPERS.filter((p) => `${p.name} ${p.symbol}`.toLowerCase().includes(s));
     // Demoen kender kun sine egne fiktive papirer – søger man på noget andet, vises de alle.
     return (hit.length ? hit : DEMO_PAPERS).map(({ symbol, name, exchange, type }) => ({ symbol, name, exchange, type }));

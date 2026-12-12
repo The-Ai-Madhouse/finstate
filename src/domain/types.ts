@@ -195,8 +195,25 @@ export interface Holding {
   symbol: string;
   /** Værdiposten (depotet), papiret ligger i. */
   accountId: string;
+  /** Papirets ISIN, når det kendes (fx fra en Nordnet-eksport). */
+  isin?: string;
+  /** Navnet fra eksporten – vises, indtil der er hentet kurser. */
+  name?: string;
   /** Køb (+) og salg (−) i stk.; brøkdele er tilladt (fx månedsopsparing i en forening). */
-  changes: { id: string; date: string; qty: number }[];
+  changes: HoldingChange[];
+}
+
+export interface HoldingChange {
+  id: string;
+  date: string;
+  qty: number;
+  /** Rækkens nøgle i eksportfilen – så samme handel ikke kommer med to gange. */
+  ref?: string;
+  /** Handlens beløb i øre (kroner, uden fortegn) – fra eksporten. */
+  amount?: number;
+  /** Kursen i handlen, i papirets valuta. */
+  price?: number;
+  currency?: string;
 }
 
 /** Manuelt tilgodehavende/gæld over for en person. */

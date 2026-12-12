@@ -1,7 +1,8 @@
 /**
  * Depotværdi ud fra beholdning × kurs: kurserne hentes (via Finstate-serveren) og gemmes i dine data;
- * beholdningen taster du selv. Herfra beregnes værdien ved hver måneds udgang og lægges ind som
- * værdiansættelser på depotet – så nettoformuen følger kurserne måned for måned.
+ * beholdningen taster du selv eller får fra en Nordnet-eksport. Herfra estimeres værdien ved hver måneds udgang og
+ * lægges ind som værdiansættelser på depotet – så nettoformuen følger kurserne måned for måned. Værdier, du selv taster,
+ * tæller altid: estimatet lægges ud imellem dem.
  */
 import { addDays, uid } from './util';
 import type { AppData, Holding, PriceSeries } from './types';
@@ -91,23 +92,54 @@ export function depotValuePoints(d: AppData, accountId: string, today: string): 
   return out;
 }
 
+/** Dage mellem to ISO-datoer. */
+const dayDiff = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000;
+
 /**
- * Lægger depotværdierne ind som værdiansættelser. Tidligere beregnede værdier på depotet fjernes først;
- * værdier, du selv har tastet, bliver stående – undtagen på samme dato, hvor den beregnede erstatter dem.
+ * Forskellen mellem dine egne værdier og beholdning × kurs på samme dato (fx kontanter i depotet eller papirer,
+ * du ikke har registreret) – lagt lineært ud mellem dine værdier, så estimatet rammer dem præcist.
  */
-export function withDepotValues(d: AppData, accountId: string, today: string): { data: AppData; written: number; replaced: number } {
-  const pts = depotValuePoints(d, accountId, today);
-  const dates = new Set(pts.map((p) => p.date));
-  const replaced = d.valuations.filter((v) => v.accountId === accountId && !v.auto && dates.has(v.date)).length;
-  const keep = d.valuations.filter((v) => v.accountId !== accountId || (!v.auto && !dates.has(v.date)));
-  const old = new Map(d.valuations.filter((v) => v.accountId === accountId && dates.has(v.date)).map((v) => [v.date, v]));
-  const add = pts.map((p) => {
-    const ex = old.get(p.date);
-    // Behold id og specifikationer (fx skat), så noter og henvisninger ikke går tabt.
-    return { id: ex?.id ?? uid('val'), accountId, date: p.date, value: p.value, adjustments: ex?.adjustments ?? [], note: ex?.note, auto: 'prices' as const };
-  });
-  return { data: { ...d, valuations: [...keep, ...add] }, written: add.length, replaced };
+export function anchorOffset(d: AppData, accountId: string): (date: string) => number {
+  const anchors = d.valuations
+    .filter((v) => v.accountId === accountId && !v.auto)
+    .map((v) => ({ date: v.date, calc: depotValueAt(d, accountId, v.date), value: v.value }))
+    .filter((a) => !a.calc.missing.length)
+    .map((a) => ({ date: a.date, off: a.value - a.calc.value }))
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  if (!anchors.length) return () => 0;
+  return (date) => {
+    if (date <= anchors[0].date) return anchors[0].off;
+    const last = anchors[anchors.length - 1];
+    if (date >= last.date) return last.off;
+    const i = anchors.findIndex((a) => a.date > date);
+    const a = anchors[i - 1], b = anchors[i];
+    return Math.round(a.off + (b.off - a.off) * (dayDiff(a.date, date) / dayDiff(a.date, b.date)));
+  };
 }
+
+/**
+ * Lægger estimerede depotværdier ind (beregnet ud fra beholdning × kurs). Værdier, du selv har tastet, tæller altid:
+ * de bliver stående, får intet estimat på samme dato, og estimatet imellem dem justeres, så det rammer dem.
+ * Tidligere estimater på depotet erstattes.
+ */
+export function withDepotValues(d: AppData, accountId: string, today: string): { data: AppData; written: number; anchors: number } {
+  const manual = d.valuations.filter((v) => v.accountId === accountId && !v.auto);
+  const manualDates = new Set(manual.map((v) => v.date));
+  const off = anchorOffset(d, accountId);
+  const old = new Map(d.valuations.filter((v) => v.accountId === accountId && v.auto).map((v) => [v.date, v]));
+  const add = depotValuePoints(d, accountId, today)
+    .filter((p) => !manualDates.has(p.date))
+    .map((p) => {
+      const ex = old.get(p.date);
+      return { id: ex?.id ?? uid('val'), accountId, date: p.date, value: p.value + off(p.date), adjustments: ex?.adjustments ?? [], note: ex?.note, auto: 'prices' as const };
+    });
+  const keep = d.valuations.filter((v) => v.accountId !== accountId || !v.auto);
+  return { data: { ...d, valuations: [...keep, ...add] }, written: add.length, anchors: manual.length };
+}
+
+/** Har depotet estimater fra kurser? Så skal de regnes om, når du retter en af dine egne værdier. */
+export const hasEstimates = (d: AppData, accountId: string) =>
+  d.valuations.some((v) => v.accountId === accountId && v.auto) && (d.holdings ?? []).some((h) => h.accountId === accountId);
 
 /** Depoter, der har en beholdning. */
 export const depotIds = (d: AppData): string[] => [...new Set((d.holdings ?? []).map((h) => h.accountId))];

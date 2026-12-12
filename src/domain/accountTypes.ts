@@ -1,3 +1,4 @@
+import { hasEstimates, withDepotValues } from './prices';
 import type { Account, AccountTypeDef, AppData, Category, Period } from './types';
 import { uid } from './util';
 
@@ -120,9 +121,15 @@ export function switchKind(d: AppData, accountId: string, kind: Account['kind'])
  */
 export function withValuation(d: AppData, acc: Pick<Account, 'id' | 'side'>, date: string, shown: number | undefined): AppData {
   const ex = d.valuations.find((v) => v.accountId === acc.id && v.date === date);
-  if (shown === undefined) return { ...d, valuations: d.valuations.filter((v) => v !== ex) };
-  const value = acc.side === 'liability' ? -Math.abs(shown) : shown;
-  // En værdi, du selv retter, er ikke længere beregnet ud fra kurser.
-  if (ex) return { ...d, valuations: d.valuations.map((v) => (v === ex ? { ...v, value, auto: undefined } : v)) };
-  return { ...d, valuations: [...d.valuations, { id: uid('val'), accountId: acc.id, date, value, adjustments: [] }] };
+  let out: AppData;
+  if (shown === undefined) out = { ...d, valuations: d.valuations.filter((v) => v !== ex) };
+  else {
+    const value = acc.side === 'liability' ? -Math.abs(shown) : shown;
+    // En værdi, du selv taster, er ikke et estimat – den tæller.
+    out = ex
+      ? { ...d, valuations: d.valuations.map((v) => (v === ex ? { ...v, value, auto: undefined } : v)) }
+      : { ...d, valuations: [...d.valuations, { id: uid('val'), accountId: acc.id, date, value, adjustments: [] }] };
+  }
+  // Estimater ud fra kurser rettes ind efter dine egne værdier.
+  return hasEstimates(out, acc.id) ? withDepotValues(out, acc.id, new Date().toISOString().slice(0, 10)).data : out;
 }

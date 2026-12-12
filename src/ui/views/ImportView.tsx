@@ -18,6 +18,8 @@ import { dateDa } from '../../domain/format';
 import { AccountSelect, Empty, Money, SearchCombo, InfoBox } from '../components/common';
 import { BankCard } from '../components/BankConnect';
 import { PricesCard } from '../components/PricesCard';
+import { newTrades, parseBrokerTrades, withBrokerTrades } from '../../domain/brokerTrades';
+import { syncDepots } from '../depotSync';
 
 interface Pending {
   key: string;
@@ -178,6 +180,17 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
   });
   // Opret kun værdipapir-posten og interne flytninger, hvis man selv vælger det.
   const [setupSecurities, setSetupSecurities] = useState(false);
+  // Køb/salg med ISIN og antal → depotets beholdning (så depotværdien kan estimeres ud fra kurser).
+  const brokerTrades = broker ? parseBrokerTrades(p.sheet) : { trades: [], skipped: [] };
+  const [useHoldings, setUseHoldingsState] = useState(() => { try { return localStorage.getItem('finstate:ui:brokerHoldings') === '1'; } catch { return false; } });
+  const setUseHoldings = (v: boolean) => { setUseHoldingsState(v); try { localStorage.setItem('finstate:ui:brokerHoldings', v ? '1' : '0'); } catch { /* ingen adgang */ } };
+  const valuationAssets = data.accounts.filter((a) => a.kind === 'valuation' && a.side === 'asset' && !a.archived);
+  const cashName = data.accounts.find((a) => a.id === p.accountId)?.name ?? newName;
+  const [holdTarget, setHoldTarget] = useState<string | undefined>(() =>
+    valuationAssets.find((a) => a.name === `${cashName} – værdipapirer`)?.id ?? (data.holdings ?? [])[0]?.accountId ?? valuationAssets.find((a) => /depot|værdipapir|aktie/i.test(a.name))?.id);
+  const newSecName = `${cashName || 'Depot'} – værdipapirer`;
+  const target = holdTarget ?? (setupSecurities ? 'new' : undefined);
+  const freshTrades = useHoldings && target ? (target === 'new' ? brokerTrades.trades : newTrades(data, target, brokerTrades.trades)) : [];
   const complete = isCompleteMapping(p.mapping);
   const [showCols, setShowCols] = useState(!complete);
   const [showFile, setShowFile] = useState(false);
@@ -224,6 +237,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
     const notes = new Map(noteFills.map((t) => [t.id, t.note!]));
     const tradeById = new Map(tradeFills.map((t) => [t.id, t.trade!]));
     const accountId = p.accountId;
+    let holdId: string | undefined;
     update((d) => {
       let next: typeof d = {
         ...d,
@@ -234,8 +248,14 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
         importProfiles: { ...d.importProfiles, [p.sheet.headerSignature]: p.mapping as ColumnMapping },
       };
       if (broker && setupSecurities) next = setupDepot(next, accountId, periodId);
+      if (freshTrades.length && target) {
+        const tid = target === 'new' ? next.accounts.find((a) => a.name === newSecName)?.id : target;
+        if (tid) { next = withBrokerTrades(next, tid, freshTrades).data; holdId = tid; }
+      }
       return next;
     });
+    // Find papirerne (ISIN), hent kurser og estimér depotværdien – i baggrunden, via Finstate på din computer.
+    if (holdId) void syncDepots([holdId]).catch(() => {});
     const name = data.accounts.find((a) => a.id === p.accountId)?.name;
     const dup = preview.txs.length - fresh.length;
     onDone(
@@ -245,6 +265,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
         (outside ? `, ${outside} uden for perioden sprunget over` : '') +
         (noteFills.length ? `, ${noteFills.length} fik din kommentar tilføjet` : '') +
         (trades ? `, ${trades} handler med kurtage fundet – kurtagen kan opdeles i Kategorisér` : '') +
+        (freshTrades.length ? `, ${freshTrades.length} køb/salg lagt i depotets beholdning (kurserne hentes nu – se "Kurser på aktier og fonde")` : '') +
         '. Næste trin: Kategorisér.',
     );
   };
@@ -298,6 +319,30 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
               intern flytning dertil og UDBYTTE som indtægt. Skriv depotets værdi pr. periodeslut under Aktiver & passiver – stigningen bliver så til afkast.
             </div>
           </label>
+        </div>
+      )}
+
+      {broker && brokerTrades.trades.length > 0 && (
+        <div className="banner info" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
+          <input type="checkbox" id={`hold-${p.key}`} checked={useHoldings} style={{ marginTop: 3 }} onChange={(e) => setUseHoldings(e.target.checked)} />
+          <div className="small grow">
+            <label htmlFor={`hold-${p.key}`}><b>Læg køb og salg i depotets beholdning</b> – filen har {brokerTrades.trades.length} handler i {new Set(brokerTrades.trades.map((t) => t.isin)).size} papirer med ISIN, antal og kurs.</label>
+            <div className="ink2" style={{ marginTop: 4 }}>
+              Så slår Finstate papirerne op på ISIN og henter dagskurser (via Finstate på din computer – kun hvilket papir, aldrig antal eller beløb), og depotets værdi
+              <i> estimeres</i> måned for måned. De værdier, du selv taster på depotet, tæller altid i regnskabet – estimatet lægges ud imellem dem.
+              Alle handler i filen bruges (også uden for perioden), så beholdningen bliver rigtig; handler, der allerede er lagt ind, springes over.
+            </div>
+            {useHoldings && (
+              <div className="row" style={{ marginTop: 8, gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span>Depot:</span>
+                <SearchCombo className="sm" options={[...valuationAssets.map((a) => ({ id: a.id, label: a.name })), ...(setupSecurities && !valuationAssets.some((a) => a.name === newSecName) ? [{ id: 'new', label: `${newSecName} (oprettes)` }] : [])]}
+                  value={target} onChange={(id) => setHoldTarget(id === 'new' ? undefined : id)} placeholder="— vælg værdipost —" ariaLabel="Depot til beholdningen" searchPlaceholder="Søg post…" emptyText="Ingen post matcher" />
+                {target ? <span className="chip user">{freshTrades.length} nye køb/salg</span> : <span className="neg">Vælg en værdipost – eller sæt kryds herover, så oprettes den.</span>}
+                {brokerTrades.skipped.length > 0 && <span className="muted" title="Rækker med papir og antal, som ikke er køb eller salg – ret beholdningen selv under Kurser, hvis de ændrer antallet (fx split)">
+                  Ikke medregnet: {brokerTrades.skipped.map((x) => `${x.count} × ${x.type}`).join(', ')}</span>}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -376,8 +421,8 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
           )}
           {preview.errors.length > 0 && <span className="chip review" title={preview.errors.slice(0, 5).map((e) => `Række ${e.row}: ${e.reason}`).join('\n')}>{preview.errors.length} rækker sprunget over</span>}
           <span className="spacer" />
-          <button className="btn primary" disabled={rangeBad || (!fresh.length && !noteFills.length && !tradeFills.length)} onClick={doImport}>
-            {fresh.length ? `Importér ${fresh.length} transaktioner` : noteFills.length ? `Tilføj ${noteFills.length} kommentarer` : `Tilføj kurtage til ${tradeFills.length} handler`}
+          <button className="btn primary" disabled={rangeBad || (!fresh.length && !noteFills.length && !tradeFills.length && !freshTrades.length)} onClick={doImport}>
+            {fresh.length ? `Importér ${fresh.length} transaktioner` : noteFills.length ? `Tilføj ${noteFills.length} kommentarer` : tradeFills.length ? `Tilføj kurtage til ${tradeFills.length} handler` : `Læg ${freshTrades.length} køb/salg i beholdningen`}
           </button>
         </div>
       )}

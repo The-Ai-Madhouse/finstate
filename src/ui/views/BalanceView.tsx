@@ -183,9 +183,11 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
           <>
             <td className="num" style={{ width: 150 }} data-focus={`post:${acc.id}:primo`} data-focus-field="">
               <AmountInput className="sm" value={vPrimo ? vPrimo.value * inSign : undefined} placeholder={kr(row.open * inSign)} onCommit={(v) => upsert(primoDate, v)} ariaLabel={`${acc.name} primo`} />
+              {vPrimo?.auto && <EstTag />}
             </td>
             <td className="num" style={{ width: 150 }} data-focus={`post:${acc.id}:ultimo`} data-focus-field="">
               <AmountInput className={`sm ${missing ? 'missing' : ''}`} value={vUltimo ? vUltimo.value * inSign : undefined} placeholder="angiv værdi" onCommit={(v) => upsert(period.end, v)} ariaLabel={`${acc.name} ultimo`} autoFocus={justAdded} />
+              {vUltimo?.auto && <EstTag />}
             </td>
           </>
         ) : (
@@ -214,7 +216,9 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
   const sign = acc.side === 'asset' ? 1 : -1;
   const vals = data.valuations.filter((v) => v.accountId === acc.id).sort((a, b) => (a.date < b.date ? -1 : 1));
   const vUltimo = vals.find((v) => v.date === period.end);
-  const prev = vUltimo ? vals.filter((v) => v.date < vUltimo.date).pop() : undefined;
+  // Hele periodens ændring: fra værdien pr. primo (ellers den seneste før) – også når der er månedlige estimater imellem.
+  const primoVal = vals.find((v) => v.date === addDays(period.start, -1));
+  const prev = vUltimo ? primoVal ?? vals.filter((v) => v.date < vUltimo.date && v.date < period.start).pop() ?? vals.filter((v) => v.date < vUltimo.date)[0] : undefined;
   const moved = prev && vUltimo
     ? e.ledger.postings.filter((p) => p.ref === `acc:${acc.id}` && p.txId && p.date > prev.date && p.date <= vUltimo.date).reduce((s, p) => s + p.amount, 0)
     : 0;
@@ -490,6 +494,9 @@ function DeleteAccountButton({ acc }: { acc: Account }) {
 }
 
 /** I postens detaljer: periodens interne overførsler på posten – parret, direkte, undervejs eller uden modpost – med link til Overførsler. */
+/** En værdi beregnet ud fra beholdning × kurs – den tæller, indtil du selv taster værdien. */
+const EstTag = () => <div className="est-tag" title="Beregnet ud fra beholdning × kurs (se Import → Kurser på aktier og fonde). Tast selv værdien fra din depotoversigt – så er det den, der tæller.">≈ estimat ud fra kurser</div>;
+
 /** Værdier over tid fra en fil (fx depotets værdi dag for dag) – én pr. måned lægges ind som værdiansættelser. */
 function ValueImport({ acc }: { acc: Account }) {
   const update = useStore((s) => s.update);

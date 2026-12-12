@@ -4,11 +4,13 @@
  */
 import { useEffect, useState } from 'react';
 import { dateShort, kr } from '../../domain/format';
-import { depotIds, depotValueAt, fetchFrom, priceAt, qtyAt, withDepotValues, withPrices } from '../../domain/prices';
+import { depotIds, depotValueAt, hasEstimates, priceAt, qtyAt, withDepotValues } from '../../domain/prices';
+import { avgCost, isUnresolved, withSymbol } from '../../domain/brokerTrades';
+import { syncDepots, type SyncResult } from '../depotSync';
 import type { Account, AppData, Holding } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useStore } from '../../store/store';
-import { fetchPrices, pricesAvailable, searchPapers, type Security } from '../priceApi';
+import { pricesAvailable, searchPapers, type Security } from '../priceApi';
 import { DEMO } from '../../demo';
 import { InfoBox, SearchCombo } from './common';
 
@@ -37,39 +39,14 @@ export function PricesCard() {
     try { await f(); } catch (e) { setMsg({ level: 'error', text: (e as Error).message }); } finally { setBusy(undefined); }
   };
 
-  /** Henter kurser for papirerne og gemmer dem. */
-  const fetchFor = async (symbols: string[]) => {
-    const failed: string[] = [];
-    for (const sym of symbols) {
-      try {
-        const h = await fetchPrices(sym, fetchFrom(useStore.getState().data, sym));
-        update((d) => withPrices(d, h));
-      } catch (e) { failed.push(`${sym}: ${(e as Error).message}`); }
-    }
-    return failed;
+  const describe = (r: SyncResult) => {
+    const parts = Object.entries(r.written).filter(([, n]) => n).map(([id, n]) => `${useStore.getState().data.accounts.find((x) => x.id === id)?.name}: ${n} estimater`);
+    const problems = [...r.failed, ...r.unresolved.map((x) => `${x} blev ikke fundet – vælg papiret under "Find papiret"`)];
+    setMsg(problems.length
+      ? { level: 'error', text: problems.join(' · ') }
+      : { level: 'info', text: `Kurserne er opdateret.${parts.length ? ` ${parts.join(', ')} – dine egne værdier tæller stadig.` : ''}` });
   };
-
-  /** Lægger depotværdien ind – spørger først, hvis den erstatter værdier, du selv har tastet. */
-  const applyValues = (accountId: string, ask: boolean): number | undefined => {
-    const d = useStore.getState().data;
-    const acc = d.accounts.find((a) => a.id === accountId)!;
-    const preview = withDepotValues(d, accountId, today());
-    if (preview.replaced && ask && !confirm(`Depotværdien erstatter ${preview.replaced} ${preview.replaced === 1 ? 'værdi' : 'værdier'}, du selv har tastet på ${acc.name} på samme datoer (fx ved årsskiftet).\n\nKontanter i depotet er ikke med i beregningen. Fortsæt?`)) return undefined;
-    if (preview.replaced && !ask) return undefined;
-    update((x) => withDepotValues(x, accountId, today()).data);
-    return preview.written;
-  };
-
-  const refreshAll = () => run('Henter kurser …', async () => {
-    const syms = [...new Set((data.holdings ?? []).map((h) => h.symbol))];
-    const failed = await fetchFor(syms);
-    const parts: string[] = [];
-    for (const id of depotIds(useStore.getState().data)) {
-      const n = applyValues(id, true);
-      if (n !== undefined) parts.push(`${data.accounts.find((a) => a.id === id)?.name}: ${n} værdier`);
-    }
-    setMsg(failed.length ? { level: 'error', text: `Kunne ikke hente: ${failed.join(' · ')}` } : { level: 'info', text: `Kurserne er opdateret.${parts.length ? ` Depotværdi lagt ind – ${parts.join(', ')}.` : ''}` });
-  });
+  const refreshAll = () => run('Henter kurser …', async () => describe(await syncDepots()));
 
   if (available === undefined) return null;
   const holdings = (data.holdings ?? []).filter((h) => h.accountId === depotId);
@@ -87,8 +64,8 @@ export function PricesCard() {
       ) : (
         <div className="col" style={{ gap: 12 }}>
           <div className="small ink2">
-            Angiv hvilke papirer du har i dit depot og hvor mange – så henter Finstate dagskurserne og lægger depotets værdi ind ved hver
-            måneds udgang. Nettoformuen følger dermed kurserne.{DEMO && ' I demoen er papirer og kurser fiktive.'}
+            Angiv hvilke papirer du har i dit depot og hvor mange – eller importér din Nordnet-eksport herover, så fylder handlerne beholdningen ud.
+            Finstate henter dagskurserne og estimerer depotets værdi ved hver måneds udgang, så nettoformuen følger kurserne. Værdier, du selv taster, tæller altid.{DEMO && ' I demoen er papirer og kurser fiktive.'}
           </div>
           <InfoBox label="Hvad sendes ud – og hvad bliver hjemme?">
             Kurserne hentes af Finstate på din computer fra <b>Yahoo Finance</b> (gratis, ingen konto). Der sendes kun, <i>hvilket</i> papir der slås op,
@@ -113,24 +90,21 @@ export function PricesCard() {
                     <div className="table-wrap">
                       <table className="small prices-table">
                         <thead><tr><th>Papir</th><th className="num">Antal</th><th className="num prices-kurs">Kurs</th><th className="num">Værdi</th><th /></tr></thead>
-                        <tbody>{holdings.map((h) => <HoldingRow key={h.id} h={h} data={data} />)}</tbody>
+                        <tbody>{holdings.map((h) => <HoldingRow key={h.id} h={h} data={data} onLinked={() => void run('Henter kurser …', async () => describe(await syncDepots([h.accountId])))} />)}</tbody>
                         <tfoot><tr className="sum"><td colSpan={2}>{depot.name} i dag{now?.priceDate ? ` (kurser ${dateShort(now.priceDate)})` : ''}</td><td className="prices-kurs" /><td className="num"><b>{kr(now?.value ?? 0)}</b></td><td /></tr></tfoot>
                       </table>
                     </div>
                   )}
-                  {now && now.missing.length > 0 && <div className="small neg">Mangler kurser for {now.missing.join(', ')} – tryk "Hent nye kurser".</div>}
+                  {now && now.missing.filter((m) => !m.startsWith('isin:')).length > 0 && <div className="small neg">Mangler kurser for {now.missing.filter((m) => !m.startsWith('isin:')).join(', ')} – tryk "Hent nye kurser".</div>}
                   <AddPaper depot={depot} busy={!!busy} onAdd={(sec, qty, date) => void run('Henter kurser …', async () => {
                     update((d) => addHolding(d, depot.id, sec.symbol, qty, date));
-                    const failed = await fetchFor([sec.symbol]);
-                    if (failed.length) { setMsg({ level: 'error', text: failed.join(' · ') }); return; }
-                    const n = applyValues(depot.id, true);
-                    setMsg({ level: 'info', text: `${sec.name} er tilføjet${n !== undefined ? `, og ${depot.name} har fået ${n} værdier (én pr. måned)` : ' – depotværdien er ikke lagt ind'}.` });
+                    describe(await syncDepots([depot.id]));
                   })} />
                   {holdings.length > 0 && (
                     <div className="small muted">
-                      Depotværdien = antal × lukkekurs ved hver måneds udgang (og seneste kurs i denne måned). Kontanter i depotet er ikke med – hav dem som en
-                      bankkonto eller en egen post. Værdier, du selv har tastet på andre datoer, bliver stående.{' '}
-                      <button className="btn sm ghost" disabled={!!busy} onClick={() => { const n = applyValues(depot.id, true); if (n !== undefined) setMsg({ level: 'info', text: `${n} værdier lagt ind på ${depot.name}.` }); }}>Læg depotværdien ind igen</button>
+                      <b>Estimat:</b> antal × lukkekurs ved hver måneds udgang (og seneste kurs i denne måned). De værdier, du selv taster på {depot.name} (fx ved årsskiftet),
+                      tæller altid i regnskabet – estimatet lægges ud imellem dem, så kurven rammer dem (forskellen er typisk kontanter i depotet).{' '}
+                      <button className="btn sm ghost" disabled={!!busy} onClick={() => { const r = withDepotValues(useStore.getState().data, depot.id, today()); update(() => r.data); setMsg({ level: 'info', text: `${r.written} estimater lagt ind på ${depot.name}.` }); }}>Beregn estimaterne igen</button>
                     </div>
                   )}
                 </>
@@ -152,33 +126,54 @@ function addHolding(d: AppData, accountId: string, symbol: string, qty: number, 
 }
 
 /** Én linje pr. papir – fold ud for at se og rette køb/salg. */
-function HoldingRow({ h, data }: { h: Holding; data: AppData }) {
+function HoldingRow({ h, data, onLinked }: { h: Holding; data: AppData; onLinked: () => void }) {
   const update = useStore((s) => s.update);
   const [open, setOpen] = useState(false);
+  const [finding, setFinding] = useState(false);
   const [qty, setQty] = useState('');
   const [date, setDate] = useState(today());
   const s = data.prices?.[h.symbol];
   const q = qtyAt(h, today());
   const p = priceAt(s, today());
-  const patch = (f: (x: Holding) => Holding | undefined) =>
-    update((d) => ({ ...d, holdings: (d.holdings ?? []).flatMap((x) => (x.id === h.id ? (f(x) ? [f(x)!] : []) : [x])) }));
+  const cost = avgCost(h);
+  const unresolved = isUnresolved(h);
+  // Rettes beholdningen, regnes estimaterne om med det samme.
+  const patch = (f: (x: Holding) => Holding | undefined) => update((d) => {
+    const out = { ...d, holdings: (d.holdings ?? []).flatMap((x) => { if (x.id !== h.id) return [x]; const y = f(x); return y ? [y] : []; }) };
+    return hasEstimates(d, h.accountId) ? withDepotValues(out, h.accountId, today()).data : out;
+  });
   const n = parseQty(qty);
+  const value = p ? Math.round(q * p.price) : undefined;
+  const gain = value !== undefined && cost !== undefined && q > 0 ? value - Math.round(q * cost) : undefined;
   return (
     <>
       <tr>
-        <td><div className="prices-name">{s?.name ?? h.symbol}</div><div className="muted">{h.symbol}{s && s.currency !== 'DKK' ? ` · ${s.currency} omregnet til kr.` : ''}</div></td>
+        <td>
+          <div className="prices-name">{s?.name ?? h.name ?? h.symbol}</div>
+          <div className="muted">{unresolved ? <>ISIN {h.isin} · <span className="neg">ingen kurser endnu</span></> : <>{h.symbol}{s && s.currency !== 'DKK' ? ` · ${s.currency} omregnet til kr.` : ''}</>}</div>
+          {unresolved && <button className="btn sm" style={{ marginTop: 4 }} onClick={() => setFinding(!finding)}>{finding ? 'Luk' : 'Find papiret'}</button>}
+        </td>
         <td className="num">{fmtQty(q)}</td>
-        <td className="num prices-kurs">{p ? <>{kr(p.price)}<div className="muted">{dateShort(p.date)}</div></> : '–'}</td>
-        <td className="num">{p ? kr(Math.round(q * p.price)) : '–'}</td>
+        <td className="num prices-kurs">{p ? <>{kr(p.price)}<div className="muted">{dateShort(p.date)}</div></> : '–'}{cost !== undefined && <div className="muted" title="Gennemsnitlig købspris pr. stk. ud fra handlerne i eksporten">købt til {kr(cost)}</div>}</td>
+        <td className="num">{value !== undefined ? kr(value) : '–'}{gain !== undefined && <div className={gain >= 0 ? 'pos' : 'neg'} title="Ift. gennemsnitlig købspris">{gain >= 0 ? '+' : '−'}{kr(Math.abs(gain))}</div>}</td>
         <td className="num"><button className="btn sm ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Luk' : 'Køb/salg'}</button></td>
       </tr>
+      {finding && (
+        <tr className="prices-detail"><td colSpan={5}>
+          <FindPaper initial={h.isin ?? h.name ?? ''} label={`Hvilket papir er "${h.name ?? h.isin}"? Kursleverandøren fandt det ikke på ISIN – prøv navnet eller tickeren.`}
+            onPick={(sec) => { update((d) => withSymbol(d, h.id, sec.symbol)); setFinding(false); onLinked(); }} />
+        </td></tr>
+      )}
       {open && (
         <tr className="prices-detail"><td colSpan={5}>
           <div className="col" style={{ gap: 8 }}>
             {[...h.changes].sort((a, b) => (a.date < b.date ? -1 : 1)).map((c) => (
-              <div key={c.id} className="row" style={{ gap: 8 }}>
+              <div key={c.id} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <span className="prices-date">{dateShort(c.date)}</span>
                 <span className={c.qty >= 0 ? 'pos' : 'neg'}>{c.qty >= 0 ? 'Køb' : 'Salg'} {fmtQty(Math.abs(c.qty))} stk.</span>
+                {c.price !== undefined && <span className="small muted">kurs {c.price.toLocaleString('da-DK', { maximumFractionDigits: 4 })}{c.currency && c.currency !== 'DKK' ? ` ${c.currency}` : ''}</span>}
+                {c.amount !== undefined && <span className="small muted">· {kr(c.amount)}</span>}
+                {c.ref && <span className="chip" title="Fra din importerede depot-eksport">fra fil</span>}
                 <button className="btn sm ghost" aria-label="Fjern" onClick={() => patch((x) => ({ ...x, changes: x.changes.filter((y) => y.id !== c.id) }))}>✕</button>
               </div>
             ))}
@@ -187,13 +182,41 @@ function HoldingRow({ h, data }: { h: Holding; data: AppData }) {
               <label className="field">Antal (− for salg)<input inputMode="decimal" value={qty} placeholder="fx 10 eller −5" onChange={(e) => setQty(e.target.value.replace('−', '-'))} /></label>
               <button className="btn sm" disabled={!qty || !n || !date} onClick={() => { patch((x) => ({ ...x, changes: [...x.changes, { id: uid('hc'), date, qty: n }] })); setQty(''); }}>Tilføj</button>
               <span className="grow" />
-              <button className="btn sm ghost" onClick={() => confirm(`Fjern ${s?.name ?? h.symbol} fra depotet? Værdier, der allerede er lagt ind, bliver stående, til du lægger depotværdien ind igen.`) && patch(() => undefined)}>Fjern papiret</button>
+              <button className="btn sm ghost" onClick={() => confirm(`Fjern ${s?.name ?? h.name ?? h.symbol} fra depotet? Estimaterne regnes om.`) && patch(() => undefined)}>Fjern papiret</button>
             </div>
-            <span className="small muted">Husk at lægge depotværdien ind igen (eller hente nye kurser), når du har rettet antallet.</span>
           </div>
         </td></tr>
       )}
     </>
+  );
+}
+
+/** Søg et papir hos kursleverandøren og vælg det. */
+function FindPaper({ initial, label, onPick }: { initial: string; label: string; onPick: (s: Security) => void }) {
+  const [q, setQ] = useState(initial);
+  const [results, setResults] = useState<Security[]>();
+  const [err, setErr] = useState<string>();
+  const search = async () => { setErr(undefined); try { setResults(await searchPapers(q)); } catch (e) { setErr((e as Error).message); } };
+  return (
+    <div className="col" style={{ gap: 8 }}>
+      <span className="small ink2">{label}</span>
+      <form className="row" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); if (q.trim()) void search(); }}>
+        <input className="grow" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Søg papir" />
+        <button className="btn sm" disabled={!q.trim()}>Søg</button>
+      </form>
+      {err && <div className="small neg">{err}</div>}
+      {results && !results.length && <div className="small muted">Ingen papirer fundet.</div>}
+      {results && results.length > 0 && (
+        <div className="prices-results">
+          {results.map((r) => (
+            <button key={r.symbol} className="prices-result" onClick={() => onPick(r)}>
+              <span className="prices-name">{r.name}</span>
+              <span className="small muted">{r.symbol}{r.exchange ? ` · ${r.exchange}` : ''}{r.type ? ` · ${r.type}` : ''}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
