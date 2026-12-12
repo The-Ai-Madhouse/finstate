@@ -18,7 +18,8 @@ import { dateDa } from '../../domain/format';
 import { AccountSelect, Empty, Money, SearchCombo, InfoBox } from '../components/common';
 import { BankCard } from '../components/BankConnect';
 import { PricesCard } from '../components/PricesCard';
-import { newTrades, parseBrokerTrades, withBrokerTrades } from '../../domain/brokerTrades';
+import { newTrades, parseBrokerTrades, tradeTxs, withBrokerTrades, withTradesAsTransfers } from '../../domain/brokerTrades';
+import { resolveAll } from '../../domain/classify';
 import { syncDepots } from '../depotSync';
 
 interface Pending {
@@ -247,10 +248,17 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
         imports: [...(d.imports ?? []), { id: uid('imp'), fileName: p.fileName, accountId, importedAt: new Date().toISOString(), txIds: preview.txs.map((t) => t.id), from, to }],
         importProfiles: { ...d.importProfiles, [p.sheet.headerSignature]: p.mapping as ColumnMapping },
       };
-      if (broker && setupSecurities) next = setupDepot(next, accountId, periodId);
+      // Har du valgt et depot til beholdningen, er det også dét, KØBT/SOLGT flytter penge til.
+      if (broker && setupSecurities) next = setupDepot(next, accountId, periodId, useHoldings && target && target !== 'new' ? target : undefined);
       if (freshTrades.length && target) {
         const tid = target === 'new' ? next.accounts.find((a) => a.name === newSecName)?.id : target;
-        if (tid) { next = withBrokerTrades(next, tid, freshTrades).data; holdId = tid; }
+        if (tid) {
+          next = withBrokerTrades(next, tid, freshTrades).data;
+          holdId = tid;
+          // Køb og salg skal være flytninger til depotet – ellers tæller de som afkast. Dine egne valg røres ikke.
+          const loose = tradeTxs(next, resolveAll(next), tid).filter((x) => !x.ok && !x.tx.manual && !x.tx.splits?.length);
+          next = withTradesAsTransfers(next, tid, loose.map((x) => x.tx.id)).data;
+        }
       }
       return next;
     });
@@ -315,7 +323,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
           <label htmlFor={`depot-${p.key}`} className="small">
             <b>Det ligner en depot-eksport (fx fra en netbroker).</b> Saldoen er depotets <i>kontanter</i>. Et køb af værdipapirer er ikke en udgift – pengene flytter bare til dine værdipapirer.
             <div className="ink2" style={{ marginTop: 4 }}>
-              Vil du have det, så sæt kryds – så opretter jeg aktivposten <b>"{(data.accounts.find((a) => a.id === p.accountId)?.name ?? newName) || 'Depot'} – værdipapirer"</b>{data.settings.rulesEnabled ? ' og regler' : ''}, så KØBT/SOLGT bogføres som
+              Vil du have det, så sæt kryds – så {useHoldings && target && target !== 'new' ? <>bruger jeg <b>{data.accounts.find((a) => a.id === target)?.name}</b> (depotet til beholdningen herunder)</> : <>opretter jeg aktivposten <b>"{(data.accounts.find((a) => a.id === p.accountId)?.name ?? newName) || 'Depot'} – værdipapirer"</b></>}{data.settings.rulesEnabled ? ' og regler' : ''}, så KØBT/SOLGT bogføres som
               intern flytning dertil og UDBYTTE som indtægt. Skriv depotets værdi pr. periodeslut under Aktiver & passiver – stigningen bliver så til afkast.
             </div>
           </label>
@@ -527,11 +535,11 @@ function AccountsSummary() {
  * og udbytte en indtægt. Med regler slået til oprettes regler; ellers sættes valget direkte på depotkontoens
  * transaktioner, som du ikke selv har afgjort.
  */
-function setupDepot(d: import('../../domain/types').AppData, cashAccountId: string, periodId?: string) {
+function setupDepot(d: import('../../domain/types').AppData, cashAccountId: string, periodId?: string, depotId?: string) {
   const cash = d.accounts.find((a) => a.id === cashAccountId);
   if (!cash) return d;
   const name = `${cash.name} – værdipapirer`;
-  let sec = d.accounts.find((a) => a.name === name);
+  let sec = d.accounts.find((a) => (depotId ? a.id === depotId : a.name === name));
   const accounts = [...d.accounts];
   if (!sec) {
     sec = { id: uid('acc'), name, kind: 'valuation', side: 'asset', aliases: [], defaultCategoryId: suggestCategory(d.categories, 'asset') };

@@ -149,3 +149,58 @@ export function withPrices(d: AppData, h: Omit<PriceSeries, 'fetchedAt'>, now = 
   const old = d.prices?.[h.symbol];
   return { ...d, prices: { ...d.prices, [h.symbol]: { ...h, days: mergeDays(old?.days ?? [], h.days), fetchedAt: now } } };
 }
+
+// ------------------------------------------------------------------ grafer: kurs og gevinst
+
+/** Højst `max` punkter jævnt fordelt (det sidste kommer altid med) – så lange kursserier kan tegnes. */
+export function sample<T>(xs: T[], max: number): T[] {
+  if (xs.length <= max) return xs;
+  const step = (xs.length - 1) / (max - 1);
+  return Array.from({ length: max }, (_, i) => xs[Math.round(i * step)]);
+}
+
+/** Hvad en handel kostede (+) eller gav (−) i kroner: eksportens beløb – ellers antal × dagens kurs. */
+export function tradeCost(d: AppData, h: Holding, c: Holding['changes'][number]): number {
+  const amt = c.amount ?? Math.round(Math.abs(c.qty) * (priceAt(d.prices?.[h.symbol], c.date)?.price ?? 0));
+  return c.qty > 0 ? amt : -amt;
+}
+
+export interface GainPoint { date: string; value: number; invested: number; gain: number }
+
+/**
+ * Gevinst over tid for papirerne: værdi (antal × kurs) minus det, du har sat ind netto (køb − salg).
+ * Indskud tæller altså ikke som gevinst, og et salg flytter gevinsten fra værdi til "taget ud".
+ */
+export function gainSeries(d: AppData, holdings: Holding[], from: string, to: string, max = 260): GainPoint[] {
+  const hs = holdings.filter((h) => h.changes.length && d.prices?.[h.symbol]?.days.length);
+  if (!hs.length) return [];
+  const first = hs.flatMap((h) => h.changes.map((c) => c.date)).sort()[0];
+  const start = first > from ? first : from;
+  const dates = [...new Set(hs.flatMap((h) => d.prices![h.symbol].days.map(([x]) => x)).filter((x) => x >= start && x <= to))].sort();
+  const out: GainPoint[] = [];
+  for (const date of sample(dates, max)) {
+    let value = 0, invested = 0, ok = true;
+    for (const h of hs) {
+      const q = qtyAt(h, date);
+      for (const c of h.changes) if (c.date <= date) invested += tradeCost(d, h, c);
+      if (!q) continue;
+      const p = priceAt(d.prices![h.symbol], date);
+      if (!p) { ok = false; break; }
+      value += Math.round(q * p.price);
+    }
+    if (ok) out.push({ date, value, invested, gain: value - invested });
+  }
+  return out;
+}
+
+/** Links til at se papiret andre steder (åbnes i browseren – Finstate sender intet med). */
+export function paperLinks(symbol: string, name: string, isin?: string): { label: string; url: string }[] {
+  const GOOGLE: Record<string, string> = { CO: 'CPH', ST: 'STO', OL: 'OSL', HE: 'HEL', AS: 'AMS', DE: 'ETR', F: 'FRA', L: 'LON', PA: 'EPA', MI: 'BIT', SW: 'SWX', BR: 'EBR', MC: 'BME', VI: 'VIE', IR: 'ISE' };
+  const m = symbol.match(/^([A-Z0-9.^-]+?)\.([A-Z]{1,2})$/);
+  const google = m && GOOGLE[m[2]] ? `https://www.google.com/finance/quote/${encodeURIComponent(m[1])}:${GOOGLE[m[2]]}` : `https://www.google.com/search?q=${encodeURIComponent(`${name} kurs`)}`;
+  return [
+    { label: 'Yahoo Finance', url: `https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}` },
+    { label: 'Google', url: google },
+    { label: 'Nordnet', url: `https://www.google.com/search?q=${encodeURIComponent(`${isin ?? name} site:nordnet.dk`)}` },
+  ];
+}

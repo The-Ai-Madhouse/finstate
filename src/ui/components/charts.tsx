@@ -118,3 +118,94 @@ function niceStep(raw: number) {
   const n = raw / p;
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
 }
+
+const MON = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+const dLabel = (iso: string, withDay: boolean) => `${withDay ? `${Number(iso.slice(8))}. ` : ''}${MON[Number(iso.slice(5, 7)) - 1]} ${iso.slice(2, 4)}`;
+
+export interface TimePoint { date: string; value: number; extra?: { label: string; value: number }[] }
+
+/**
+ * Linje over datoer (fx en kurs dag for dag eller gevinsten over tid) med hover og evt. markører (køb/salg).
+ * Med `zero` tegnes nul-linjen, og flader over/under den farves som gevinst/tab.
+ */
+export function TimeLine({ points, markers = [], zero = false, label, height = 220, signed = false }: {
+  points: TimePoint[]; markers?: { date: string; kind: 'buy' | 'sell'; text: string }[]; zero?: boolean; label: string; height?: number; signed?: boolean;
+}) {
+  const [hover, setHover] = useState<number>();
+  if (points.length < 2) return <div className="small muted">Der er ikke kurser nok til en graf endnu.</div>;
+  const W = 720, H = height, PL = 64, PR = 12, PT = 12, PB = 26;
+  const vals = points.map((p) => p.value);
+  let lo = Math.min(...vals, ...(zero ? [0] : [])), hi = Math.max(...vals, ...(zero ? [0] : []));
+  if (hi === lo) hi = lo + 100;
+  const pad = (hi - lo) * 0.06;
+  // Med nul-linje: kun lidt luft under 0, når kurven knap går under (fx kurtagen på første dag).
+  lo = zero ? (lo < 0 ? lo - Math.min(pad, Math.abs(lo) * 0.3) : 0) : lo - pad;
+  hi += pad;
+  const step = niceStep((hi - lo) / 4);
+  lo = Math.floor(lo / step) * step;
+  hi = Math.ceil(hi / step) * step;
+  const t0 = Date.parse(points[0].date), t1 = Date.parse(points[points.length - 1].date);
+  const x = (date: string) => PL + ((Date.parse(date) - t0) / (t1 - t0 || 1)) * (W - PL - PR);
+  const y = (v: number) => PT + (1 - (v - lo) / (hi - lo)) * (H - PT - PB);
+  const ticks: number[] = [];
+  for (let v = lo; v <= hi + 1e-9; v += step) ticks.push(v);
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.date).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
+  const area = `${line} L${x(points[points.length - 1].date).toFixed(1)},${y(zero ? 0 : lo)} L${x(points[0].date).toFixed(1)},${y(zero ? 0 : lo)} Z`;
+  const spanDays = (t1 - t0) / 86_400_000;
+  const nx = 5;
+  const xt = Array.from({ length: nx }, (_, i) => points[Math.round((i / (nx - 1)) * (points.length - 1))].date);
+  const fmt = (v: number) => `${signed && v > 0 ? '+' : v < 0 ? '−' : ''}${kr(Math.abs(v))}`;
+  const onMove = (e: React.MouseEvent<SVGRectElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const t = t0 + ((e.clientX - r.left) / r.width) * (t1 - t0);
+    let best = 0;
+    for (let i = 1; i < points.length; i++) if (Math.abs(Date.parse(points[i].date) - t) < Math.abs(Date.parse(points[best].date) - t)) best = i;
+    setHover(best);
+  };
+  const h = hover !== undefined ? points[hover] : undefined;
+  const clipId = `tl-${label.replace(/\W/g, '')}`;
+  return (
+    <div className="viz-wrap" onMouseLeave={() => setHover(undefined)}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="viz" role="img" aria-label={`${label}: fra ${fmt(points[0].value)} til ${fmt(points[points.length - 1].value)}`}>
+        {zero && (
+          <defs>
+            <clipPath id={`${clipId}-up`}><rect x={0} y={0} width={W} height={y(0)} /></clipPath>
+            <clipPath id={`${clipId}-dn`}><rect x={0} y={y(0)} width={W} height={H} /></clipPath>
+          </defs>
+        )}
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} className={v === 0 ? 'viz-zero' : 'viz-grid'} />
+            <text x={PL - 6} y={y(v) + 4} className="viz-tick" textAnchor="end">{fmt(v).replace(' kr', '')}</text>
+          </g>
+        ))}
+        {zero ? (
+          <>
+            <path d={area} className="tl-area pos" clipPath={`url(#${clipId}-up)`} />
+            <path d={area} className="tl-area neg" clipPath={`url(#${clipId}-dn)`} />
+          </>
+        ) : <path d={area} className="tl-area" />}
+        <path d={line} className="viz-line" />
+        {markers.filter((m) => m.date >= points[0].date && m.date <= points[points.length - 1].date).map((m, i) => (
+          <g key={i}><title>{m.text}</title>
+            <line x1={x(m.date)} x2={x(m.date)} y1={PT} y2={H - PB} className={`tl-mark ${m.kind}`} />
+            <circle cx={x(m.date)} cy={H - PB} r={4} className={`tl-mark-dot ${m.kind}`} />
+          </g>
+        ))}
+        {xt.map((dt, i) => <text key={i} x={x(dt)} y={H - 8} className="viz-tick" textAnchor={i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle'}>{dLabel(dt, spanDays < 120)}</text>)}
+        {h && <>
+          <line x1={x(h.date)} x2={x(h.date)} y1={PT} y2={H - PB} className="viz-cross" />
+          <circle cx={x(h.date)} cy={y(h.value)} r={4.5} className="viz-dot" />
+        </>}
+        <rect x={PL} y={PT} width={W - PL - PR} height={H - PT - PB} fill="transparent" onMouseMove={onMove} />
+      </svg>
+      {h && (
+        <div className="viz-tip" style={{ left: `${Math.min(85, Math.max(15, (x(h.date) / W) * 100))}%` }}>
+          <div className="viz-tip-title">{dLabel(h.date, true)}</div>
+          <div className="viz-tip-row"><span>{label}</span><b>{fmt(h.value)}</b></div>
+          {h.extra?.map((e) => <div key={e.label} className="viz-tip-row muted"><span>{e.label}</span><span>{kr(e.value)}</span></div>)}
+        </div>
+      )}
+    </div>
+  );
+}

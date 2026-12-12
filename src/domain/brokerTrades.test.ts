@@ -56,3 +56,39 @@ describe('beholdning fra en Nordnet-eksport', () => {
     expect(novo[0].changes.reduce((s, c) => s + c.qty, 0)).toBe(11);
   });
 });
+
+describe('køb fra eksporten skal bogføres som flytning til depotet', () => {
+  it('finds the bank transactions of the trades, and fixes the return once they are transfers', async () => {
+    const { buildTxs, guessMapping } = await import('./csv');
+    const { buildEngine } = await import('./engine');
+    const { valuationResultInPeriod } = await import('./ledger');
+    const { withDepotValues, withPrices } = await import('./prices');
+    const { tradeTxs, withTradesAsTransfers } = await import('./brokerTrades');
+    // Handler efter demoens sidste egne værdi (2026-06-30), så det er estimatet, der bestemmer ultimo.
+    const csv = NORDNET.replace(/2025-0(\d)-/g, '2026-0$1-').replace(/2026-0([2-6])-/g, (_m, x) => `2026-0${Number(x) + 3}-`);
+    const sheet = parseCsv(csv);
+    let d = demoData();
+    d = { ...d, accounts: [...d.accounts, { id: 'acc-nn', name: 'Nordnet kontanter', kind: 'bank', side: 'asset', aliases: [] }] };
+    d = { ...d, txs: [...d.txs, ...buildTxs(sheet, guessMapping(sheet) as never, 'acc-nn').txs] };
+    d = withBrokerTrades(d, 'acc-depot', parseBrokerTrades(sheet).trades).data;
+    d = withSymbol(d, d.holdings![0].id, 'NOVO.CO');
+    d = withSymbol(d, d.holdings![1].id, 'SPX.CO');
+    // Kurserne står stille på handelskursen: det rigtige afkast er kun minus kurtagen.
+    const flat = (price: number): [string, number][] => Array.from({ length: 700 }, (_, i) => [new Date(Date.parse('2025-01-01') + i * 86_400_000).toISOString().slice(0, 10), price]);
+    d = withPrices(d, { symbol: 'NOVO.CO', name: 'Novo', currency: 'DKK', days: flat(70000) });
+    d = withPrices(d, { symbol: 'SPX.CO', name: 'Sparindex', currency: 'DKK', days: flat(20050) });
+    d = withDepotValues(d, 'acc-depot', '2026-11-30').data;
+    const half = { id: 'h2', name: '2. halvår', start: '2026-07-01', end: '2026-11-30' } as never;
+    const result = (x: typeof d) => [...valuationResultInPeriod(x, buildEngine(x).ledger, half, 'acc-depot').values()].reduce((a, b) => a + b, 0);
+    const found = tradeTxs(d, buildEngine(d).resolved, 'acc-depot');
+    expect(found.map((f) => [f.tx.date, f.tx.amount, f.ok])).toEqual([['2026-05-04', -7029_00, false], ['2026-08-12', 2571_00, false], ['2026-06-03', -2475_30, false]]);
+    // Fejlen: handler, der ikke er flytninger, tæller som afkast – her salget i august: depotet falder 2.800 kr., men pengene
+    // (2.571 kr.) står som noget andet på kontantkontoen. Køb tæller tilsvarende som afkast.
+    expect(result(d)).toBe(-2800_00);
+    const fixed = withTradesAsTransfers(d, 'acc-depot', found.map((f) => f.tx.id));
+    expect(fixed.changed).toBe(3);
+    // Efter: salget gav 2.571 kr. for papirer, der stod til 4 × 700 = 2.800 kr. → −229 kr. Købet i juni er ikke længere afkast.
+    expect(result(fixed.data)).toBe(2571_00 - 2800_00);
+    expect(tradeTxs(fixed.data, buildEngine(fixed.data).resolved, 'acc-depot').every((f) => f.ok)).toBe(true);
+  });
+});

@@ -4,8 +4,9 @@
  */
 import type { ParsedSheet } from './csv';
 import { parseAmount, parseDate } from './format';
-import type { AppData, Holding } from './types';
-import { hash, uid } from './util';
+import type { Resolved } from './classify';
+import type { AppData, Holding, HoldingChange, Tx } from './types';
+import { addDays, hash, uid } from './util';
 
 export interface BrokerTrade {
   /** Rækkens nøgle (Nordnets Id, ellers dato/papir/antal/beløb) – så samme handel kun tælles én gang. */
@@ -123,4 +124,52 @@ export function avgCost(h: Holding): number | undefined {
   if (!buys.length || buys.some((c) => c.amount === undefined)) return undefined;
   const qty = buys.reduce((s, c) => s + c.qty, 0);
   return Math.round(buys.reduce((s, c) => s + c.amount!, 0) / qty);
+}
+
+// ------------------------------------------------------------------ handlerne på kontantkontoen
+
+export interface TradeTx {
+  tx: Tx;
+  holding: Holding;
+  change: HoldingChange;
+  /** Bogført som intern flytning til depotet? Ellers tæller købet som afkast (og salget som tab). */
+  ok: boolean;
+}
+
+/**
+ * Finder bank-transaktionerne for depotets køb/salg fra eksporten (samme beløb, bogført 0–10 dage efter handelsdagen)
+ * og om de er bogført som flytning til depotet. Er de ikke, ser købet ud som afkast i depotet.
+ */
+export function tradeTxs(d: AppData, resolved: Map<string, Resolved>, accountId: string): TradeTx[] {
+  const used = new Set<string>();
+  const out: TradeTx[] = [];
+  const byAmount = new Map<number, Tx[]>();
+  for (const t of d.txs) byAmount.set(t.amount, [...(byAmount.get(t.amount) ?? []), t]);
+  for (const h of (d.holdings ?? []).filter((x) => x.accountId === accountId)) {
+    for (const c of h.changes) {
+      if (c.amount === undefined || !c.ref) continue;
+      const cands = (byAmount.get(c.qty > 0 ? -c.amount : c.amount) ?? [])
+        .filter((t) => !used.has(t.id) && t.date >= addDays(c.date, -3) && t.date <= addDays(c.date, 10))
+        .sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(c.date)) - Math.abs(Date.parse(b.date) - Date.parse(c.date)));
+      const tx = cands[0];
+      if (!tx) continue;
+      used.add(tx.id);
+      const ok = !!resolved.get(tx.id)?.lines.some((l) => l.type === 'internal' && l.targetAccountId === accountId);
+      out.push({ tx, holding: h, change: c, ok });
+    }
+  }
+  return out;
+}
+
+/** Bogfører transaktionerne som intern flytning til depotet. Transaktioner, du selv har opdelt, røres ikke. */
+export function withTradesAsTransfers(d: AppData, accountId: string, txIds: string[]): { data: AppData; changed: number; skipped: number } {
+  const ids = new Set(txIds);
+  let changed = 0, skipped = 0;
+  const txs = d.txs.map((t) => {
+    if (!ids.has(t.id)) return t;
+    if (t.splits?.length) { skipped++; return t; }
+    changed++;
+    return { ...t, manual: { type: 'internal' as const, targetAccountId: accountId } };
+  });
+  return { data: { ...d, txs }, changed, skipped };
 }

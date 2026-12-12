@@ -3,6 +3,7 @@
  * der svarer vi med fiktive papirer og kurser, så funktionen kan vises.
  */
 import { DEMO } from '../demo';
+import { useStore } from '../store/store';
 
 export interface Security { symbol: string; name: string; exchange?: string; type?: string }
 export interface History { symbol: string; name: string; currency: string; exchange?: string; days: [string, number][] }
@@ -23,6 +24,8 @@ const DEMO_PAPERS: (Security & { base: number; drift: number; vol: number; curre
 ];
 
 function demoHistory(symbol: string, from: string): History {
+  const m = symbol.match(/^DEMO-([A-Z]{2}[A-Z0-9]{9}\d)$/);
+  if (m) return demoIsinHistory(symbol, m[1], from);
   const p = DEMO_PAPERS.find((x) => x.symbol === symbol);
   if (!p) throw new Error('Papiret findes ikke hos kursleverandøren.');
   // Deterministisk "tilfældig" gang fra 2020, så samme dag altid har samme kurs.
@@ -42,6 +45,28 @@ function demoHistory(symbol: string, from: string): History {
   return { symbol, name: p.name, currency: p.currency, exchange: p.exchange, days };
 }
 
+/** Fiktive kurser for et papir fra en eksport: en tilfældig gang, der rammer handlens kurs på handelsdagen. */
+function demoIsinHistory(symbol: string, isin: string, from: string): History {
+  const h = useStore.getState().data.holdings?.find((x) => x.isin === isin);
+  const c = h?.changes.filter((x) => x.price || x.amount).sort((a, b) => (a.date < b.date ? -1 : 1))[0];
+  const anchor = c ? { date: c.date, price: c.price ?? (c.amount! / 100) / Math.abs(c.qty) } : { date: '2024-01-02', price: 100 };
+  let seed = [...isin].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 11);
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32 - 0.5; };
+  const end = new Date().toISOString().slice(0, 10);
+  const walk: [string, number][] = [];
+  let v = 1;
+  for (let t = Date.parse('2020-01-01'); ; t += 86_400_000) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (d > end) break;
+    if (new Date(t).getUTCDay() % 6 === 0) continue;
+    v *= 1 + 0.0003 + rnd() * 0.022;
+    walk.push([d, v]);
+  }
+  const at = walk.filter(([d]) => d <= anchor.date).pop()?.[1] ?? walk[0][1];
+  const k = anchor.price / at;
+  return { symbol, name: `${h?.name ?? isin} (demo-kurser)`, currency: 'DKK', exchange: 'København', days: walk.filter(([d]) => d >= from).map(([d, x]) => [d, Math.round(x * k * 100)]) };
+}
+
 // ------------------------------------------------------------------
 
 /** Kan denne Finstate hente kurser? (Kræver serveren på din egen computer – eller demoen.) */
@@ -53,10 +78,11 @@ export async function pricesAvailable(): Promise<boolean> {
 export async function searchPapers(q: string): Promise<Security[]> {
   if (DEMO) {
     const s = q.trim().toLowerCase();
-    // ISIN fra en eksport: demoen kender ingen rigtige papirer – giv et fast, fiktivt papir pr. ISIN.
+    // ISIN fra en eksport: demoen kender ingen rigtige papirer – giv et fiktivt papir, hvis kurser tager udgangspunkt i handlen.
     if (/^[A-Z]{2}[A-Z0-9]{9}\d$/i.test(q.trim())) {
-      const p = DEMO_PAPERS[[...q.trim().toUpperCase()].reduce((a, c) => a + c.charCodeAt(0), 0) % DEMO_PAPERS.length];
-      return [{ symbol: p.symbol, name: p.name, exchange: p.exchange, type: p.type }];
+      const isin = q.trim().toUpperCase();
+      const h = useStore.getState().data.holdings?.find((x) => x.isin === isin);
+      return [{ symbol: `DEMO-${isin}`, name: `${h?.name ?? isin} (demo-kurser)`, exchange: 'København', type: 'Aktie' }];
     }
     const hit = DEMO_PAPERS.filter((p) => `${p.name} ${p.symbol}`.toLowerCase().includes(s));
     // Demoen kender kun sine egne fiktive papirer – søger man på noget andet, vises de alle.

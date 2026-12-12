@@ -90,3 +90,24 @@ describe('depotværdi ud fra kurser', () => {
     expect(fixed.valuations.find((x) => x.accountId === 'acc-depot' && x.date === '2025-09-30')).toMatchObject({ value: 33000_00, auto: undefined });
   });
 });
+
+describe('gevinst uden indskud', () => {
+  it('is value minus what you put in (buys − sells), so deposits are not gains', async () => {
+    const { gainSeries, paperLinks } = await import('./prices');
+    const d = withDepot();
+    const fnd = d.holdings![1]; // 12,5 stk. købt 2025-03-14 – uden beløb, så kursen den dag er prisen
+    const pts = gainSeries(d, [fnd], '2025-01-01', '2026-12-11');
+    expect(pts[0].date).toBe('2025-03-14');
+    expect(pts[0].gain).toBe(0);
+    const p0 = priceAt(d.prices!['FND.CO'], '2025-03-14')!.price, p1 = priceAt(d.prices!['FND.CO'], '2026-12-11')!.price;
+    expect(pts.at(-1)).toEqual({ date: '2026-12-11', value: Math.round(12.5 * p1), invested: Math.round(12.5 * p0), gain: Math.round(12.5 * p1) - Math.round(12.5 * p0) });
+    expect(pts.length).toBeLessThanOrEqual(260);
+    // Med salg: det, du tog ud, trækkes fra det indsatte – gevinsten forsvinder ikke ved et salg.
+    const aaa = { ...d.holdings![0], changes: [{ id: 'a', date: '2025-01-02', qty: 10, amount: 1000_00 }, { id: 'b', date: '2025-06-02', qty: -10, amount: 1500_00 }] };
+    const last = gainSeries(d, [aaa], '2025-01-01', '2026-12-11').at(-1)!;
+    expect(last).toMatchObject({ value: 0, invested: -500_00, gain: 500_00 });
+    expect(paperLinks('NOVO-B.CO', 'Novo Nordisk', 'DK0062498333').map((l) => l.url)).toEqual([
+      'https://finance.yahoo.com/quote/NOVO-B.CO', 'https://www.google.com/finance/quote/NOVO-B:CPH', 'https://www.google.com/search?q=DK0062498333%20site%3Anordnet.dk',
+    ]);
+  });
+});

@@ -4,8 +4,11 @@
  */
 import { useEffect, useState } from 'react';
 import { dateShort, kr } from '../../domain/format';
-import { depotIds, depotValueAt, hasEstimates, priceAt, qtyAt, withDepotValues } from '../../domain/prices';
-import { avgCost, isUnresolved, withSymbol } from '../../domain/brokerTrades';
+import { depotIds, depotValueAt, gainSeries, hasEstimates, paperLinks, priceAt, qtyAt, sample, withDepotValues } from '../../domain/prices';
+import { addDays } from '../../domain/util';
+import { useEngine } from '../../store/actions';
+import { TimeLine } from './charts';
+import { avgCost, isUnresolved, tradeTxs, withSymbol, withTradesAsTransfers } from '../../domain/brokerTrades';
 import { syncDepots, type SyncResult } from '../depotSync';
 import type { Account, AppData, Holding } from '../../domain/types';
 import { uid } from '../../domain/util';
@@ -96,6 +99,8 @@ export function PricesCard() {
                     </div>
                   )}
                   {now && now.missing.filter((m) => !m.startsWith('isin:')).length > 0 && <div className="small neg">Mangler kurser for {now.missing.filter((m) => !m.startsWith('isin:')).join(', ')} – tryk "Hent nye kurser".</div>}
+                  <LooseTrades depot={depot} onFixed={(n) => setMsg({ level: 'info', text: `${n} køb/salg er nu bogført som flytning til ${depot.name} – afkastet er rettet.` })} />
+                  {holdings.some((h) => !isUnresolved(h) && h.changes.length) && <DepotGain depot={depot} holdings={holdings} data={data} />}
                   <AddPaper depot={depot} busy={!!busy} onAdd={(sec, qty, date) => void run('Henter kurser …', async () => {
                     update((d) => addHolding(d, depot.id, sec.symbol, qty, date));
                     describe(await syncDepots([depot.id]));
@@ -130,6 +135,7 @@ function HoldingRow({ h, data, onLinked }: { h: Holding; data: AppData; onLinked
   const update = useStore((s) => s.update);
   const [open, setOpen] = useState(false);
   const [finding, setFinding] = useState(false);
+  const [chart, setChart] = useState(false);
   const [qty, setQty] = useState('');
   const [date, setDate] = useState(today());
   const s = data.prices?.[h.symbol];
@@ -149,7 +155,8 @@ function HoldingRow({ h, data, onLinked }: { h: Holding; data: AppData; onLinked
     <>
       <tr>
         <td>
-          <div className="prices-name">{s?.name ?? h.name ?? h.symbol}</div>
+          {s ? <button className="prices-name prices-name-btn" aria-expanded={chart} title="Vis graf over kursen og din gevinst" onClick={() => setChart(!chart)}>{s.name} <span className="prices-chart-ico" aria-hidden>{chart ? '▾' : '📈'}</span></button>
+            : <div className="prices-name">{h.name ?? h.symbol}</div>}
           <div className="muted">{unresolved ? <>ISIN {h.isin} · <span className="neg">ingen kurser endnu</span></> : <>{h.symbol}{s && s.currency !== 'DKK' ? ` · ${s.currency} omregnet til kr.` : ''}</>}</div>
           {unresolved && <button className="btn sm" style={{ marginTop: 4 }} onClick={() => setFinding(!finding)}>{finding ? 'Luk' : 'Find papiret'}</button>}
         </td>
@@ -158,6 +165,9 @@ function HoldingRow({ h, data, onLinked }: { h: Holding; data: AppData; onLinked
         <td className="num">{value !== undefined ? kr(value) : '–'}{gain !== undefined && <div className={gain >= 0 ? 'pos' : 'neg'} title="Ift. gennemsnitlig købspris">{gain >= 0 ? '+' : '−'}{kr(Math.abs(gain))}</div>}</td>
         <td className="num"><button className="btn sm ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Luk' : 'Køb/salg'}</button></td>
       </tr>
+      {chart && s && (
+        <tr className="prices-detail"><td colSpan={5}><PaperChart h={h} data={data} /></td></tr>
+      )}
       {finding && (
         <tr className="prices-detail"><td colSpan={5}>
           <FindPaper initial={h.isin ?? h.name ?? ''} label={`Hvilket papir er "${h.name ?? h.isin}"? Kursleverandøren fandt det ikke på ISIN – prøv navnet eller tickeren.`}
@@ -267,4 +277,103 @@ function AddPaper({ depot, busy, onAdd }: { depot: Account; busy: boolean; onAdd
       {pick && <div className="small muted">Har du købt over flere gange, så angiv det, du havde ved regnskabets start (eller første køb) – senere køb og salg tilføjer du bagefter under "Køb/salg".</div>}
     </div>
   );
+}
+
+type Range = '1y' | '3y' | '5y' | 'all';
+const RANGES: [Range, string][] = [['1y', '1 år'], ['3y', '3 år'], ['5y', '5 år'], ['all', 'Alt']];
+const rangeFrom = (r: Range, first: string) => (r === 'all' ? first : addDays(today(), -365 * Number(r[0])));
+const RangeSeg = ({ value, onChange }: { value: Range; onChange: (r: Range) => void }) => (
+  <div className="seg" role="radiogroup" aria-label="Periode">
+    {RANGES.map(([k, l]) => <button key={k} role="radio" aria-checked={value === k} className={value === k ? 'on plain' : ''} onClick={() => onChange(k)}>{l}</button>)}
+  </div>
+);
+
+/** Ét papir: vejledende kursgraf (med dine køb/salg) eller din gevinst på papiret – og links til at se det andre steder. */
+function PaperChart({ h, data }: { h: Holding; data: AppData }) {
+  const s = data.prices![h.symbol];
+  const [mode, setMode] = useState<'price' | 'gain'>('price');
+  const [range, setRange] = useState<Range>('1y');
+  const from = rangeFrom(range, s.days[0]?.[0] ?? today());
+  const markers = h.changes.map((c) => ({ date: c.date, kind: c.qty > 0 ? 'buy' as const : 'sell' as const, text: `${dateShort(c.date)}: ${c.qty > 0 ? 'køb' : 'salg'} ${fmtQty(Math.abs(c.qty))} stk.` }));
+  const gain = mode === 'gain' ? gainSeries(data, [h], from, today()) : [];
+  const last = gain[gain.length - 1];
+  return (
+    <div className="col viz-root" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="seg" role="radiogroup" aria-label="Graf">
+          <button role="radio" aria-checked={mode === 'price'} className={mode === 'price' ? 'on plain' : ''} onClick={() => setMode('price')}>Kurs</button>
+          <button role="radio" aria-checked={mode === 'gain'} className={mode === 'gain' ? 'on plain' : ''} onClick={() => setMode('gain')}>Din gevinst</button>
+        </div>
+        <RangeSeg value={range} onChange={setRange} />
+        <span className="grow" />
+        <span className="small prices-links">Se papiret hos {paperLinks(h.symbol, s.name, h.isin).map((l, i) => <span key={l.label}>{i ? ' · ' : ''}<a href={l.url} target="_blank" rel="noreferrer noopener">{l.label} ↗</a></span>)}</span>
+      </div>
+      {mode === 'price' ? (
+        <>
+          <TimeLine label="Kurs" points={sample(s.days.filter(([d]) => d >= from), 320).map(([date, value]) => ({ date, value }))} markers={markers} />
+          <span className="small muted">Vejledende lukkekurs pr. stk. i kroner{s.currency !== 'DKK' ? ` (omregnet fra ${s.currency})` : ''}. Stiplede streger er dine køb (grøn) og salg (rød).</span>
+        </>
+      ) : (
+        <>
+          <TimeLine label="Gevinst" zero signed points={gain.map((g) => ({ date: g.date, value: g.gain, extra: [{ label: 'Værdi', value: g.value }, { label: 'Sat ind netto', value: g.invested }] }))} markers={markers} />
+          {last && <span className="small muted">Værdi {kr(last.value)} − sat ind netto {kr(last.invested)} = <b className={last.gain >= 0 ? 'pos' : 'neg'}>{last.gain >= 0 ? '+' : '−'}{kr(Math.abs(last.gain))}</b>. Det, du har sat ind, tæller ikke som gevinst.</span>}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Hele depotet: gevinst over tid uden det, du har sat ind. */
+function DepotGain({ depot, holdings, data }: { depot: Account; holdings: Holding[]; data: AppData }) {
+  const [range, setRange] = useState<Range>('all');
+  const first = holdings.flatMap((h) => h.changes.map((c) => c.date)).sort()[0] ?? today();
+  const pts = gainSeries(data, holdings.filter((h) => !isUnresolved(h)), rangeFrom(range, first), today());
+  const last = pts[pts.length - 1];
+  if (!last) return null;
+  const pct = last.invested > 0 ? (last.gain / last.invested) * 100 : undefined;
+  return (
+    <div className="prices-gain viz-root">
+      <div className="row" style={{ alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+        <h3 className="viz-title grow">Din gevinst i {depot.name} – uden det, du har sat ind</h3>
+        <RangeSeg value={range} onChange={setRange} />
+      </div>
+      <div className="prices-tiles">
+        <div className="viz-tile"><div className="small ink2">Gevinst</div><div className={`viz-tile-v ${last.gain >= 0 ? 'pos' : 'neg'}`}>{last.gain >= 0 ? '+' : '−'}{kr(Math.abs(last.gain))}</div>{pct !== undefined && <div className="small muted">{pct >= 0 ? '+' : '−'}{Math.abs(pct).toLocaleString('da-DK', { maximumFractionDigits: 1 })} % af det indsatte</div>}</div>
+        <div className="viz-tile"><div className="small ink2">Sat ind netto</div><div className="viz-tile-v">{kr(last.invested)}</div><div className="small muted">køb − salg</div></div>
+        <div className="viz-tile"><div className="small ink2">Værdi nu</div><div className="viz-tile-v">{kr(last.value)}</div><div className="small muted">antal × kurs</div></div>
+      </div>
+      <TimeLine label="Gevinst" zero signed points={pts.map((g) => ({ date: g.date, value: g.gain, extra: [{ label: 'Værdi', value: g.value }, { label: 'Sat ind netto', value: g.invested }] }))} />
+      <span className="small muted">Ud fra beholdning × kurs og handlernes beløb (inkl. kurtage) – vejledende. Udbytte, der er udbetalt, og kontanter i depotet er ikke med.{range !== 'all' ? ' Gevinsten er den samlede siden første køb, vist for den valgte periode.' : ''}</span>
+    </div>
+  );
+}
+
+/** Køb/salg fra eksporten, der ikke er bogført som flytning til depotet – så tæller de som afkast. */
+function LooseTrades({ depot, onFixed }: { depot: Account; onFixed: (n: number) => void }) {
+  const e = useEngine();
+  const update = useStore((s) => s.update);
+  const [show, setShow] = useState(false);
+  const loose = tradeTxs(e.data, e.resolved, depot.id).filter((x) => !x.ok);
+  if (!loose.length) return null;
+  const acc = (id: string) => e.data.accounts.find((a) => a.id === id)?.name ?? id;
+  return (
+    <div className="banner warn" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+      <div className="small">
+        <b>{loose.length} {loose.length === 1 ? 'køb/salg er' : 'køb/salg er'} ikke bogført som flytning til {depot.name}.</b> Så tæller købene som afkast (og salgene som tab), og
+        afkastet i regnskabet bliver for højt. Et køb er ikke en indtægt – pengene flytter bare fra {acc(loose[0].tx.accountId)} til depotet.
+      </div>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button className="btn sm primary" onClick={() => { const r = withTradesAsTransfers(useStore.getState().data, depot.id, loose.map((x) => x.tx.id)); update(() => r.data); onFixed(r.changed); }}>
+          Bogfør dem som flytning til {depot.name}
+        </button>
+        <button className="btn sm ghost" aria-expanded={show} onClick={() => setShow(!show)}>{show ? 'Skjul' : 'Vis dem'}</button>
+      </div>
+      {show && (
+        <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+          {loose.map((x) => <li key={x.tx.id}>{dateShort(x.tx.date)} · {x.tx.text} · {kr(x.tx.amount)} ({x.change.qty > 0 ? 'køb' : 'salg'} af {fmtQty(Math.abs(x.change.qty))} stk. {data(x)})</li>)}
+        </ul>
+      )}
+    </div>
+  );
+  function data(x: (typeof loose)[number]) { return e.data.prices?.[x.holding.symbol]?.name ?? x.holding.name ?? ''; }
 }

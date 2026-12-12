@@ -1252,3 +1252,17 @@ li.bud-row { cursor: default; }
   .prices-table { table-layout: auto; width: 100%; }
 }
 .est-tag { font-size: 11px; font-weight: 600; color: var(--ink-2); margin-top: 2px; white-space: nowrap; }
+.tl-area { fill: color-mix(in srgb, var(--series-1) 14%, transparent); stroke: none; }
+.tl-area.pos { fill: color-mix(in srgb, var(--type-income) 22%, transparent); }
+.tl-area.neg { fill: color-mix(in srgb, var(--type-expense) 22%, transparent); }
+.tl-mark { stroke-width: 1; stroke-dasharray: 3 3; opacity: .55; }
+.tl-mark.buy, .tl-mark-dot.buy { stroke: var(--type-income); fill: var(--type-income); }
+.tl-mark.sell, .tl-mark-dot.sell { stroke: var(--type-expense); fill: var(--type-expense); }
+.tl-mark-dot { stroke: var(--surface) !important; stroke-width: 2; }
+.prices-name-btn { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; color: var(--ink); }
+.prices-name-btn:hover { color: var(--brand); text-decoration: underline; text-underline-offset: 3px; }
+.prices-chart-ico { font-size: 11px; margin-left: 2px; }
+.prices-links a { color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.prices-links a:hover { text-decoration: underline; }
+.prices-gain { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); }
+.prices-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
