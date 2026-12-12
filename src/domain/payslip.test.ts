@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { linesFromItems, parsePayslip, type TextItem } from './payslip';
-import { DANLON, DATALON, FAGFORENING, SHINE_SALARY, toPdf, type Row } from './testdata/payslips';
+import { DANLON, DATALON, DATALON_14, DATALON_2025, DATALON_EN, FAGFORENING, SHINE_SALARY, toPdf, type Row } from './testdata/payslips';
 
 /** Som i appen: PDF → pdf.js → linjer → aflæsning. */
 async function readPdf(rows: Row[]) {
@@ -50,6 +50,30 @@ describe('lønseddel: aflæses lokalt fra PDF', () => {
     expect(s.parts.at(-1)).toMatchObject({ label: 'Kilometerpenge (under 20.000 km)', cls: { type: 'income' }, amt: 2_606_04, dir: 1 });
     // Udbetalt = løn før skat − træk + skattefrit.
     expect(p.gross! + s.parts.reduce((t, x) => t + x.dir * x.amt, 0)).toBe(p.net);
+  });
+
+  it('Dataløn, 14-dages lønnet (2024) – timeløn, personaletræk, fri telefon, feriepenge til FerieKonto', async () => {
+    expect(await readPdf(DATALON_14)).toMatchObject({
+      provider: 'Dataløn', net: 2_768_68, aSkat: 1_876_00, amBidrag: 419_00, atp: 52_20, pensionOwn: 274_12, pensionEmployer: 548_24,
+      holiday: 393_39, other: [{ label: 'Personale', amount: 50_00 }], additions: [], gross: 5_440_00,
+      periodFrom: '2024-01-15', periodTo: '2024-01-28', payDate: '2024-01-31', missing: [],
+    });
+  });
+
+  it('Dataløn, nyeste udgave (2025) – "Fradrag efter skat" er et træk', async () => {
+    expect(await readPdf(DATALON_2025)).toMatchObject({
+      provider: 'Dataløn', net: 9_740_09, aSkat: 3_436_00, amBidrag: 1_154_00, atp: 52_20, pensionOwn: 371_71, pensionEmployer: 2_044_38,
+      holiday: 993_52, other: [{ label: 'Fradrag efter skat 1', amount: 46_00 }], gross: 14_800_00,
+      periodFrom: '2025-10-20', periodTo: '2025-11-02', payDate: '2025-11-11', missing: [],
+    });
+  });
+
+  it('Dataløn på engelsk (2025) – "Net pay", "A-tax", "Labour market contribution"', async () => {
+    expect(await readPdf(DATALON_EN)).toMatchObject({
+      provider: 'Dataløn', net: 9_740_09, aSkat: 3_436_00, amBidrag: 1_154_00, atp: 52_20, pensionOwn: 371_71, pensionEmployer: 2_044_38,
+      holiday: 993_52, other: [{ label: 'Net salary deduction 1', amount: 46_00 }], gross: 14_800_00,
+      periodFrom: '2025-11-03', periodTo: '2025-11-16', payDate: '2025-11-25', missing: [],
+    });
   });
 
   it('siger til, hvad der mangler, når det ikke er en lønseddel', () => {

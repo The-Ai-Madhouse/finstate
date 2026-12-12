@@ -74,7 +74,9 @@ export function amountsIn(line: string): number[] {
 /** Teksten før det første tal – uden linjenumre og lønartskoder (fx "10", "0002", "007L"). */
 function niceLabel(line: string): string {
   return line
+    // Linjenumre og lønartskoder – også når pdf.js har sat koden direkte foran teksten ("0008Personale").
     .replace(/^\s*(\d{1,3}[A-Z]?|\d{4}|\d{3}[A-Z])\s+/, '')
+    .replace(/^(\d{4}|\d{3}[A-Z])(?=[A-ZÆØÅ][a-zæøå])/, '')
     .split(/\s{2,}/)[0]
     // Står beløbet i samme tekststykke, så skær det fra (men ikke "20.000 km" eller "(Fradrag: 6.125,00)").
     .split(/\s(?=-?\d{1,3}(?:\.\d{3})*,\d{2}(?:\s|$))/)[0]
@@ -87,25 +89,27 @@ const iso = (d: string, m: string, y: string) => `${y}-${m.padStart(2, '0')}-${d
 const datesIn = (s: string) => [...s.matchAll(DATE)].map((m) => iso(m[1], m[2], m[3]));
 
 const IS = {
-  net: /^(til udbetaling|udbetalt|udbetales|nettoløn|netto løn|overført til konto|til udbetaling i alt)/,
-  aSkat: /^(indeholdt\s+)?a-skat(?!te|\s*,?\s*samlet|\s*i\s*år)(\b|$)/,
-  am: /^am[- ]?bidrag(?!s)(?!,?\s*samlet)(\b|$)|^arbejdsmarkedsbidrag\b/,
+  // Dansk – og engelsk (fx Dataløns engelske lønseddel: "Net pay", "A-tax", "Labour market contribution").
+  net: /^(til udbetaling|udbetalt|udbetales|nettoløn|netto løn|overført til konto|til udbetaling i alt|net pay|to be paid)/,
+  aSkat: /^(indeholdt\s+)?a-(skat|tax)(?!te|\s*,?\s*(samlet|total)|\s*i\s*år)(\b|$)/,
+  am: /^am[- ]?bidrag(?!s)(?!,?\s*samlet)(\b|$)|^arbejdsmarkedsbidrag\b|^labour market contribution(?!\s*,?\s*(base|total|\())/,
   atp: /^atp/,
-  atpEmployer: /(arbejdsgiver|virksomhed|firma|i alt|samlet)/,
+  atpEmployer: /(arbejdsgiver|virksomhed|firma|i alt|samlet|company|total)/,
   pension: /pension/,
-  pensionOwn: /(medarbejder|egen|eget|lønmodtager)/,
-  pensionEmployer: /(arbejdsgiver|virksomhed|firmabidrag|firma\s*bidrag)/,
-  pensionSkip: /(overføres|i alt|samlet|for \d|grundlag)/,
-  holiday: /(ferietillæg.*(opsparet|optjent)|optjent ferietillæg|feriepengeopsparing|feriepenge,? optjent)/,
+  pensionOwn: /(medarbejder|egen|eget|lønmodtager|employee)/,
+  pensionEmployer: /(arbejdsgiver|virksomhed|firmabidrag|firma\s*bidrag|company)/,
+  pensionSkip: /(overføres|transferred|i alt|samlet|total|for \d|grundlag)/,
+  holiday: /(feriepenge overføres|vacation allowance transferred|ferietillæg.*(opsparet|optjent)|optjent ferietillæg|feriepengeopsparing|feriepenge,? optjent)/,
   gross: /^(bruttoløn|bruttoindkomst|ferieberettiget løn|grundløn|månedsløn)\b/,
   /** Personalegoder og deres udligning – ikke penge. */
-  benefit: /(udligning|værdi af|beskatning af|fri telefon|fri bil|fri internet|sundhedsforsikring|personalegode)/,
+  benefit: /(udligning|værdi af|beskatning af|fri telefon|fri bil|fri internet|sundhedsforsikring|personalegode|health in\w*surance|adjustment)/,
   /** Kendte træk i nettolønnen, når lønsedlen skriver trækkene uden minus. */
   otherKnown: /(frokost|madordning|kantine|personaleforening|gavekasse|fagforening|kontingent|kaffeordning|fitness)/,
   /** Skattefri beløb oven i lønnen. */
   addition: /(kilometerpenge|kørselsgodtgørelse|befordring|diæter|time- og kostpenge|skattefri|udlæg|refusion|rejsegodtgørelse)/,
   /** Linjer, der kun er grundlag eller saldi – aldrig træk. */
-  info: /(grundlag|pligtig|indkomst|fradrag|timer|saldo|i alt|samlet|år til dato|optjent|opsparet|afholdt|rest|arbejdsdage)/,
+  // ("Fradrag efter skat" er et træk – kun skattefradraget er et grundlag.)
+  info: /(grundlag|pligtig|indkomst|skatte?fradrag|personligt fradrag|skattemæssige fradrag|timer|saldo|i alt|samlet|år til dato|optjent|opsparet|afholdt|rest|arbejdsdage|basis|income|tax deduction|working hours|balance|year to date)/,
 };
 
 function detectProvider(text: string): Payslip['provider'] {
@@ -136,7 +140,7 @@ export function parsePayslip(lines: string[]): Payslip {
   let iPenEmp = first((l) => IS.pension.test(l.label) && IS.pensionEmployer.test(l.label) && !/i alt|samlet/.test(l.label));
   // Dataløn: "Pension overføres til …" med arbejdsgiverens del (fx "Virksomhedsprocent") på linjerne under.
   if (iPenEmp < 0) {
-    const head = L.findIndex((l) => /pension.*overføres/.test(l.label));
+    const head = L.findIndex((l) => /pension.*(overføres|transferred)/.test(l.label));
     if (head >= 0) iPenEmp = first((l, i) => i <= head + 3 && IS.pensionEmployer.test(l.label), head + 1);
   }
   // Det udbetalte står efter skatten (en overskrift øverst med samme tal tæller ikke med).
@@ -181,7 +185,7 @@ export function parsePayslip(lines: string[]): Payslip {
   const fra = lines.find((s) => /\bfra\b/i.test(s) && datesIn(s).length), til = lines.find((s) => /(^|\s)til\s+\d/i.test(s));
   if (!periodFrom && fra && til) { periodFrom = datesIn(fra)[0]; periodTo = datesIn(til)[0]; }
   for (let i = 0; i < lines.length && !payDate; i++) {
-    if (/udbetalingsdato|dispositionsdato|dispositionsdag|disp\.|udbetales den|betalingsdato/i.test(lines[i])) {
+    if (/udbetalingsdato|dispositionsdato|dispositionsdag|disp\.|udbetales den|betalingsdato|payout date|payment date/i.test(lines[i])) {
       const ds = datesIn(lines[i]);
       payDate = ds.length ? ds[ds.length - 1] : datesIn(lines[i + 1] ?? '')[0];
     }

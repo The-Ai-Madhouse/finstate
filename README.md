@@ -20,8 +20,8 @@ npm test         # tests af regnskabsmotoren
 > **Lønseddel → opdeling:** Åbn *Opdel* på en lønindbetaling og vælg *Udfyld fra lønseddel (PDF)*. Lønsedlen læses
 > lokalt i browseren (pdf.js) – A-skat, AM-bidrag, ATP, egen pension og andre træk bliver dele, og resten er lønnen før
 > skat. Finstate tjekker, at "til udbetaling" passer med indbetalingen, og viser arbejdsgiverens pension og optjent
-> ferietillæg til orientering. Testet på Danløn-, Dataløn- og Shine Salary-lønsedler (genskabt efter deres offentlige
-> eksempler) og en lønseddel uden fortegn. Skattefri beløb (fx kilometerpenge) bliver en indtægt for sig. Kun PDF'er med tekst – ikke scanninger.
+> ferietillæg til orientering. Testet på Danløn, Shine Salary og Dataløn (månedsløn og 14-dages fra 2024, nyeste udgave og
+> den engelske fra 2025) – genskabt efter deres offentlige eksempler – og en lønseddel uden fortegn. Skattefri beløb (fx kilometerpenge) bliver en indtægt for sig. Kun PDF'er med tekst – ikke scanninger.
 
 > **Demo til fremvisning:** `npm run demo` starter den samme app på sin egen port (5190) med fem års fiktive financial
 > statements (2022–2026) – abonnementer, mål, kurtage, afstemning, overførsler, versioner og indsigter har alle noget at vise.
