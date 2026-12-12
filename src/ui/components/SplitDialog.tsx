@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { clsOfLine, type Resolved } from '../../domain/classify';
 import { kr } from '../../domain/format';
-import type { Classification, Split, Tx } from '../../domain/types';
+import type { Category, Classification, Split, Tx } from '../../domain/types';
 import { saveSplitRule, setManual, setSplits } from '../../store/actions';
 import { kr2f } from '../../domain/format';
 import { payslipParts, type Payslip } from '../../domain/payslip';
@@ -10,18 +10,29 @@ import { useStore } from '../../store/store';
 import { AmountInput, ClassEditor, Money, isComplete } from './common';
 
 /** En del: beløb uden fortegn + retning (penge ind = +1, ud = −1). Indtægt er altid ind, udgift altid ud. */
-interface Part { cls: Classification; amt: number; dir: 1 | -1; /** Fx "A-skat" – når delen kommer fra en lønseddel. */ label?: string }
+export interface Part { cls: Classification; amt: number; dir: 1 | -1; /** Fx "A-skat" – når delen kommer fra en lønseddel. */ label?: string }
 const clsOf = (l: Split): Classification => clsOfLine(l);
-type PartKind = 'income' | 'expense' | 'internal';
+export type PartKind = 'income' | 'expense' | 'internal';
 const kindOf = (c: Classification): PartKind => (c.type === 'income' ? 'income' : c.type === 'expense' ? 'expense' : 'internal');
 /** Retningen for en del ud fra typen: indtægt ind, udgift ud – en intern del følger transaktionen, medmindre den er vendt. */
 const dirFor = (c: Classification, sign: 1 | -1): 1 | -1 => (c.type === 'income' ? 1 : c.type === 'expense' ? -1 : sign);
+
+/** Skift en dels type – kategorien bevares, hvis den passer til den nye type (eller går begge veje). */
+export function withKind(p: Part, k: PartKind, sign: 1 | -1, categories: Category[]): Part {
+  if (kindOf(p.cls) === k) return p;
+  const cat = categories.find((c) => c.id === p.cls.categoryId);
+  if (k === 'internal') return { ...p, cls: { type: 'internal', targetAccountId: p.cls.targetAccountId }, dir: p.cls.type === 'internal' ? p.dir : sign };
+  return { ...p, cls: { type: k, categoryId: cat && (cat.kind === k || cat.kind === 'both') ? cat.id : undefined }, dir: k === 'income' ? 1 : -1 };
+}
+/** Ny klassifikation på en del (fra kategorivalget) – indtægt er altid ind, udgift altid ud. */
+export const withCls = (p: Part, c: Classification): Part => ({ ...p, cls: c, dir: c.type === 'income' ? 1 : c.type === 'expense' ? -1 : p.dir });
+export const flipDir = (p: Part): Part => ({ ...p, dir: (p.dir * -1) as 1 | -1 });
 
 /**
  * Typevalget for en del: Indtægt, Udgift eller Intern – uanset om transaktionen er en ind- eller udbetaling.
  * Fx en løn, hvor en del er betalt skat (en udgift), eller et køb, hvor en del er en refusion.
  */
-function PartTypeSeg({ part, onPick, onFlip }: { part: Part; onPick: (k: PartKind) => void; onFlip: () => void }) {
+export function PartTypeSeg({ part, onPick, onFlip }: { part: Part; onPick: (k: PartKind) => void; onFlip: () => void }) {
   const cur = kindOf(part.cls);
   const opts: { k: PartKind; label: string; tip: string }[] = [
     { k: 'income', label: 'Indtægt', tip: 'Penge ind – fx lønnen før skat' },
@@ -90,13 +101,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
   const restAmt = Math.abs(restSigned);
   const restDir: 'income' | 'expense' = (restSigned === 0 ? tx.amount : restSigned) > 0 ? 'income' : 'expense';
   const flipped = restSigned !== 0 && Math.sign(restSigned) !== sign;
-  const pick = (i: number, k: PartKind) => setParts((ps) => ps.map((p, j) => {
-    if (j !== i || kindOf(p.cls) === k) return p;
-    const cat = categories.find((c) => c.id === p.cls.categoryId);
-    if (k === 'internal') return { ...p, cls: { type: 'internal', targetAccountId: p.cls.targetAccountId }, dir: p.cls.type === 'internal' ? p.dir : sign };
-    // Kategorien bevares, hvis den passer til den nye type (eller går begge veje).
-    return { ...p, cls: { type: k, categoryId: cat && (cat.kind === k || cat.kind === 'both') ? cat.id : undefined }, dir: k === 'income' ? 1 : -1 };
-  }));
+  const pick = (i: number, k: PartKind) => setParts((ps) => ps.map((p, j) => (j === i ? withKind(p, k, sign, categories) : p)));
   const ok = parts.length > 0 && parts.every((p) => p.amt > 0 && isComplete(p.cls)) && (restAmt === 0 || isComplete(rest));
 
   // Skifter resten retning, skifter dens type med (indtægt ↔ udgift). En kategori, der går begge veje, bevares.
@@ -168,8 +173,8 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
                   onCommit={(v) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, amt: Math.abs(v ?? 0) } : x)))} />
               </div>
               <ClassEditor value={p.cls} amount={p.dir * Math.max(p.amt, 1)} accountId={tx.accountId} compact
-                typeSlot={<PartTypeSeg part={p} onPick={(k) => pick(i, k)} onFlip={() => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, dir: (x.dir * -1) as 1 | -1 } : x)))} />}
-                onChange={(c) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, cls: c, dir: c.type === 'income' ? 1 : c.type === 'expense' ? -1 : x.dir } : x)))} />
+                typeSlot={<PartTypeSeg part={p} onPick={(k) => pick(i, k)} onFlip={() => setParts((ps) => ps.map((x, j) => (j === i ? flipDir(x) : x)))} />}
+                onChange={(c) => setParts((ps) => ps.map((x, j) => (j === i ? withCls(x, c) : x)))} />
               <button className="btn sm ghost" onClick={() => setParts(parts.filter((_, j) => j !== i))} aria-label="Fjern del">✕</button>
             </div>
           ))}

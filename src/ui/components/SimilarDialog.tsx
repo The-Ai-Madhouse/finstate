@@ -6,6 +6,7 @@ import { normalizeText } from '../../domain/normalize';
 import type { Classification, Tx } from '../../domain/types';
 import { applySplitTo, saveRule, saveSplitRule, setManual, useEngine, usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
+import { PartTypeSeg, flipDir, withCls, withKind, type Part } from './SplitDialog';
 import { AmountInput, ClassEditor, internalTargetName, Money, SourceChip, TxNotes, categoryLabel, isComplete, InfoBox } from './common';
 
 const clsOf = (r: Resolved): Classification => clsOfLine(r.lines[0]);
@@ -35,12 +36,19 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
   const [cls, setCls] = useState<Classification>(initial);
   // Én kategori eller opdeling – en allerede opdelt transaktion starter i "Opdel" med sin opdeling.
   const [mode, setMode] = useState<'one' | 'split'>(r0.lines.length > 1 ? 'split' : 'one');
-  const sign = tx.amount < 0 ? -1 : 1;
+  const sign: 1 | -1 = tx.amount < 0 ? -1 : 1;
+  const categories = useStore((s) => s.data.categories);
   const [rest, setRest] = useState<Classification>(() => (r0.lines.length > 1 ? clsOf({ ...r0, lines: [r0.lines[0]] }) : initial));
-  const [parts, setParts] = useState<{ cls: Classification; amt: number }[]>(() =>
-    r0.lines.length > 1 ? r0.lines.slice(1).map((l) => ({ cls: clsOf({ ...r0, lines: [l] }), amt: Math.abs(l.amount) })) : [{ cls: { type: sign > 0 ? 'income' : 'expense' }, amt: 0 }],
+  // Hver del vælger selv indtægt, udgift eller intern – også modsat transaktionens retning (fx skat på en løn).
+  const blank = (): Part => ({ cls: { type: sign > 0 ? 'income' : 'expense' }, amt: 0, dir: sign });
+  const [parts, setParts] = useState<Part[]>(() =>
+    r0.lines.length > 1 ? r0.lines.slice(1).map((l) => ({ cls: clsOf({ ...r0, lines: [l] }), amt: Math.abs(l.amount), dir: (l.amount < 0 ? -1 : 1) as 1 | -1 })) : [blank()],
   );
-  const splitSpec = [{ cls: rest }, ...parts.map((p) => ({ cls: p.cls, amount: p.amt }))];
+  // Faste beløb i forhold til transaktionens retning: positivt = samme vej, negativt = modsat (se splitLines).
+  const rel = (p: Part) => (p.dir === sign ? p.amt : -p.amt);
+  const splitSpec = [{ cls: rest }, ...parts.map((p) => ({ cls: p.cls, amount: rel(p) }))];
+  // Resten på denne transaktion (til at vise retningen for resten).
+  const restSample = tx.amount - parts.reduce((s, p) => s + p.dir * p.amt, 0);
   const splitOk = parts.length > 0 && parts.every((p) => p.amt > 0 && isComplete(p.cls)) && isComplete(rest);
   // Som standard: denne + dem der mangler en afgørelse. Allerede afgjorte vælges kun, hvis man selv vil.
   const [picked, setPicked] = useState<Set<string>>(() => new Set([tx.id, ...similar.filter((t) => NEEDS_REVIEW.has(e.resolved.get(t.id)!.source)).map((t) => t.id)]));
@@ -69,7 +77,7 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
       else setManual(chosen, cls);
     } else {
       applySplitTo(chosen, splitSpec);
-      if (rulesOn && remember && allPicked) saveSplitRule(tx, rest, parts.map((p) => ({ cls: p.cls, amount: (tx.amount < 0 ? -1 : 1) * p.amt })));
+      if (rulesOn && remember && allPicked) saveSplitRule(tx, rest, parts.map((p) => ({ cls: p.cls, amount: p.dir * p.amt })));
     }
     onApplied(chosen.length);
     onClose();
@@ -101,12 +109,12 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
         ) : (
           <div style={{ marginBottom: 14 }}>
             <InfoBox label="Sådan virker opdelingen">
-              Faste beløb trækkes ud af <b>hver</b> valgt transaktion; <b>resten</b> af hvert beløb går til den første linje. Er en transaktion mindre end de faste beløb, går det hele til resten.
+              Faste beløb trækkes ud af <b>hver</b> valgt transaktion – hver del kan være en <b>indtægt</b>, en <b>udgift</b> eller <b>intern</b>, uanset om pengene kom ind eller gik ud (fx skat på en løn). <b>Resten</b> af hvert beløb går til den første linje. Er en transaktion mindre end de faste beløb, går det hele til resten.
             </InfoBox>
             <div className="split-list">
               <div className="split-line rest">
                 <div className="split-amt"><span className="small muted">Resten</span></div>
-                <ClassEditor value={rest} onChange={setRest} amount={tx.amount} accountId={tx.accountId} compact />
+                <ClassEditor value={rest} onChange={setRest} amount={restSample || tx.amount} accountId={tx.accountId} compact />
                 <span />
               </div>
               {parts.map((p, i) => (
@@ -116,13 +124,15 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
                       onLive={(v) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, amt: Math.abs(v ?? 0) } : x)))}
                       onCommit={(v) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, amt: Math.abs(v ?? 0) } : x)))} />
                   </div>
-                  <ClassEditor value={p.cls} amount={sign * Math.max(p.amt, 1)} accountId={tx.accountId} compact
-                    onChange={(c) => setParts(parts.map((x, j) => (j === i ? { ...x, cls: c } : x)))} />
+                  <ClassEditor value={p.cls} amount={p.dir * Math.max(p.amt, 1)} accountId={tx.accountId} compact
+                    typeSlot={<PartTypeSeg part={p} onPick={(k) => setParts((ps) => ps.map((x, j) => (j === i ? withKind(x, k, sign, categories) : x)))}
+                      onFlip={() => setParts((ps) => ps.map((x, j) => (j === i ? flipDir(x) : x)))} />}
+                    onChange={(c) => setParts((ps) => ps.map((x, j) => (j === i ? withCls(x, c) : x)))} />
                   <button className="btn sm ghost" onClick={() => setParts(parts.filter((_, j) => j !== i))} aria-label="Fjern del">✕</button>
                 </div>
               ))}
             </div>
-            <button className="btn sm ghost" style={{ marginTop: 6 }} onClick={() => setParts([...parts, { cls: { type: sign > 0 ? 'income' : 'expense' }, amt: 0 }])}>+ Tilføj del</button>
+            <button className="btn sm ghost" style={{ marginTop: 6 }} onClick={() => setParts([...parts, blank()])}>+ Tilføj del</button>
           </div>
         )}
 
@@ -151,7 +161,7 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
                     <td style={{ maxWidth: 280 }}><div className="ellipsis" title={t.text}>{t.text}</div><TxNotes tx={t} /></td>
                     <td className="num"><Money v={t.amount} decimals colored /></td>
                     <td className="small"><SourceChip source={r.source} /> <span className="muted">{NEEDS_REVIEW.has(r.source) ? 'forslag: ' : ''}{describe(r)}</span></td>
-                    {mode === 'split' && <td className="small">{picked.has(t.id) && splitOk ? splitLines(t, splitSpec).map((l) => `${lineLabel(l)} ${kr(Math.abs(l.amount))}`).join(' + ') : ''}</td>}
+                    {mode === 'split' && <td className="small">{picked.has(t.id) && splitOk ? splitLines(t, splitSpec).map((l) => `${lineLabel(l)} ${Math.sign(l.amount) === -Math.sign(t.amount) ? '−' : ''}${kr(Math.abs(l.amount))}`).join(' + ') : ''}</td>}
                   </tr>
                 );
               })}
