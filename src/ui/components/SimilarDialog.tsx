@@ -69,7 +69,7 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
       else setManual(chosen, cls);
     } else {
       applySplitTo(chosen, splitSpec);
-      if (rulesOn && remember && allPicked) saveSplitRule(tx, rest, parts.map((p) => ({ cls: p.cls, amount: p.amt })));
+      if (rulesOn && remember && allPicked) saveSplitRule(tx, rest, parts.map((p) => ({ cls: p.cls, amount: (tx.amount < 0 ? -1 : 1) * p.amt })));
     }
     onApplied(chosen.length);
     onClose();

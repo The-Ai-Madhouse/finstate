@@ -315,9 +315,11 @@ export function moveAccount(id: string, opts: { dir?: -1 | 1; before?: string; t
  * Husk en opdeling for samme tekst: faste beløb (positive øre) + én linje med "resten".
  * Opdelingen fjernes fra selve transaktionen, så reglen gælder ens for alle med samme tekst.
  */
+/** fixed: beløb med fortegn som på transaktionen (− på en indbetaling = modsat retning, fx skat på en løn). */
 export function saveSplitRule(sample: Tx, rest: Classification, fixed: { cls: Classification; amount: number }[]) {
   const base = ruleFromTx(sample, rest, uid('rule'));
-  const rule: Rule = { ...base, splits: [{ cls: rest }, ...fixed.map((f) => ({ cls: f.cls, amount: Math.abs(f.amount) }))] };
+  const sign = sample.amount < 0 ? -1 : 1;
+  const rule: Rule = { ...base, splits: [{ cls: rest }, ...fixed.map((f) => ({ cls: f.cls, amount: sign * f.amount }))] };
   update((d) => ({
     ...d,
     rules: [...d.rules.filter((r) => !(r.pattern === rule.pattern && r.match === 'exact' && r.sign === rule.sign && !r.accountId)), rule],

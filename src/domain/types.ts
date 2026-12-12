@@ -136,8 +136,8 @@ export interface Rule {
   accountId?: string;
   then: Classification;
   /**
-   * Husket opdeling: faste beløb (positive øre, følger transaktionens fortegn) + præcis én linje uden
-   * beløb, der får resten. Fx en løn: [{Pension: 1.000 kr}, {Løn: resten}].
+   * Husket opdeling: faste beløb (øre; positivt = samme retning som transaktionen, negativt = modsat, fx skat på en
+   * løn) + præcis én linje uden beløb, der får resten. Fx en løn: [{Pension: 1.000 kr}, {Løn: resten}].
    */
   splits?: { cls: Classification; amount?: number }[];
   createdAt: string;

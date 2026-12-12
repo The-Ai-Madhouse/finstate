@@ -254,7 +254,7 @@ function TxTable({ txs }: { txs: Tx[] }) {
                   <td className="num"><Money v={t.amount} decimals colored /></td>
                   <td>
                     {r.lines.length > 1 ? (
-                      <span className="small">{r.lines.length} dele{r.source === 'rule' ? ' (husket)' : ''}: {r.lines.map((l) => `${kr(Math.abs(l.amount))} ${l.type === 'outlay' ? `udlæg ${l.counterparty}` : l.type === 'internal' ? `→ ${internalTargetName(e.data.accounts, l) ?? 'intern'}` : categoryLabel(e.data.categories, l.categoryId) || l.type}`).join(' · ')}</span>
+                      <span className="small">{r.lines.length} dele{r.source === 'rule' ? ' (husket)' : ''}: {r.lines.map((l) => `${Math.sign(l.amount) === -Math.sign(t.amount) ? '−' : ''}${kr(Math.abs(l.amount))} ${l.type === 'outlay' ? `udlæg ${l.counterparty}` : l.type === 'internal' ? `→ ${internalTargetName(e.data.accounts, l) ?? 'intern'}` : categoryLabel(e.data.categories, l.categoryId) || l.type}`).join(' · ')}</span>
                     ) : (
                       <ClassEditor value={clsOf(r)} amount={t.amount} accountId={t.accountId} txId={t.id} compact onChange={(c) => setManual([t.id], c)} />
                     )}

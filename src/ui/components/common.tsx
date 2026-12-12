@@ -334,7 +334,7 @@ export function AccountSelect({ value, onChange, exclude, filter, placeholder = 
 }
 
 /** Type + det der hører til typen (kategori, modpart eller post) – og en sætning om, hvad der sker. */
-export function ClassEditor({ value, onChange, accountId, amount, compact, txId, onCommit }: {
+export function ClassEditor({ value, onChange, accountId, amount, compact, txId, onCommit, typeSlot }: {
   value: Classification;
   onChange: (c: Classification) => void;
   accountId?: string;
@@ -344,6 +344,8 @@ export function ClassEditor({ value, onChange, accountId, amount, compact, txId,
   txId?: string;
   /** Enter i kategorisøgningen: vælg OG gem/gå videre (bruges i gennemgangen). */
   onCommit?: (c: Classification) => void;
+  /** Eget typevalg i stedet for Indtægt/udgift | Intern (fx i en opdeling, hvor hver del selv vælger retning). */
+  typeSlot?: ReactNode;
 }) {
   const sm = compact ? 'sm' : '';
   const { categories } = useData();
@@ -364,7 +366,7 @@ export function ClassEditor({ value, onChange, accountId, amount, compact, txId,
   return (
     <div className="col class-editor-wrap" style={{ gap: 4 }} ref={wrapRef}>
       <div className="row class-editor">
-        <TypeSeg value={value.type} amount={amount} onChange={(k) => switchType(k)} />
+        {typeSlot ?? <TypeSeg value={value.type} amount={amount} onChange={(k) => switchType(k)} />}
         {isPl && (
           <CategoryCombo key={`c${carry.n}`} className={`grow ${sm}`} primaryKind={signKind} value={value.categoryId}
             initialQuery={carry.q} onQueryChange={onQ}
