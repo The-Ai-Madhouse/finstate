@@ -15,6 +15,7 @@ import { isSettled, settleState } from '../../domain/settle';
 import { dateShort } from '../../domain/format';
 import { KIND_LABEL, NO_TYPE, addAccountType, noteFor, suggestCategory, withAccountInPeriods } from '../../domain/accountTypes';
 import { addDays, uid } from '../../domain/util';
+import { openAttachment } from '../../store/attachments';
 
 /**
  * Beløb. decimals: "1.234,56" (tabeller med transaktioner). precise: "1.234,56 kr" (saldi i balancen).
@@ -676,6 +677,11 @@ export function TxNotes({ tx }: { tx: Tx }) {
   return (
     <div className="tx-notes">
       {tx.note && <div className="bank-note" title="Kommentar fra din netbank (importeret)">❝ {tx.note} <span className="src">fra banken</span></div>}
+      {tx.attachments?.map((a) => (
+        <button key={a.id} className="attach-chip" title={`Åbn ${a.name} – gemt krypteret i datamappen`} onClick={(ev) => { ev.stopPropagation(); void openAttachment(a); }}>
+          📎 {a.label ?? a.name}
+        </button>
+      ))}
       {editing ? (
         <input
           className="sm memo-input"

@@ -6,6 +6,7 @@ import { saveSplitRule, setManual, setSplits } from '../../store/actions';
 import { kr2f } from '../../domain/format';
 import { payslipParts, type Payslip } from '../../domain/payslip';
 import { readPayslip } from '../payslipPdf';
+import { attachToTx, openAttachment, removeAttachment } from '../../store/attachments';
 import { useStore } from '../../store/store';
 import { AmountInput, ClassEditor, Money, isComplete } from './common';
 
@@ -74,7 +75,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
   const [remember, setRemember] = useState(false);
   const accounts = useStore((s) => s.data.accounts);
   // Lønseddel (PDF): aflæses lokalt og udfylder delene. gen: tegn delene på ny, når de er udfyldt udefra.
-  const [slip, setSlip] = useState<{ p?: Payslip; error?: string; busy?: boolean; name?: string }>();
+  const [slip, setSlip] = useState<{ p?: Payslip; error?: string; busy?: boolean; name?: string; file?: File }>();
   const [gen, setGen] = useState(0);
   const fromPayslip = async (file?: File) => {
     if (!file) return;
@@ -87,7 +88,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
       // Har du allerede valgt en lønkategori, bevares den.
       setRest((r) => (r.type === 'income' && r.categoryId ? r : s.rest));
       setGen((g) => g + 1);
-      setSlip({ p, name: file.name });
+      setSlip({ p, name: file.name, file });
     } catch (e) {
       setSlip({ name: file.name, error: `Lønsedlen kunne ikke læses: ${(e as Error).message}` });
     }
@@ -127,6 +128,11 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
     if (rulesOn && remember) saveSplitRule(tx, rest, parts.map((p) => ({ cls: p.cls, amount: p.dir * p.amt })));
     else if (restAmt === 0 && parts.length === 1) setManual([tx.id], parts[0].cls);
     else setSplits(tx.id, [...(restAmt ? [{ ...rest, amount: restSigned }] : []), ...parts.map((p) => ({ ...p.cls, amount: p.dir * p.amt }))]);
+    // Lønsedlen gemmes (krypteret) og knyttes til transaktionen, så den kan findes igen.
+    if (slip?.file && slip.p) {
+      const period = slip.p.periodFrom ? ` ${slip.p.periodFrom.slice(5, 7)}/${slip.p.periodFrom.slice(0, 4)}` : '';
+      void attachToTx(tx.id, slip.file, `Lønseddel${period}`).catch((e) => alert(`Lønsedlen kunne ikke gemmes: ${(e as Error).message}`));
+    }
     onSaved?.();
     onClose();
   };
@@ -149,7 +155,14 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset }: { tx: Tx
               📄 {slip?.busy ? 'Læser lønsedlen …' : slip?.p ? 'Vælg en anden lønseddel' : 'Udfyld fra lønseddel (PDF)'}
               <input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { void fromPayslip(e.target.files?.[0]); e.target.value = ''; }} />
             </label>
-            {!slip && <span className="small muted">A-skat, AM-bidrag, ATP, pension og andre træk udfyldes – lønsedlen læses kun lokalt.</span>}
+            {!slip && <span className="small muted">A-skat, AM-bidrag, ATP, pension og andre træk udfyldes – lønsedlen læses kun lokalt og gemmes krypteret på transaktionen.</span>}
+            {(tx.attachments ?? []).map((a) => (
+              <span key={a.id} className="attach-chip">
+                <button className="linkish" onClick={() => void openAttachment(a)} title={a.name}>📎 {a.label ?? a.name}</button>
+                <button className="linkish" aria-label={`Fjern ${a.label ?? a.name}`} title="Fjern vedhæftningen (filen slettes)"
+                  onClick={() => { if (confirm(`Fjern ${a.label ?? a.name} fra transaktionen? Filen slettes fra datamappen.`)) void removeAttachment(tx, a); }}>✕</button>
+              </span>
+            ))}
             {slip?.error && <span className="small" style={{ color: 'var(--critical)' }}>{slip.error}</span>}
           </div>
         )}

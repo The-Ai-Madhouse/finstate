@@ -23,6 +23,13 @@ npm test         # tests af regnskabsmotoren
 > ferietillæg til orientering. Testet på Danløn, Shine Salary og Dataløn (månedsløn og 14-dages fra 2024, nyeste udgave og
 > den engelske fra 2025) – genskabt efter deres offentlige eksempler – og en lønseddel uden fortegn. Skattefri beløb (fx kilometerpenge) bliver en indtægt for sig. Kun PDF'er med tekst – ikke scanninger.
 
+> **Lønsedlen gemmes på transaktionen:** når du har brugt en lønseddel i *Opdel*, gemmes PDF'en krypteret i datamappen
+> (`attachments/`) og vises som 📎 på transaktionen – klik for at åbne den igen. Den kommer også med i backuppen.
+>
+> **Brutto eller netto i Regnskab:** for hovedkategorier, der deler transaktion med andre indtægter/udgifter (fx løn og
+> skat i en opdeling), kan du vælge *Brutto* (løn før skat, skatten for sig) eller *Netto* (skatten trukket fra lønnen).
+> Resultatet og balancen er de samme – kun opstillingen ændres.
+
 > **Demo til fremvisning:** `npm run demo` starter den samme app på sin egen port (5190) med fem års fiktive financial
 > statements (2022–2026) – abonnementer, mål, kurtage, afstemning, overførsler, versioner og indsigter har alle noget at vise.
 > Øverst står en lilla markering *Demo · fiktive data*. Alt ligger kun i hukommelsen i fanen: intet gemmes, serveren svarer

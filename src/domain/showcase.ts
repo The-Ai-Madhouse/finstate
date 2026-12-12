@@ -42,7 +42,7 @@ const C = {
   abon: 'ex-abonnementer', streaming: 'ex-abonnementer--streaming', musik: 'ex-abonnementer--musik', mobil: 'ex-abonnementer--mobil', avis: 'ex-abonnementer--avis', cloud: 'ex-abonnementer--cloud',
   hobby: 'ex-hobby-sport', fitness: 'ex-hobby-sport--fitness-og-klatring', oplevelser: 'ex-hobby-sport--koncerter-og-oplevelser',
   toej: 'ex-beklaedning', sundhed: 'ex-sundhed', elektronik: 'ex-elektronik', gaveUd: 'ex-gaver-givet', rejser: 'ex-rejser',
-  renteUd: 'ex-renteudgifter', kurtage: 'ex-gebyrer-kurtage', diverseUd: 'ex-diverse-udgifter',
+  renteUd: 'ex-renteudgifter', skatUd: 'ex-skat', aSkat: 'ex-skat--a-skat', amBidrag: 'ex-skat--am-bidrag', atp: 'ex-atp', kurtage: 'ex-gebyrer-kurtage', diverseUd: 'ex-diverse-udgifter',
 };
 
 function categories(): Category[] {
@@ -65,6 +65,8 @@ function categories(): Category[] {
     [C.gaveUd, 'expense', 'Gaver givet', []],
     [C.rejser, 'expense', 'Rejser', []],
     [C.renteUd, 'expense', 'Renteudgifter', []],
+    [C.skatUd, 'expense', 'Skat', [[C.aSkat, 'A-skat'], [C.amBidrag, 'AM-bidrag']]],
+    [C.atp, 'expense', 'ATP', []],
     [C.kurtage, 'expense', 'Gebyrer & kurtage', []],
     [C.diverseUd, 'expense', 'Diverse udgifter', []],
   ];
@@ -407,6 +409,24 @@ export function showcaseData(): AppData {
       else if (row.cls) out.manual = row.cls;
     }
     return out;
+  });
+
+  // 2026: lønnen er opdelt efter lønsedlerne – løn før skat, AM-bidrag, A-skat og ATP (så Regnskab kan vise brutto eller netto).
+  data.txs = data.txs.map((t) => {
+    if (!t.text.startsWith('Løn Nordlys') || t.date < '2026-01-01' || t.date > REVIEWED_UNTIL) return t;
+    const atp = 99_00, fradrag = 4_300_00;
+    // Find lønnen før skat, der giver det udbetalte (AM 8 %, trækprocent 38 %, afrundet til hele kroner).
+    const net = (g: number) => { const am = Math.round((g - atp) * 0.08 / 100) * 100; const sk = Math.round((g - atp - am - fradrag) * 0.38 / 100) * 100; return { am, sk, n: g - atp - am - sk }; };
+    let lo = t.amount, hi = t.amount * 3;
+    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (net(mid).n < t.amount) lo = mid; else hi = mid; }
+    const { am, sk, n } = net(hi);
+    const gross = hi - (n - t.amount);
+    return { ...t, splits: [
+      { type: 'income', categoryId: C.lonFast, amount: gross },
+      { type: 'expense', categoryId: C.amBidrag, amount: -am },
+      { type: 'expense', categoryId: C.aSkat, amount: -sk },
+      { type: 'expense', categoryId: C.atp, amount: -atp },
+    ] };
   });
 
   // Kurtage: handlerne til og med 2025 er opdelt i købspris (til depotet) og kurtage. Dem fra 2026 venter på "Opdel kurtage…".

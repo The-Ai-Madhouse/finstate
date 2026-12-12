@@ -104,6 +104,19 @@ export interface Tx {
   link?: string;
   /** Køb/salg af værdipapirer med kurtage (fundet ved import). Ændrer intet af sig selv – bruges til at foreslå en opdeling. */
   trade?: TradeInfo;
+  /** Vedhæftede filer (fx lønsedlen). Selve filerne ligger krypteret i datamappen (attachments/<id>.json). */
+  attachments?: Attachment[];
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  /** Bytes. */
+  size: number;
+  type: string;
+  addedAt: string;
+  /** Hvad det er – vises i stedet for filnavnet, fx "Lønseddel". */
+  label?: string;
 }
 
 /** Kurtage på en handel (alle beløb i øre, uden fortegn). Køb: i alt = pris + kurtage. Salg: i alt = pris − kurtage. */
@@ -248,6 +261,11 @@ export interface Settings {
   openingTransit: number;
   lastExportAt?: string;
   lastChangeAt?: string;
+  /**
+   * Regnskab: hovedkategorier, der vises netto – træk, der er opdelt fra samme transaktion (fx skat på en løn),
+   * modregnes i kategorien i stedet for at stå for sig. Resultatet er det samme. Uden: alt vises brutto.
+   */
+  netCategories?: string[];
 }
 
 /** Dagligt budget: hvor ofte et abonnement eller en fast udgift trækkes. */

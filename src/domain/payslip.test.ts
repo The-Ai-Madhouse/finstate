@@ -86,14 +86,14 @@ describe('lønseddel → opdeling af lønnen', async () => {
   const { showcaseData } = await import('./showcase');
   it('trækkene bliver udgifter (skat, ATP), egen pension en intern overførsel til pensionsposten – og summen går op', async () => {
     const d = showcaseData();
-    const cats = [...d.categories, { id: 'ex-skat', name: 'Skat', kind: 'expense' as const }, { id: 'ex-atp', name: 'ATP', kind: 'expense' as const }];
+    const cats = d.categories;
     const accounts = [...d.accounts, { id: 'acc-pension', name: 'Pension (Velliv)', kind: 'valuation' as const, side: 'asset' as const, aliases: [] }];
     const p = await readPdf(SHINE_SALARY);
     const s = payslipParts(p, cats, accounts);
     expect(s.rest).toEqual({ type: 'income', categoryId: 'in-loen--fast-loen' });
     expect(s.parts.map((x) => [x.label, x.cls.type, x.cls.categoryId ?? x.cls.targetAccountId, x.amt])).toEqual([
-      ['A-skat', 'expense', 'ex-skat', 6_594_00],
-      ['AM-bidrag', 'expense', 'ex-skat', 1_911_00],
+      ['A-skat', 'expense', 'ex-skat--a-skat', 6_594_00],
+      ['AM-bidrag', 'expense', 'ex-skat--am-bidrag', 1_911_00],
       ['ATP', 'expense', 'ex-atp', 94_65],
       ['Egen pension', 'internal', 'acc-pension', 1_250_00],
       ['Egenbetaling Frokostordning', 'expense', undefined, 400_00],

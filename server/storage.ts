@@ -41,16 +41,19 @@ export function storageDir(projectRoot: string): string {
 const pretty = (dir: string) => dir.replace(homedir(), '~');
 const exists = (p: string) => stat(p).then(() => true, () => false);
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBytes(req: IncomingMessage, max = MAX_BODY): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > MAX_BODY) throw new Error('For stor');
+    if (size > max) throw new Error('For stor');
     chunks.push(c as Buffer);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
 }
+const readBody = async (req: IncomingMessage) => (await readBytes(req)).toString('utf8');
+/** Vedhæftninger (fx en lønseddel som PDF): højst 15 MB. */
+const MAX_ATTACHMENT = 15 * 1024 * 1024;
 
 async function writeAtomic(file: string, text: string) {
   // Unikt navn, så to samtidige gemninger ikke deler samme midlertidige fil.
@@ -331,6 +334,32 @@ export function handler(root: string, opts: HandlerOptions = {}) {
           return send(res, 200, { ok: true });
         }
       }
+      // ---------------- Vedhæftninger (fx lønsedler): krypteret i attachments/<id>.json – aad binder filen til sit id
+      const att = url.pathname.match(/^\/api\/attachments\/([^/]+)$/);
+      if (att && safeId(att[1])) {
+        const adir = join(dir, 'attachments');
+        const f = join(adir, `${att[1]}.json`);
+        const aad = `attachment:${att[1]}`;
+        if (req.method === 'PUT') {
+          const bytes = await readBytes(req, MAX_ATTACHMENT);
+          if (!bytes.length) return send(res, 400, { error: 'Tom fil' });
+          const type = String(req.headers['content-type'] ?? 'application/octet-stream').split(';')[0];
+          await mkdir(adir, { recursive: true, mode: 0o700 });
+          await writeAtomic(f, encrypt(dek, JSON.stringify({ type, data: bytes.toString('base64') }), aad));
+          return send(res, 200, { ok: true, size: bytes.length });
+        }
+        if (!(await exists(f))) return send(res, 404, { error: 'Vedhæftningen findes ikke' });
+        if (req.method === 'GET') {
+          const { type, data } = JSON.parse(decrypt(dek, await readFile(f, 'utf8'), aad)) as { type: string; data: string };
+          res.statusCode = 200;
+          // Kun til visning her i appen – aldrig fortolket som HTML/script.
+          res.setHeader('Content-Type', type === 'application/pdf' ? 'application/pdf' : 'application/octet-stream');
+          res.setHeader('Cache-Control', 'no-store');
+          return res.end(Buffer.from(data, 'base64'));
+        }
+        if (req.method === 'DELETE') { await rm(f, { force: true }); return send(res, 200, { ok: true }); }
+      }
+
       // ---------------- Automatisk bankimport (Enable Banking) – nøglen ligger krypteret i bank.json og sendes aldrig til browseren
       if (url.pathname.startsWith('/api/bank')) {
         const bankFile = join(dir, 'bank.json');
@@ -431,6 +460,8 @@ export function handler(root: string, opts: HandlerOptions = {}) {
         if (authFile) files['auth.json'] = JSON.stringify({ ...authFile, sessions: [], failures: undefined }, null, 2);
         if (await exists(dataFile)) files['finstate.json'] = await readFile(dataFile, 'utf8');
         if (await exists(join(dir, 'bank.json'))) files['bank.json'] = await readFile(join(dir, 'bank.json'), 'utf8');
+        const adir = join(dir, 'attachments');
+        if (await exists(adir)) for (const n of (await readdir(adir)).filter((x) => x.endsWith('.json'))) files[`attachments/${n}`] = await readFile(join(adir, n), 'utf8');
         if (await exists(vdir)) for (const n of (await readdir(vdir)).filter((x) => x.endsWith('.json'))) files[`versions/${n}`] = await readFile(join(vdir, n), 'utf8');
         const stamp = new Date().toISOString().slice(0, 10);
         return send(res, 200, { format: 'finstate-encrypted-backup', version: 1, createdAt: new Date().toISOString(), files },

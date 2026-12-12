@@ -103,8 +103,8 @@ export function StatementView() {
       <div className="fs-grid">
         <section className="fs-card">
           <h2 className="fs-title">Resultatopgørelse</h2>
-          <PlSection title="Indtægter" kind="income" now={s.income} uncat={s.uncategorized.income} total={s.incomeTotal} months={cf.months} compareTo={compareTo} period={view} />
-          <PlSection title="Udgifter" kind="expense" now={s.expense} uncat={s.uncategorized.expense} total={s.expenseTotal} months={cf.months} compareTo={compareTo} period={view} />
+          <PlSection title="Indtægter" kind="income" net={s} now={s.income} uncat={s.uncategorized.income} total={s.incomeTotal} months={cf.months} compareTo={compareTo} period={view} />
+          <PlSection title="Udgifter" kind="expense" net={s} now={s.expense} uncat={s.uncategorized.expense} total={s.expenseTotal} months={cf.months} compareTo={compareTo} period={view} />
         </section>
         <Summary s={s} cf={cf} cfPrev={compareTo ? cfPrev : undefined} prevName={prevP?.name} />
       </div>
@@ -142,10 +142,28 @@ const fmtMonths = (m: number) => new Intl.NumberFormat('da-DK', { maximumFractio
 type CompareTo = { s: Statement; cf: Cashflow; name: string };
 
 /** Indtægter eller udgifter: Beskrivelse | I perioden | Pr. måned (+ evt. sammenligning pr. måned). */
-function PlSection({ title, kind, now, uncat, total, months, compareTo, period }: {
+function PlSection({ title, kind, now, uncat, total, months, compareTo, period, net }: {
   title: string; kind: 'income' | 'expense'; now: CatTotal[]; uncat: number; total: number; months: number; compareTo?: CompareTo; period: Period;
+  /** Hvilke kategorier der kan vises netto – og hvor meget der er modregnet. */
+  net: { nettable: string[]; netted: Record<string, number> };
 }) {
-  const { categories } = useData();
+  const { categories, settings } = useData();
+  const netOn = new Set(settings.netCategories ?? []);
+  const setNet = (id: string, on: boolean) => update((d) => {
+    const cur = new Set(d.settings.netCategories ?? []);
+    if (on) cur.add(id); else cur.delete(id);
+    return { ...d, settings: { ...d.settings, netCategories: [...cur] } };
+  });
+  /** Brutto | Netto – kun for hovedkategorier, der deler transaktion med andre indtægter/udgifter (fx løn og skat). */
+  const netSeg = (id: string) => (
+    <span className="seg net-seg" role="radiogroup" aria-label="Brutto eller netto" onClick={(ev) => ev.stopPropagation()}
+      title={netOn.has(id)
+        ? `Netto: ${kr(net.netted[id] ?? 0)} fra samme transaktioner (fx skat på lønnen) er modregnet her i stedet for at stå for sig. Resultatet er det samme.`
+        : 'Brutto: træk fra samme transaktioner (fx skat på lønnen) står for sig. Vælg Netto for at modregne dem her.'}>
+      <button className={!netOn.has(id) ? 'on plain' : ''} role="radio" aria-checked={!netOn.has(id)} onClick={() => setNet(id, false)}>Brutto</button>
+      <button className={netOn.has(id) ? 'on plain' : ''} role="radio" aria-checked={netOn.has(id)} onClick={() => setNet(id, true)}>Netto</button>
+    </span>
+  );
   const update = useStore((st) => st.update);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const prevList = compareTo ? (kind === 'income' ? compareTo.s.income : compareTo.s.expense) : undefined;
@@ -194,6 +212,7 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period }
         onClick={() => kids.length && setOpen(new Set(isOpen ? [...open].filter((x) => x !== c.id) : [...open, c.id]))}>
         <td style={depth ? { paddingLeft: 10 + depth * 16 } : undefined}>
           <span className="caret">{kids.length ? (isOpen ? '▾' : '▸') : ''}</span>{c.name} {passiveChip(catId)}
+          {depth === 0 && !c.own && (net.nettable.includes(c.id) || netOn.has(c.id)) && netSeg(c.id)}
         </td>
         <td className="num">{amountLink(c.amount, label, c.cats.map((id) => `cat:${id}`))}</td>
         <td className="num">{depth ? <Money v={pm(c.amount)} /> : <b><Money v={pm(c.amount)} /></b>}</td>
