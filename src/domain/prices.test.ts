@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { demoData } from './demo';
 import { buildEngine } from './engine';
+import { addDays } from './util';
 import { withValuation } from './accountTypes';
 import { anchorOffset, depotValueAt, depotValuePoints, fetchFrom, mergeDays, priceAt, qtyAt, withDepotValues, withPrices } from './prices';
 import type { AppData } from './types';
@@ -62,11 +63,15 @@ describe('depotværdi ud fra kurser', () => {
     expect(mine.filter((v) => !v.auto).map((v) => [v.date, v.value]).sort()).toEqual(own);
     // Estimatet = beholdning × kurs + forskellen til dine værdier, lagt lineært ud imellem dem.
     const calc = (date: string) => depotValueAt(d, 'acc-depot', date).value;
-    const off1 = 31000_00 - calc('2025-06-30'), off2 = 35650_00 - calc('2025-12-31'), off3 = 40100_00 - calc('2026-06-30');
+    const off = anchorOffset(d, 'acc-depot');
     const est = (date: string) => mine.find((v) => v.date === date)!.value;
-    expect(est('2025-09-30')).toBe(calc('2025-09-30') + Math.round(off1 + (off2 - off1) * (92 / 184)));
-    expect(est('2026-11-30')).toBe(calc('2026-11-30') + off3);
-    expect(anchorOffset(d, 'acc-depot')('2025-06-30')).toBe(off1);
+    expect(est('2025-09-30')).toBe(calc('2025-09-30') + off('2025-09-30'));
+    // Ved dine egne værdier rammer estimatet dem præcist.
+    for (const [date, value] of [['2025-06-30', 31000_00], ['2025-12-31', 35650_00], ['2026-06-30', 40100_00]] as const) expect(calc(date) + off(date)).toBe(value);
+    // Et indskud (demoens "Overførsel til Aktiedepot" på 1.500 kr.) hopper ind på dagen i stedet for at blive smurt ud.
+    const tx = d.txs.find((t) => t.text === 'Overførsel til Aktiedepot' && t.date > '2025-06-30')!;
+    // (± én dags andel af den jævne justering mellem dine værdier)
+    expect(Math.abs(off(tx.date) - off(addDays(tx.date, -1)) - 1500_00)).toBeLessThan(50_00);
     // Næste opdatering (nye kurser): ingen dubletter.
     const again = withDepotValues(data, 'acc-depot', '2026-12-11');
     expect(again.data.valuations.filter((v) => v.accountId === 'acc-depot')).toHaveLength(mine.length);
@@ -92,20 +97,41 @@ describe('depotværdi ud fra kurser', () => {
 });
 
 describe('gevinst uden indskud', () => {
-  it('is value minus what you put in (buys − sells), so deposits are not gains', async () => {
-    const { gainSeries, paperLinks } = await import('./prices');
+  it('is value minus what you put in (buys − sells), and can start over each year from last year-end', async () => {
+    const { gainSeries, holdingYears, paperLinks } = await import('./prices');
     const d = withDepot();
     const fnd = d.holdings![1]; // 12,5 stk. købt 2025-03-14 – uden beløb, så kursen den dag er prisen
-    const pts = gainSeries(d, [fnd], '2025-01-01', '2026-12-11');
-    expect(pts[0].date).toBe('2025-03-14');
-    expect(pts[0].gain).toBe(0);
-    const p0 = priceAt(d.prices!['FND.CO'], '2025-03-14')!.price, p1 = priceAt(d.prices!['FND.CO'], '2026-12-11')!.price;
-    expect(pts.at(-1)).toEqual({ date: '2026-12-11', value: Math.round(12.5 * p1), invested: Math.round(12.5 * p0), gain: Math.round(12.5 * p1) - Math.round(12.5 * p0) });
-    expect(pts.length).toBeLessThanOrEqual(260);
+    const p = (date: string) => priceAt(d.prices!['FND.CO'], date)!.price;
+    // Siden start (dagen før første køb): alt det indsatte trækkes fra.
+    const all = gainSeries(d, [fnd], '2025-03-13', '2026-12-11')!;
+    expect(all.start).toBe(0);
+    expect(all.points.at(-1)).toEqual({ date: '2026-12-11', value: Math.round(12.5 * p('2026-12-11')), invested: Math.round(12.5 * p('2025-03-14')), gain: Math.round(12.5 * p('2026-12-11')) - Math.round(12.5 * p('2025-03-14')) });
+    expect(all.points.length).toBeLessThanOrEqual(261);
+    // 2026: forfra fra ultimo 2025 – kun årets kursstigning, intet indsat i år.
+    const y26 = gainSeries(d, [fnd], '2025-12-31', '2026-12-11')!;
+    expect(y26.start).toBe(Math.round(12.5 * p('2025-12-31')));
+    expect(y26.points[0]).toMatchObject({ date: '2025-12-31', gain: 0 });
+    expect(y26.points.at(-1)!.gain).toBe(Math.round(12.5 * p('2026-12-11')) - Math.round(12.5 * p('2025-12-31')));
+    // Årets gevinster lagt sammen = gevinsten siden start.
+    const y25 = gainSeries(d, [fnd], '2024-12-31', '2025-12-31')!;
+    expect(y25.points.at(-1)!.gain + y26.points.at(-1)!.gain).toBe(all.points.at(-1)!.gain);
+    expect(holdingYears(d.holdings!, '2026-12-11')).toEqual([2024, 2025, 2026]);
     // Med salg: det, du tog ud, trækkes fra det indsatte – gevinsten forsvinder ikke ved et salg.
     const aaa = { ...d.holdings![0], changes: [{ id: 'a', date: '2025-01-02', qty: 10, amount: 1000_00 }, { id: 'b', date: '2025-06-02', qty: -10, amount: 1500_00 }] };
-    const last = gainSeries(d, [aaa], '2025-01-01', '2026-12-11').at(-1)!;
-    expect(last).toMatchObject({ value: 0, invested: -500_00, gain: 500_00 });
+    expect(gainSeries(d, [aaa], '2025-01-01', '2026-12-11')!.points.at(-1)).toMatchObject({ value: 0, invested: -500_00, gain: 500_00 });
+    // Med depotets estimat (offset): årets gevinst ved årets udgang = ultimo − primo − indsat = årets afkast i regnskabet.
+    const off = anchorOffset(d, 'acc-depot');
+    const dep = gainSeries(d, d.holdings!, '2024-12-31', '2025-12-31', { offset: off })!;
+    expect(dep.start).toBe(26800_00);
+    expect(dep.points.at(-1)!.value).toBe(35650_00);
+    // … og med regnskabets flytninger til depotet som "sat ind" er årets gevinst præcis årets afkast i regnskabet.
+    const { valuationResultInPeriod } = await import('./ledger');
+    const e = buildEngine(d);
+    const moves = e.ledger.postings.filter((x) => x.txId && x.ref === 'acc:acc-depot');
+    const inv = (f: string, t: string) => moves.reduce((a, x) => (x.date > f && x.date <= t ? a + x.amount : a), 0);
+    const exact = gainSeries(d, d.holdings!, '2024-12-31', '2025-12-31', { offset: off, invested: inv })!;
+    const afkast = [...valuationResultInPeriod(d, e.ledger, d.periods[0], 'acc-depot').values()].reduce((a, b) => a + b, 0);
+    expect(exact.points.at(-1)!.gain).toBe(afkast);
     expect(paperLinks('NOVO-B.CO', 'Novo Nordisk', 'DK0062498333').map((l) => l.url)).toEqual([
       'https://finance.yahoo.com/quote/NOVO-B.CO', 'https://www.google.com/finance/quote/NOVO-B:CPH', 'https://www.google.com/search?q=DK0062498333%20site%3Anordnet.dk',
     ]);

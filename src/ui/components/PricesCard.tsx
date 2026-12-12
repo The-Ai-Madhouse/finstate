@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { dateShort, kr } from '../../domain/format';
-import { depotIds, depotValueAt, gainSeries, hasEstimates, paperLinks, priceAt, qtyAt, sample, withDepotValues } from '../../domain/prices';
+import { anchorOffset, depotIds, depotValueAt, gainSeries, hasEstimates, holdingYears, paperLinks, priceAt, qtyAt, sample, withDepotValues } from '../../domain/prices';
 import { addDays } from '../../domain/util';
 import { useEngine } from '../../store/actions';
 import { TimeLine } from './charts';
@@ -288,6 +288,34 @@ const RangeSeg = ({ value, onChange }: { value: Range; onChange: (r: Range) => v
   </div>
 );
 
+/** Gevinstperioder: regnskabets perioder (ellers kalenderår) med beholdning – plus "siden første køb". */
+type GainPeriod = { id: string; label: string; from: string; to: string };
+function gainPeriods(data: AppData, holdings: Holding[]): GainPeriod[] {
+  const first = holdings.flatMap((h) => h.changes.map((c) => c.date)).sort()[0];
+  if (!first) return [];
+  const t = today();
+  const ps: GainPeriod[] = data.periods.length
+    ? [...data.periods].sort((a, b) => (a.start < b.start ? -1 : 1)).filter((p) => p.end >= first && p.start <= t)
+      .map((p) => ({ id: p.id, label: p.name, from: addDays(p.start, -1), to: p.end < t ? p.end : t }))
+    : holdingYears(holdings, t).map((y) => ({ id: String(y), label: String(y), from: `${y - 1}-12-31`, to: `${y}-12-31` < t ? `${y}-12-31` : t }));
+  return [...ps, { id: 'all', label: 'Siden første køb', from: addDays(first, -1), to: t }];
+}
+
+function useGainPeriod(periods: GainPeriod[]) {
+  const [id, setId] = useState<string>();
+  // Standard: den seneste periode (indeværende år).
+  const cur = periods.find((p) => p.id === id) ?? periods.filter((p) => p.id !== 'all').pop() ?? periods[0];
+  const seg = (
+    <div className="seg" role="radiogroup" aria-label="Gevinst for">
+      {periods.map((p) => <button key={p.id} role="radio" aria-checked={cur?.id === p.id} className={cur?.id === p.id ? 'on plain' : ''} onClick={() => setId(p.id)}>{p.label}</button>)}
+    </div>
+  );
+  return { cur, seg };
+}
+
+const signedKr = (v: number) => `${v >= 0 ? '+' : '−'}${kr(Math.abs(v))}`;
+const fromText = (g: GainPeriod) => (g.id === 'all' ? 'første køb' : `ultimo ${dateShort(g.from)}`);
+
 /** Ét papir: vejledende kursgraf (med dine køb/salg) eller din gevinst på papiret – og links til at se det andre steder. */
 function PaperChart({ h, data }: { h: Holding; data: AppData }) {
   const s = data.prices![h.symbol];
@@ -295,8 +323,9 @@ function PaperChart({ h, data }: { h: Holding; data: AppData }) {
   const [range, setRange] = useState<Range>('1y');
   const from = rangeFrom(range, s.days[0]?.[0] ?? today());
   const markers = h.changes.map((c) => ({ date: c.date, kind: c.qty > 0 ? 'buy' as const : 'sell' as const, text: `${dateShort(c.date)}: ${c.qty > 0 ? 'køb' : 'salg'} ${fmtQty(Math.abs(c.qty))} stk.` }));
-  const gain = mode === 'gain' ? gainSeries(data, [h], from, today()) : [];
-  const last = gain[gain.length - 1];
+  const { cur, seg } = useGainPeriod(gainPeriods(data, [h]));
+  const gain = mode === 'gain' && cur ? gainSeries(data, [h], cur.from, cur.to) : undefined;
+  const last = gain?.points[gain.points.length - 1];
   return (
     <div className="col viz-root" style={{ gap: 8 }}>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -304,7 +333,7 @@ function PaperChart({ h, data }: { h: Holding; data: AppData }) {
           <button role="radio" aria-checked={mode === 'price'} className={mode === 'price' ? 'on plain' : ''} onClick={() => setMode('price')}>Kurs</button>
           <button role="radio" aria-checked={mode === 'gain'} className={mode === 'gain' ? 'on plain' : ''} onClick={() => setMode('gain')}>Din gevinst</button>
         </div>
-        <RangeSeg value={range} onChange={setRange} />
+        {mode === 'price' ? <RangeSeg value={range} onChange={setRange} /> : seg}
         <span className="grow" />
         <span className="small prices-links">Se papiret hos {paperLinks(h.symbol, s.name, h.isin).map((l, i) => <span key={l.label}>{i ? ' · ' : ''}<a href={l.url} target="_blank" rel="noreferrer noopener">{l.label} ↗</a></span>)}</span>
       </div>
@@ -313,37 +342,47 @@ function PaperChart({ h, data }: { h: Holding; data: AppData }) {
           <TimeLine label="Kurs" points={sample(s.days.filter(([d]) => d >= from), 320).map(([date, value]) => ({ date, value }))} markers={markers} />
           <span className="small muted">Vejledende lukkekurs pr. stk. i kroner{s.currency !== 'DKK' ? ` (omregnet fra ${s.currency})` : ''}. Stiplede streger er dine køb (grøn) og salg (rød).</span>
         </>
-      ) : (
+      ) : gain && last && cur ? (
         <>
-          <TimeLine label="Gevinst" zero signed points={gain.map((g) => ({ date: g.date, value: g.gain, extra: [{ label: 'Værdi', value: g.value }, { label: 'Sat ind netto', value: g.invested }] }))} markers={markers} />
-          {last && <span className="small muted">Værdi {kr(last.value)} − sat ind netto {kr(last.invested)} = <b className={last.gain >= 0 ? 'pos' : 'neg'}>{last.gain >= 0 ? '+' : '−'}{kr(Math.abs(last.gain))}</b>. Det, du har sat ind, tæller ikke som gevinst.</span>}
+          <TimeLine label="Gevinst" zero signed points={gain.points.map((g) => ({ date: g.date, value: g.gain, extra: [{ label: 'Værdi', value: g.value }, { label: 'Sat ind netto', value: g.invested }] }))} markers={markers} />
+          <span className="small muted">Værdi {kr(last.value)} − {fromText(cur)} {kr(gain.start)} − sat ind netto siden {kr(last.invested)} = <b className={last.gain >= 0 ? 'pos' : 'neg'}>{signedKr(last.gain)}</b>.{cur.id !== 'all' && ' Gevinsten starter forfra fra 0 i hver periode.'}</span>
         </>
-      )}
+      ) : <span className="small muted">Mangler kurser til at regne gevinsten for perioden.</span>}
     </div>
   );
 }
 
-/** Hele depotet: gevinst over tid uden det, du har sat ind. */
+/** Hele depotet: årets gevinst (forfra fra sidste års ultimo) uden det, du har sat ind. */
 function DepotGain({ depot, holdings, data }: { depot: Account; holdings: Holding[]; data: AppData }) {
-  const [range, setRange] = useState<Range>('all');
-  const first = holdings.flatMap((h) => h.changes.map((c) => c.date)).sort()[0] ?? today();
-  const pts = gainSeries(data, holdings.filter((h) => !isUnresolved(h)), rangeFrom(range, first), today());
-  const last = pts[pts.length - 1];
-  if (!last) return null;
-  const pct = last.invested > 0 ? (last.gain / last.invested) * 100 : undefined;
+  const hs = holdings.filter((h) => !isUnresolved(h));
+  const { cur, seg } = useGainPeriod(gainPeriods(data, hs));
+  // Værdien følger depotets estimat, så ultimo/primo er dine egne værdier, hvor du har tastet dem.
+  // "Sat ind" = alt, der er flyttet til depotet i regnskabet (køb/salg og andre indskud) – samme tal som årets afkast bruger.
+  const ledger = useEngine().ledger;
+  const transfers = ledger.postings.filter((p) => p.txId && p.ref === `acc:${depot.id}`);
+  const invested = (from: string, to: string) => transfers.reduce((sum, p) => (p.date > from && p.date <= to ? sum + p.amount : sum), 0);
+  const g = cur ? gainSeries(data, hs, cur.from, cur.to, { offset: anchorOffset(data, depot.id), invested }) : undefined;
+  const last = g?.points[g.points.length - 1];
+  if (!g || !last || !cur) return null;
+  const base = g.start + Math.max(0, last.invested);
+  const pct = base > 0 ? (last.gain / base) * 100 : undefined;
   return (
     <div className="prices-gain viz-root">
       <div className="row" style={{ alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-        <h3 className="viz-title grow">Din gevinst i {depot.name} – uden det, du har sat ind</h3>
-        <RangeSeg value={range} onChange={setRange} />
+        <h3 className="viz-title grow">Din gevinst i {depot.name} – {cur.id === 'all' ? 'siden første køb' : cur.label}</h3>
+        {seg}
       </div>
       <div className="prices-tiles">
-        <div className="viz-tile"><div className="small ink2">Gevinst</div><div className={`viz-tile-v ${last.gain >= 0 ? 'pos' : 'neg'}`}>{last.gain >= 0 ? '+' : '−'}{kr(Math.abs(last.gain))}</div>{pct !== undefined && <div className="small muted">{pct >= 0 ? '+' : '−'}{Math.abs(pct).toLocaleString('da-DK', { maximumFractionDigits: 1 })} % af det indsatte</div>}</div>
-        <div className="viz-tile"><div className="small ink2">Sat ind netto</div><div className="viz-tile-v">{kr(last.invested)}</div><div className="small muted">køb − salg</div></div>
-        <div className="viz-tile"><div className="small ink2">Værdi nu</div><div className="viz-tile-v">{kr(last.value)}</div><div className="small muted">antal × kurs</div></div>
+        <div className="viz-tile"><div className="small ink2">Gevinst</div><div className={`viz-tile-v ${last.gain >= 0 ? 'pos' : 'neg'}`}>{signedKr(last.gain)}</div>{pct !== undefined && <div className="small muted">{pct >= 0 ? '+' : '−'}{Math.abs(pct).toLocaleString('da-DK', { maximumFractionDigits: 1 })} % af udgangspunkt + indsat</div>}</div>
+        <div className="viz-tile"><div className="small ink2">{cur.id === 'all' ? 'Ved start' : `Ultimo ${dateShort(cur.from)}`}</div><div className="viz-tile-v">{kr(g.start)}</div><div className="small muted">udgangspunktet</div></div>
+        <div className="viz-tile"><div className="small ink2">Sat ind netto</div><div className="viz-tile-v">{kr(last.invested)}</div><div className="small muted">flyttet til depotet i perioden</div></div>
+        <div className="viz-tile"><div className="small ink2">Værdi {last.date === today() || last.date >= addDays(today(), -5) ? 'nu' : dateShort(last.date)}</div><div className="viz-tile-v">{kr(last.value)}</div><div className="small muted">estimat</div></div>
       </div>
-      <TimeLine label="Gevinst" zero signed points={pts.map((g) => ({ date: g.date, value: g.gain, extra: [{ label: 'Værdi', value: g.value }, { label: 'Sat ind netto', value: g.invested }] }))} />
-      <span className="small muted">Ud fra beholdning × kurs og handlernes beløb (inkl. kurtage) – vejledende. Udbytte, der er udbetalt, og kontanter i depotet er ikke med.{range !== 'all' ? ' Gevinsten er den samlede siden første køb, vist for den valgte periode.' : ''}</span>
+      <TimeLine label="Gevinst" zero signed points={g.points.map((p) => ({ date: p.date, value: p.gain, extra: [{ label: 'Værdi', value: p.value }, { label: 'Sat ind netto', value: p.invested }] }))} />
+      <span className="small muted">
+        Gevinst = værdi − {fromText(cur)} − det, du har flyttet til depotet (køb, salg og indskud){cur.id !== 'all' ? ' – den starter forfra fra 0 i hver periode' : ''}. Værdien er depotets estimat (beholdning × kurs, justeret til de værdier, du selv har tastet),
+        så ved periodens udgang er gevinsten lig årets afkast i regnskabet, når du har tastet ultimo. Udbetalt udbytte er ikke med.
+      </span>
     </div>
   );
 }

@@ -4,6 +4,8 @@
  * lægges ind som værdiansættelser på depotet – så nettoformuen følger kurserne måned for måned. Værdier, du selv taster,
  * tæller altid: estimatet lægges ud imellem dem.
  */
+import { tradeTxs } from './brokerTrades';
+import { resolveAll } from './classify';
 import { addDays, uid } from './util';
 import type { AppData, Holding, PriceSeries } from './types';
 
@@ -96,25 +98,53 @@ export function depotValuePoints(d: AppData, accountId: string, today: string): 
 const dayDiff = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000;
 
 /**
+ * Penge, der er kommet ind i depotet ud over handlerne i beholdningen (fx indskud, der står som kontanter i depotet),
+ * lagt sammen til og med datoen: flytninger til depotet i regnskabet − handlernes beløb.
+ */
+export function otherMoney(d: AppData, accountId: string): (date: string) => number {
+  const ev: [string, number][] = [];
+  const resolved = resolveAll(d);
+  for (const t of d.txs) {
+    for (const l of resolved.get(t.id)?.lines ?? []) if (l.type === 'internal' && l.targetAccountId === accountId) ev.push([t.date, -l.amount]);
+  }
+  // Handler, hvis bank-transaktion ikke er en flytning til depotet, har ikke flyttet penge hertil – de trækkes ikke fra
+  // (så bliver afkastet forkert, og kurskortet advarer). Handler uden bank-transaktion antages betalt med flytninger.
+  const loose = new Set(tradeTxs(d, resolved, accountId).filter((x) => !x.ok).map((x) => x.change.id));
+  for (const h of (d.holdings ?? []).filter((x) => x.accountId === accountId)) for (const c of h.changes) if (!loose.has(c.id)) ev.push([c.date, -tradeCost(d, h, c)]);
+  ev.sort((x, y) => (x[0] < y[0] ? -1 : 1));
+  const cum: [string, number][] = [];
+  let sum = 0;
+  for (const [dt, v] of ev) { sum += v; if (cum.length && cum[cum.length - 1][0] === dt) cum[cum.length - 1][1] = sum; else cum.push([dt, sum]); }
+  return (date) => {
+    let lo = 0, hi = cum.length - 1, hit = 0;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (cum[m][0] <= date) { hit = cum[m][1]; lo = m + 1; } else hi = m - 1; }
+    return hit;
+  };
+}
+
+/**
  * Forskellen mellem dine egne værdier og beholdning × kurs på samme dato (fx kontanter i depotet eller papirer,
- * du ikke har registreret) – lagt lineært ud mellem dine værdier, så estimatet rammer dem præcist.
+ * du ikke har registreret). Indskud ud over handlerne hopper ind på dagen; resten lægges lineært ud mellem dine
+ * værdier, så estimatet rammer dem præcist.
  */
 export function anchorOffset(d: AppData, accountId: string): (date: string) => number {
+  const M = otherMoney(d, accountId);
   const anchors = d.valuations
     .filter((v) => v.accountId === accountId && !v.auto)
     .map((v) => ({ date: v.date, calc: depotValueAt(d, accountId, v.date), value: v.value }))
     .filter((a) => !a.calc.missing.length)
-    .map((a) => ({ date: a.date, off: a.value - a.calc.value }))
+    .map((a) => ({ date: a.date, r: a.value - a.calc.value - M(a.date) }))
     .sort((a, b) => (a.date < b.date ? -1 : 1));
   if (!anchors.length) return () => 0;
-  return (date) => {
-    if (date <= anchors[0].date) return anchors[0].off;
+  const rest = (date: string) => {
+    if (date <= anchors[0].date) return anchors[0].r;
     const last = anchors[anchors.length - 1];
-    if (date >= last.date) return last.off;
+    if (date >= last.date) return last.r;
     const i = anchors.findIndex((a) => a.date > date);
     const a = anchors[i - 1], b = anchors[i];
-    return Math.round(a.off + (b.off - a.off) * (dayDiff(a.date, date) / dayDiff(a.date, b.date)));
+    return Math.round(a.r + (b.r - a.r) * (dayDiff(a.date, date) / dayDiff(a.date, b.date)));
   };
+  return (date) => rest(date) + M(date);
 }
 
 /**
@@ -166,30 +196,54 @@ export function tradeCost(d: AppData, h: Holding, c: Holding['changes'][number])
 }
 
 export interface GainPoint { date: string; value: number; invested: number; gain: number }
+export interface Gain {
+  /** Værdien ved start (fx sidste års ultimo) – gevinsten regnes herfra. */
+  start: number;
+  points: GainPoint[];
+}
 
 /**
- * Gevinst over tid for papirerne: værdi (antal × kurs) minus det, du har sat ind netto (køb − salg).
- * Indskud tæller altså ikke som gevinst, og et salg flytter gevinsten fra værdi til "taget ud".
+ * Gevinst siden `from` (fx 31.12. sidste år, så den starter forfra hvert år): værdi nu − værdi ved start − det, du har
+ * sat ind netto i mellemtiden (køb − salg). Indskud tæller altså ikke som gevinst, og et salg får den ikke til at forsvinde.
+ * Med `offset` (se anchorOffset) følger værdien depotets estimat, så gevinsten ved årets udgang rammer årets afkast i
+ * regnskabet, når du har tastet ultimo – især med `invested` = regnskabets flytninger til depotet (også indskud, der ikke
+ * er handler). Giver undefined, hvis der mangler en kurs ved start.
  */
-export function gainSeries(d: AppData, holdings: Holding[], from: string, to: string, max = 260): GainPoint[] {
+export function gainSeries(d: AppData, holdings: Holding[], from: string, to: string, opts: { offset?: (date: string) => number; invested?: (from: string, to: string) => number; max?: number } = {}): Gain | undefined {
   const hs = holdings.filter((h) => h.changes.length && d.prices?.[h.symbol]?.days.length);
-  if (!hs.length) return [];
-  const first = hs.flatMap((h) => h.changes.map((c) => c.date)).sort()[0];
-  const start = first > from ? first : from;
-  const dates = [...new Set(hs.flatMap((h) => d.prices![h.symbol].days.map(([x]) => x)).filter((x) => x >= start && x <= to))].sort();
-  const out: GainPoint[] = [];
-  for (const date of sample(dates, max)) {
-    let value = 0, invested = 0, ok = true;
+  if (!hs.length || to <= from) return undefined;
+  const valueAt = (date: string): number | undefined => {
+    let v = 0;
     for (const h of hs) {
       const q = qtyAt(h, date);
-      for (const c of h.changes) if (c.date <= date) invested += tradeCost(d, h, c);
       if (!q) continue;
       const p = priceAt(d.prices![h.symbol], date);
-      if (!p) { ok = false; break; }
-      value += Math.round(q * p.price);
+      if (!p) return undefined;
+      v += Math.round(q * p.price);
     }
-    if (ok) out.push({ date, value, invested, gain: value - invested });
+    return v + (opts.offset?.(date) ?? 0);
+  };
+  const start = valueAt(from);
+  if (start === undefined) return undefined;
+  const dates = [...new Set(hs.flatMap((h) => d.prices![h.symbol].days.map(([x]) => x)).filter((x) => x > from && x <= to))].sort();
+  const points: GainPoint[] = [{ date: from, value: start, invested: 0, gain: 0 }];
+  for (const date of sample(dates, opts.max ?? 260)) {
+    const value = valueAt(date);
+    if (value === undefined) continue;
+    let invested = 0;
+    if (opts.invested) invested = opts.invested(from, date);
+    else for (const h of hs) for (const c of h.changes) if (c.date > from && c.date <= date) invested += tradeCost(d, h, c);
+    points.push({ date, value, invested, gain: value - start - invested });
   }
+  return points.length > 1 ? { start, points } : undefined;
+}
+
+/** Årene med en beholdning (fra første køb til i dag) – til at vælge årets gevinst. */
+export function holdingYears(holdings: Holding[], today: string): number[] {
+  const first = holdings.flatMap((h) => h.changes.map((c) => c.date)).sort()[0];
+  if (!first) return [];
+  const out: number[] = [];
+  for (let y = Number(first.slice(0, 4)); y <= Number(today.slice(0, 4)); y++) out.push(y);
   return out;
 }
 

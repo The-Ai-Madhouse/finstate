@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { kr } from '../../domain/format';
 
 function useTip() {
@@ -132,6 +132,7 @@ export function TimeLine({ points, markers = [], zero = false, label, height = 2
   points: TimePoint[]; markers?: { date: string; kind: 'buy' | 'sell'; text: string }[]; zero?: boolean; label: string; height?: number; signed?: boolean;
 }) {
   const [hover, setHover] = useState<number>();
+  const uid = useId().replace(/:/g, '');
   if (points.length < 2) return <div className="small muted">Der er ikke kurser nok til en graf endnu.</div>;
   const W = 720, H = height, PL = 64, PR = 12, PT = 12, PB = 26;
   const vals = points.map((p) => p.value);
@@ -163,7 +164,7 @@ export function TimeLine({ points, markers = [], zero = false, label, height = 2
     setHover(best);
   };
   const h = hover !== undefined ? points[hover] : undefined;
-  const clipId = `tl-${label.replace(/\W/g, '')}`;
+  const clipId = `tl-${uid}`;
   return (
     <div className="viz-wrap" onMouseLeave={() => setHover(undefined)}>
       <svg viewBox={`0 0 ${W} ${H}`} className="viz" role="img" aria-label={`${label}: fra ${fmt(points[0].value)} til ${fmt(points[points.length - 1].value)}`}>
