@@ -24,6 +24,9 @@ export function StatementView() {
   const period = usePeriod();
   const update = useStore((s) => s.update);
   const [compare, setCompare] = useState(false);
+  // Sammenlign pr. måned (gennemsnit) eller hele perioden (pr. år / halvår). Huskes i browseren.
+  const [unit, setUnitState] = useState<'month' | 'total'>(() => { try { return localStorage.getItem('finstate:ui:compareUnit') === 'total' ? 'total' : 'month'; } catch { return 'month'; } });
+  const setUnit = (u: 'month' | 'total') => { setUnitState(u); try { localStorage.setItem('finstate:ui:compareUnit', u); } catch { /* ingen adgang */ } };
   if (!period) return <NoPeriod />;
   const { data } = e;
   const scope: Scope = period.show && scopeAvailable(period, period.show) ? period.show : 'year';
@@ -71,7 +74,7 @@ export function StatementView() {
 
   const cf = cashflow(s, data.categories);
   const cfPrev = prev ? cashflow(prev, data.categories) : undefined;
-  const compareTo = compare && prev ? { s: prev, cf: cfPrev!, name: prevP!.name } : undefined;
+  const compareTo = compare && prev ? { s: prev, cf: cfPrev!, name: prevP!.name, unit, unitLabel: scope === 'year' ? 'pr. år' : 'i alt' } : undefined;
 
   return (
     <div className="stack">
@@ -92,11 +95,19 @@ export function StatementView() {
         <span>{dateDa(view.start)} – {dateDa(view.end)}</span>
         <span className="spacer" />
         <label className="row small ink2">
-          <input type="checkbox" checked={compare} disabled={!prev} onChange={(ev) => setCompare(ev.target.checked)} /> Sammenlign pr. måned med
+          <input type="checkbox" checked={compare} disabled={!prev} onChange={(ev) => setCompare(ev.target.checked)} /> Sammenlign med
         </label>
         <SearchCombo className="sm" options={compareOptions(data, period, scope)}
           value={period.compareToId} allowClear={`Automatisk${prevP && !period.compareToId ? ` (${prevP.name})` : ''}`} searchPlaceholder="Søg år eller halvår…" ariaLabel="Sammenlign med"
           onChange={(id) => update((d) => ({ ...d, periods: d.periods.map((p) => (p.id === period.id ? { ...p, compareToId: id } : p)) }))} />
+        <span className="seg" role="radiogroup" aria-label="Sammenlign pr. måned eller pr. år"
+          title={inProgress(period) && scope === 'year' ? 'Pr. år: hele periodens beløb. Året er ikke slut endnu – pr. måned er mere retvisende, indtil det er.' : 'Pr. måned: gennemsnit pr. måned. Pr. år: hele periodens beløb.'}>
+          {(['month', 'total'] as const).map((u) => (
+            <button key={u} className={unit === u ? 'on plain' : ''} role="radio" aria-checked={unit === u} onClick={() => { setUnit(u); if (prev) setCompare(true); }}>
+              {u === 'month' ? 'pr. måned' : scope === 'year' ? 'pr. år' : 'i alt'}
+            </button>
+          ))}
+        </span>
       </div>
       {scope !== 'year' && <MidYearValues period={period} />}
 
@@ -139,9 +150,9 @@ export function rowsFor(now: CatTotal[], prev?: CatTotal[]) {
 
 const fmtMonths = (m: number) => new Intl.NumberFormat('da-DK', { maximumFractionDigits: 2 }).format(m);
 
-type CompareTo = { s: Statement; cf: Cashflow; name: string };
+type CompareTo = { s: Statement; cf: Cashflow; name: string; unit: 'month' | 'total'; unitLabel: string };
 
-/** Indtægter eller udgifter: Beskrivelse | I perioden | Pr. måned (+ evt. sammenligning pr. måned). */
+/** Indtægter eller udgifter: Beskrivelse | I perioden | Pr. måned (+ evt. sammenligning pr. måned eller pr. år). */
 function PlSection({ title, kind, now, uncat, total, months, compareTo, period, net }: {
   title: string; kind: 'income' | 'expense'; now: CatTotal[]; uncat: number; total: number; months: number; compareTo?: CompareTo; period: Period;
   /** Hvilke kategorier der kan vises netto – og hvor meget der er modregnet. */
@@ -172,7 +183,11 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period, 
   const prevAmount = new Map<string, number>();
   const collect = (list: CatTotal[]) => { for (const c of list) { prevAmount.set(c.id, c.amount); collect(c.children); } };
   if (prevList) collect(prevList);
-  const ppm = (id: string) => (compareTo ? perMonth(prevAmount.get(id) ?? 0, compareTo.cf.months) : 0);
+  // Sammenligningen: pr. måned (gennemsnit) eller hele periodens beløb.
+  const byTotal = compareTo?.unit === 'total';
+  const ppm = (id: string) => (compareTo ? (byTotal ? prevAmount.get(id) ?? 0 : perMonth(prevAmount.get(id) ?? 0, compareTo.cf.months)) : 0);
+  const cur = (v: number) => (byTotal ? v : pm(v));
+  const prevT = (v: number) => (compareTo ? (byTotal ? v : perMonth(v, compareTo.cf.months)) : 0);
   const delta = (cur: number, before: number) => {
     const d = cur - before;
     const good = kind === 'income' ? d >= 0 : d <= 0;
@@ -216,7 +231,7 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period, 
         </td>
         <td className="num">{amountLink(c.amount, label, c.cats.map((id) => `cat:${id}`))}</td>
         <td className="num">{depth ? <Money v={pm(c.amount)} /> : <b><Money v={pm(c.amount)} /></b>}</td>
-        {compareTo && <><td className="num muted"><Money v={ppm(c.id)} /></td><td className="num">{delta(pm(c.amount), ppm(c.id))}</td></>}
+        {compareTo && <><td className="num muted"><Money v={ppm(c.id)} /></td><td className="num">{delta(cur(c.amount), ppm(c.id))}</td></>}
       </tr>,
     ];
     if (isOpen) for (const k of kids) rows.push(...rowsOf(k, depth + 1, c.own ? path : [...path, c.name]));
@@ -229,7 +244,9 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period, 
         <thead>
           <tr>
             <th>Beskrivelse</th><th className="num">I perioden</th><th className="num">Pr. måned</th>
-            {compareTo && <><th className="num">{compareTo.name} pr. md.</th><th className="num">Ændring pr. md.</th></>}
+            {compareTo && (byTotal
+              ? <><th className="num">{compareTo.name} {compareTo.unitLabel}</th><th className="num">Ændring {compareTo.unitLabel}</th></>
+              : <><th className="num">{compareTo.name} pr. md.</th><th className="num">Ændring pr. md.</th></>)}
           </tr>
         </thead>
         <tbody>
@@ -239,7 +256,7 @@ function PlSection({ title, kind, now, uncat, total, months, compareTo, period, 
             <td>{title} i alt</td>
             <td className="num"><Money v={total} /></td>
             <td className="num"><Money v={pm(total)} /></td>
-            {compareTo && <><td className="num muted"><Money v={perMonth(prevTotal, compareTo.cf.months)} /></td><td className="num">{delta(pm(total), perMonth(prevTotal, compareTo.cf.months))}</td></>}
+            {compareTo && <><td className="num muted"><Money v={prevT(prevTotal)} /></td><td className="num">{delta(cur(total), prevT(prevTotal))}</td></>}
           </tr>
         </tbody>
       </table>
