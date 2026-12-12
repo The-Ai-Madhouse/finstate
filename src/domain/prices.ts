@@ -258,3 +258,21 @@ export function paperLinks(symbol: string, name: string, isin?: string): { label
     { label: 'Nordnet', url: `https://www.google.com/search?q=${encodeURIComponent(`${isin ?? name} site:nordnet.dk`)}` },
   ];
 }
+
+// ------------------------------------------------------------------ hvor kommer værdien fra?
+
+/** Følger posten kurser (har den en beholdning)? */
+export const tracksPrices = (d: AppData, accountId: string) => (d.holdings ?? []).some((h) => h.accountId === accountId && h.changes.length);
+
+export interface ValueSource {
+  kind: 'own' | 'estimate';
+  /** Datoen for værdien (seneste på eller før den spurgte dato). */
+  date: string;
+}
+
+/** Den værdi, posten står til på datoen: din egen (tastet) eller et vejledende estimat ud fra kurser. */
+export function valueSource(d: AppData, accountId: string, date: string): ValueSource | undefined {
+  let best: { date: string; auto?: string } | undefined;
+  for (const v of d.valuations) if (v.accountId === accountId && v.date <= date && (!best || v.date > best.date)) best = v;
+  return best ? { kind: best.auto ? 'estimate' : 'own', date: best.date } : undefined;
+}

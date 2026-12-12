@@ -137,3 +137,17 @@ describe('gevinst uden indskud', () => {
     ]);
   });
 });
+
+describe('hvor kommer værdien fra', () => {
+  it('tells your own values from estimates', async () => {
+    const { tracksPrices, valueSource } = await import('./prices');
+    const { data } = withDepotValues(withDepot(), 'acc-depot', '2026-12-11');
+    expect(tracksPrices(data, 'acc-depot')).toBe(true);
+    expect(tracksPrices(data, 'acc-bil')).toBe(false);
+    expect(valueSource(data, 'acc-depot', '2025-12-31')).toEqual({ kind: 'own', date: '2025-12-31' });
+    expect(valueSource(data, 'acc-depot', '2026-12-31')).toEqual({ kind: 'estimate', date: '2026-12-11' });
+    // Taster du selv ultimo, er det din værdi, der tæller.
+    const acc = data.accounts.find((a) => a.id === 'acc-depot')!;
+    expect(valueSource(withValuation(data, acc, '2026-12-31', 50000_00), 'acc-depot', '2026-12-31')).toEqual({ kind: 'own', date: '2026-12-31' });
+  });
+});

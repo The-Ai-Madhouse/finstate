@@ -1266,3 +1266,9 @@ li.bud-row { cursor: default; }
 .prices-links a:hover { text-decoration: underline; }
 .prices-gain { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); }
 .prices-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.sec-explain { align-items: flex-start; }
+.link-btn { font: inherit; background: none; border: 0; padding: 0; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.est-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 650; padding: 1px 9px; border-radius: 999px; background: var(--butter); color: var(--pastel-ink); white-space: nowrap; cursor: help; }
+.own-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 650; padding: 1px 9px; border-radius: 999px; background: var(--mint); color: var(--pastel-ink); white-space: nowrap; cursor: help; }
+.est-note { margin-top: 10px; line-height: 1.6; }
+.fs-table .est-chip, .fs-table .own-chip { margin-left: 8px; vertical-align: 1px; }

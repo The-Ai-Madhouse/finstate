@@ -57,9 +57,9 @@ export function PricesCard() {
   const lastFetch = Object.values(data.prices ?? {}).map((p) => p.fetchedAt).sort().pop();
 
   return (
-    <div className="card" data-focus="import:prices">
+    <div className="card" data-focus="securities:prices">
       <div className="card-head">
-        <h2>Kurser på aktier og fonde</h2>
+        <h2>Depoter og papirer</h2>
         {lastFetch && <span className="chip" title="Sidst hentet">Hentet {dateShort(lastFetch.slice(0, 10))}</span>}
       </div>
       {!available ? (
@@ -67,7 +67,7 @@ export function PricesCard() {
       ) : (
         <div className="col" style={{ gap: 12 }}>
           <div className="small ink2">
-            Angiv hvilke papirer du har i dit depot og hvor mange – eller importér din Nordnet-eksport herover, så fylder handlerne beholdningen ud.
+            Angiv hvilke papirer du har i dit depot og hvor mange – eller importér din Nordnet-eksport under <b>Import</b>, så fylder handlerne beholdningen ud.
             Finstate henter dagskurserne og estimerer depotets værdi ved hver måneds udgang, så nettoformuen følger kurserne. Værdier, du selv taster, tæller altid.{DEMO && ' I demoen er papirer og kurser fiktive.'}
           </div>
           <InfoBox label="Hvad sendes ud – og hvad bliver hjemme?">

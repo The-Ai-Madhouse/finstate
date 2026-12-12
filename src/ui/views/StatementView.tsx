@@ -17,6 +17,7 @@ import { useData, useStore } from '../../store/store';
 import { BarCompare } from '../components/charts';
 import { BalanceSourcesDialog, SourcesDialog } from '../components/SourcesDialog';
 import { Insights } from '../components/Insights';
+import { EstimateBadge, EstimateNote } from '../components/EstimateBadge';
 import { AmountInput, internalTargetName, Money, ResultParts, SearchCombo } from '../components/common';
 
 export function StatementView() {
@@ -341,7 +342,7 @@ function BalanceColumns({ s }: { s: Statement }) {
                   <tr key={g} className="fs-group"><td colSpan={3}>{g}</td></tr>,
                   ...rows.filter((r) => groupOf(r) === g).map((r) => (
                     <tr key={r.ref} className="sub">
-                      <td>{r.label}{noteOf(r) && <div className="small muted">{noteOf(r)}</div>}</td>
+                      <td>{r.label}{r.kind === 'valuation' && <EstimateBadge data={e.data} accountId={r.ref.slice(4)} date={s.period.end} />}{noteOf(r) && <div className="small muted">{noteOf(r)}</div>}</td>
                       <td className="num">{link(r, sd, <Money precise v={r.close * sign} />, 'Se hvordan beløbet er kommet frem')}</td>
                       <td className="num ink2">{link(r, sd, <Money precise v={(r.close - r.open) * sign} signed colored inverted={sd === 'liability'} />, 'Se bevægelserne i perioden')}{r.kind === 'valuation' && <ResultParts parts={valuationResultInPeriod(e.data, e.ledger, s.period, r.ref.slice(4))} categories={e.data.categories} />}</td>
                     </tr>
@@ -360,6 +361,7 @@ function BalanceColumns({ s }: { s: Statement }) {
         <span className="fs-mid num"><Money precise v={s.equityClose} /></span>
         <span className={`small ${s.equityClose - s.equityOpen >= 0 ? 'pos' : 'neg'}`}>{signedKr(s.equityClose - s.equityOpen)} i perioden</span>
       </div>
+      <EstimateNote data={e.data} accountIds={s.rows.filter((r) => r.kind === 'valuation').map((r) => r.ref.slice(4))} date={s.period.end} />
     </div>
   );
 }

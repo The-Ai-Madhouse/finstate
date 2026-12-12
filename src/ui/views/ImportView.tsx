@@ -17,7 +17,6 @@ import { importFiles, removeImport, setImportRange, type ImportFile } from '../.
 import { dateDa } from '../../domain/format';
 import { AccountSelect, Empty, Money, SearchCombo, InfoBox } from '../components/common';
 import { BankCard } from '../components/BankConnect';
-import { PricesCard } from '../components/PricesCard';
 import { newTrades, parseBrokerTrades, tradeTxs, withBrokerTrades, withTradesAsTransfers } from '../../domain/brokerTrades';
 import { resolveAll } from '../../domain/classify';
 import { syncDepots } from '../depotSync';
@@ -125,7 +124,6 @@ function ImportInner() {
       <h1>Importér bankdata</h1>
       <CoverageCard />
       <BankCard />
-      <PricesCard />
       <InfoBox label="Sådan henter du filen">
         Eksportér transaktioner som CSV fra netbanken for hver konto (typisk under kontoen → Eksportér). Filen læses kun her i browseren.
         Det er sikkert at importere overlappende perioder – transaktioner, der allerede findes, springes over.
@@ -273,7 +271,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
         (outside ? `, ${outside} uden for perioden sprunget over` : '') +
         (noteFills.length ? `, ${noteFills.length} fik din kommentar tilføjet` : '') +
         (trades ? `, ${trades} handler med kurtage fundet – kurtagen kan opdeles i Kategorisér` : '') +
-        (freshTrades.length ? `, ${freshTrades.length} køb/salg lagt i depotets beholdning (kurserne hentes nu – se "Kurser på aktier og fonde")` : '') +
+        (freshTrades.length ? `, ${freshTrades.length} køb/salg lagt i depotets beholdning (kurserne hentes nu – se Værdipapirer i menuen)` : '') +
         '. Næste trin: Kategorisér.',
     );
   };
@@ -339,6 +337,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
               Så slår Finstate papirerne op på ISIN og henter dagskurser (via Finstate på din computer – kun hvilket papir, aldrig antal eller beløb), og depotets værdi
               <i> estimeres</i> måned for måned. De værdier, du selv taster på depotet, tæller altid i regnskabet – estimatet lægges ud imellem dem.
               Alle handler i filen bruges (også uden for perioden), så beholdningen bliver rigtig; handler, der allerede er lagt ind, springes over.
+              Beholdning, kurser og grafer finder du bagefter under <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'securities' })}>Værdipapirer</button>.
             </div>
             {useHoldings && (
               <div className="row" style={{ marginTop: 8, gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

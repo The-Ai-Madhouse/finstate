@@ -15,6 +15,7 @@ import { BalanceSourcesDialog } from '../components/SourcesDialog';
 import { SettleToggle } from '../components/SettlePanel';
 import { isSettled } from '../../domain/settle';
 import { decodeBytes } from '../../domain/csv';
+import { tracksPrices, valueSource } from '../../domain/prices';
 import { lastPerMonth, readValueSheet, seriesFrom, withValueSeries, type ValueSheet } from '../../domain/valueSeries';
 
 export function BalanceView() {
@@ -164,6 +165,9 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
   const vUltimo = vals.find((v) => v.date === period.end);
   const manual = acc.kind === 'valuation';
   const missing = manual && !vUltimo;
+  const tracked = manual && tracksPrices(e.data, acc.id);
+  // Ingen værdi pr. periodens slut, men et estimat fra kurser før den: vis det som forslag i feltet.
+  const estUltimo = tracked && !vUltimo && valueSource(e.data, acc.id, period.end)?.kind === 'estimate';
   const hasTx = acc.kind === 'bank' && e.data.txs.some((t) => t.accountId === acc.id);
   return (
     <Fragment>
@@ -183,11 +187,11 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
           <>
             <td className="num" style={{ width: 150 }} data-focus={`post:${acc.id}:primo`} data-focus-field="">
               <AmountInput className="sm" value={vPrimo ? vPrimo.value * inSign : undefined} placeholder={kr(row.open * inSign)} onCommit={(v) => upsert(primoDate, v)} ariaLabel={`${acc.name} primo`} />
-              {vPrimo?.auto && <EstTag />}
+              {vPrimo && tracked && (vPrimo.auto ? <EstTag /> : <OwnTag />)}
             </td>
             <td className="num" style={{ width: 150 }} data-focus={`post:${acc.id}:ultimo`} data-focus-field="">
-              <AmountInput className={`sm ${missing ? 'missing' : ''}`} value={vUltimo ? vUltimo.value * inSign : undefined} placeholder="angiv værdi" onCommit={(v) => upsert(period.end, v)} ariaLabel={`${acc.name} ultimo`} autoFocus={justAdded} />
-              {vUltimo?.auto && <EstTag />}
+              <AmountInput className={`sm ${missing ? 'missing' : ''}`} value={vUltimo ? vUltimo.value * inSign : undefined} placeholder={estUltimo ? `≈ ${kr(row.close * inSign)}` : 'angiv værdi'} onCommit={(v) => upsert(period.end, v)} ariaLabel={`${acc.name} ultimo`} autoFocus={justAdded} />
+              {vUltimo && tracked ? (vUltimo.auto ? <EstTag /> : <OwnTag />) : estUltimo && <EstTag />}
             </td>
           </>
         ) : (
@@ -280,6 +284,11 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
               </label>
               {!acc.defaultCategoryId && <span className="small neg">Vælg en kategori – ellers står ændringen som ukategoriseret.</span>}
               <span className="small muted">Værdien pr. periodens start og slut skriver du i rækken ovenfor.</span>
+              {tracksPrices(data, acc.id) && (
+                <span className="small"><span className="est-chip">≈ følger kurser</span> Mellem de værdier, du selv taster, estimeres værdien ud fra din beholdning × kurser – det er vejledende.
+                  Taster du en værdi, overskriver den estimatet på datoen.{' '}
+                  <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'securities' })}>Se Værdipapirer</button></span>
+              )}
             </>
           )}
         </section>
@@ -495,7 +504,13 @@ function DeleteAccountButton({ acc }: { acc: Account }) {
 
 /** I postens detaljer: periodens interne overførsler på posten – parret, direkte, undervejs eller uden modpost – med link til Overførsler. */
 /** En værdi beregnet ud fra beholdning × kurs – den tæller, indtil du selv taster værdien. */
-const EstTag = () => <div className="est-tag" title="Beregnet ud fra beholdning × kurs (se Import → Kurser på aktier og fonde). Tast selv værdien fra din depotoversigt – så er det den, der tæller.">≈ estimat ud fra kurser</div>;
+const EstTag = () => (
+  <div className="est-tag" title="Vejledende: beregnet ud fra din beholdning × kurser (se Værdipapirer). Tast selv værdien fra din depotoversigt i feltet – så er det din værdi, der tæller, og estimatet rettes ind efter den.">
+    <span className="est-chip">≈ vejledende · kurser</span> <span className="muted">tast for at overskrive</span>
+  </div>
+);
+/** Under feltet på en post, der følger kurser, men hvor værdien er din egen. */
+const OwnTag = () => <div className="est-tag" title="Du har selv tastet denne værdi – den tæller i regnskabet. Kurserne bruges kun til estimater imellem dine værdier."><span className="own-chip">✓ din værdi</span></div>;
 
 /** Værdier over tid fra en fil (fx depotets værdi dag for dag) – én pr. måned lægges ind som værdiansættelser. */
 function ValueImport({ acc }: { acc: Account }) {

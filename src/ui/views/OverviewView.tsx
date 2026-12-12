@@ -1,3 +1,4 @@
+import { tracksPrices, valueSource } from '../../domain/prices';
 import { NoPeriod } from '../components/PeriodPrompt';
 import { showcaseData } from '../../domain/showcase';
 import { comparePeriod, periodChecks } from '../../domain/engine';
@@ -56,6 +57,8 @@ export function OverviewView() {
     .filter((p, i, arr) => !arr.some((o, j) => j !== i && o.end === p.end && o.start > p.start))
     .map((p) => ({ label: p.name, value: e.statement(p).equityClose }));
 
+  // Depoter, hvis værdi ved periodens slut er et vejledende estimat ud fra kurser.
+  const estNames = e.data.accounts.filter((a) => a.kind === 'valuation' && tracksPrices(e.data, a.id) && valueSource(e.data, a.id, period.end)?.kind === 'estimate').map((a) => a.name);
   return (
     <div className="stack">
       <section className="hero" aria-label={`Financial statement ${period.name}`}>
@@ -64,7 +67,7 @@ export function OverviewView() {
           <div className="hero-big">{hasData ? kr(k.netWorth) : period.name}</div>
           <div className="hero-sub">
             {hasData
-              ? <>i nettoformue (egenkapital){prevP ? <> · sammenlignes med <b>{prevP.name}</b></> : ''}</>
+              ? <>i nettoformue (egenkapital){prevP ? <> · sammenlignes med <b>{prevP.name}</b></> : ''}{estNames.length > 0 && <> · <span title="Værdien er et vejledende estimat ud fra kurser, fordi du ikke har tastet den pr. periodens slut. Tast den under Aktiver & passiver for at overskrive.">heraf ≈ vejledende ud fra kurser: {estNames.join(', ')}</span></>}</>
               : `Nøgletal, status og udvikling vises her, når du har importeret bankdata for ${period.name}.`}
           </div>
         </div>

@@ -3,6 +3,7 @@ import { categoryPath } from '../../domain/categories';
 import { dateShort, kr } from '../../domain/format';
 import { balancesBefore, biggestExpense, categoryTrend, equityExcluding, monthlyRows, topExpenseCategories, type MonthRow } from '../../domain/monthly';
 import type { BsRow } from '../../domain/ledger';
+import { tracksPrices } from '../../domain/prices';
 import { CategoryCombo } from './common';
 import { MonthDetail } from './MonthDetail';
 import type { Period } from '../../domain/types';
@@ -263,6 +264,13 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
           {pickOpen && posts.length > 1 && <PostPicker posts={posts} exclude={active} onToggle={toggleExcl} onReset={() => setExclude(new Set([...exclude].filter((r) => !active.has(r))))} />}
           <div className="viz-legend"><span className="muted">Primo {kr(eqStart)} · ultimo {kr(eqValues[eqValues.length - 1])}{active.size ? ` · hele nettoformuen ultimo ${kr(rows[rows.length - 1].equity)}` : ''}</span></div>
           <EquityLine months={months} withYear={withYear} values={eqValues} start={eqStart} />
+          {(() => {
+            const tracked = posts.filter((p) => p.kind === 'valuation' && !active.has(p.ref) && tracksPrices(e.data, p.ref.slice(4)));
+            return tracked.length > 0 && (
+              <div className="small muted est-note"><span className="est-chip">≈ følger kurser</span> {tracked.map((p) => p.label).join(', ')}: værdien mellem dine egne tastede værdier er et vejledende estimat ud fra kurser.{' '}
+                <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'securities' })}>Se Værdipapirer</button></div>
+            );
+          })()}
         </div>
         <div>
           <div className="row" style={{ alignItems: 'baseline' }}>

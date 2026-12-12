@@ -1,5 +1,6 @@
 import { GoalsView } from './views/GoalsView';
 import { PayslipsView } from './views/PayslipsView';
+import { SecuritiesView } from './views/SecuritiesView';
 import { UndoLayer } from './components/Undo';
 import { StatementSwitcher } from './components/PeriodPrompt';
 import { NEEDS_REVIEW } from '../domain/classify';
@@ -90,6 +91,7 @@ export function App() {
         ))}
 
         <div className="nav-tools">
+          <NavItem id="securities" label="Værdipapirer" icon={<span className="step">↗</span>} />
           <NavItem id="payslips" label="Lønsedler" icon={<span className="step">▤</span>} />
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
         </div>
@@ -101,7 +103,7 @@ export function App() {
       <div className="main">
         <TopBar />
         <div className="content" data-view={view} key={view}>
-          {view !== 'overview' && view !== 'budget' && view !== 'goals' && view !== 'payslips' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
+          {view !== 'overview' && view !== 'budget' && view !== 'goals' && view !== 'payslips' && view !== 'securities' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
           {view === 'overview' && <OverviewView />}
           {view === 'import' && <ImportView />}
           {view === 'ledger' && <LedgerView />}
@@ -114,6 +116,7 @@ export function App() {
           {view === 'budget' && <BudgetView />}
           {view === 'goals' && <GoalsView />}
           {view === 'payslips' && <PayslipsView />}
+          {view === 'securities' && <SecuritiesView />}
         </div>
       </div>
     </div>
@@ -144,6 +147,8 @@ function TopBar() {
       <div className="topbar">
         {view === 'budget'
           ? <span className="crumb">Dagligt budget · <b>Abonnementer & regninger</b> <span className="muted">(adskilt fra financial statementet)</span></span>
+          : view === 'securities'
+          ? <span className="crumb">Formue · <b>Værdipapirer</b> <span className="muted">(kurser er vejledende – dine egne værdier tæller)</span></span>
           : view === 'payslips'
           ? <span className="crumb">Bilag · <b>Lønsedler</b> <span className="muted">(læses og gemmes kun på din computer)</span></span>
           : view === 'goals'
