@@ -145,3 +145,45 @@ describe('hvilken transaktion hører lønsedlen til?', async () => {
     expect(matchPayslip(p, txs).map((m) => [m.tx.id, m.why, m.days])).toEqual([['rigtig', 'net', 0], ['opdelt', 'gross', 3], ['omtrent', 'near', -1]]);
   });
 });
+
+describe('lønseddel på en transaktion, der allerede er kategoriseret eller opdelt', async () => {
+  const { mergePayslipParts, payslipParts, payslipIssues } = await import('./payslip');
+  it('beholder dine dele og kategorier, giver dem lønsedlens navn og tilføjer kun de manglende træk', async () => {
+    const p = await readPdf(SHINE_SALARY);
+    const expected = payslipParts(p, [], []).parts;
+    // Du har selv opdelt: A-skat med din egen kategori – og en tom del.
+    const mine = [{ cls: { type: 'expense' as const, categoryId: 'min-skat' }, amt: 6_594_00, dir: -1 as const }, { cls: { type: 'expense' as const }, amt: 0, dir: -1 as const }];
+    const merged = mergePayslipParts(mine, expected);
+    expect(merged.map((x) => [x.label, x.cls.categoryId, x.amt])).toEqual([
+      ['A-skat', 'min-skat', 6_594_00],
+      ['AM-bidrag', undefined, 1_911_00],
+      ['ATP', undefined, 94_65],
+      ['Egen pension', undefined, 1_250_00],
+      ['Egenbetaling Frokostordning', undefined, 400_00],
+    ]);
+    const rest = p.net! - merged.reduce((s, x) => s + x.dir * x.amt, 0);
+    expect(payslipIssues(p, merged, { signed: rest, type: 'income' }, p.net!)).toEqual([]);
+  });
+  it('har du samlet skatten i én del, tilføjes A-skat og AM-bidrag – og kontrollen siger, at det ikke går op', async () => {
+    const p = await readPdf(SHINE_SALARY);
+    const mine = [{ cls: { type: 'expense' as const, categoryId: 'skat' }, amt: 8_505_00, dir: -1 as const }];
+    const merged = mergePayslipParts(mine, payslipParts(p, [], []).parts);
+    const rest = p.net! - merged.reduce((s, x) => s + x.dir * x.amt, 0);
+    const issues = payslipIssues(p, merged, { signed: rest, type: 'income' }, p.net!);
+    expect(issues).toContain('En del på 8.505,00 kr. står ikke på lønsedlen');
+    expect(issues.some((t) => t.startsWith('Løn før skat er'))).toBe(true);
+  });
+});
+
+describe('lønseddel på en opdeling med samme kategorier, men andre beløb', async () => {
+  const { mergePayslipParts, payslipParts, payslipIssues } = await import('./payslip');
+  it('genkender din A-skat-del på kategorien (ingen dobbelt A-skat) – og kontrollen siger, at beløbet ikke passer', async () => {
+    const p = await readPdf(SHINE_SALARY);
+    const cats = [{ id: 'a-skat', name: 'A-skat', kind: 'expense' as const }];
+    const expected = payslipParts(p, cats, []).parts;
+    const merged = mergePayslipParts([{ cls: { type: 'expense', categoryId: 'a-skat' }, amt: 7_000_00, dir: -1 }], expected);
+    expect(merged.filter((x) => x.label === 'A-skat')).toEqual([{ cls: { type: 'expense', categoryId: 'a-skat' }, amt: 7_000_00, dir: -1, label: 'A-skat' }]);
+    const rest = p.net! - merged.reduce((s, x) => s + x.dir * x.amt, 0);
+    expect(payslipIssues(p, merged, { signed: rest, type: 'income' }, p.net!)[0]).toBe('A-skat er 7.000,00 kr. – lønsedlen siger 6.594,00 kr.');
+  });
+});

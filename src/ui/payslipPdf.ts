@@ -19,6 +19,32 @@ export async function pdfLines(file: File): Promise<string[]> {
   return lines;
 }
 
+/**
+ * Tegn PDF'en (højst 3 sider) som billeder i containeren – lokalt med pdf.js, så den kan ses ved siden af opdelingen.
+ * Returnerer en funktion, der rydder op.
+ */
+export async function renderPdf(file: Blob, container: HTMLElement, width: number): Promise<void> {
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), verbosity: 0, disableFontFace: true });
+  const doc = await task.promise;
+  container.replaceChildren();
+  for (let i = 1; i <= Math.min(doc.numPages, 3); i++) {
+    const page = await doc.getPage(i);
+    const base = page.getViewport({ scale: 1 });
+    const ratio = window.devicePixelRatio || 1;
+    const vp = page.getViewport({ scale: (width / base.width) * ratio });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    canvas.style.width = `${width}px`;
+    canvas.className = 'pdf-page';
+    container.appendChild(canvas);
+    await page.render({ canvas, viewport: vp }).promise;
+  }
+  await task.destroy();
+}
+
 export async function readPayslip(file: File): Promise<Payslip> {
   const lines = await pdfLines(file);
   if (!lines.length) throw new Error('PDF\'en indeholder ingen tekst (måske er den scannet som et billede).');

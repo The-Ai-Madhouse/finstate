@@ -24,6 +24,20 @@ export async function attachToTx(txId: string, file: File, label?: string, paysl
   return a;
 }
 
+/** Ret oplysningerne om en vedhæftning (fx det, der er aflæst fra lønsedlen). */
+export function updateAttachment(txId: string, id: string, patch: Partial<Attachment>) {
+  update((d) => ({ ...d, txs: d.txs.map((t) => (t.id === txId ? { ...t, attachments: t.attachments?.map((a) => (a.id === id ? { ...a, ...patch } : a)) } : t)) }));
+}
+
+/** Selve filen (til at vise den her i appen). */
+export async function attachmentBlob(a: Attachment): Promise<Blob> {
+  const m = memory.get(a.id);
+  if (m) return m;
+  const r = await fetch(`/api/attachments/${a.id}`, { cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status === 404 ? 'Filen findes ikke længere i datamappen.' : `HTTP ${r.status}`);
+  return new Blob([await r.arrayBuffer()], { type: a.type });
+}
+
 /** Åbn filen i en ny fane (hentes og vises lokalt). */
 export async function openAttachment(a: Attachment) {
   // Åbn fanen med det samme (ellers blokerer browseren den som popup), og vis filen, når den er hentet.

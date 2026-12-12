@@ -2,12 +2,12 @@
  * Lønsedler: alle lønsedler, der er gemt på en transaktion – og upload af nye. En ny lønseddel læses lokalt, og Finstate
  * foreslår den indbetaling, den hører til (ud fra udbetalingsdag og beløb). Derefter åbnes Opdel med det hele udfyldt.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { dateDa, kr } from '../../domain/format';
 import { matchPayslip, type Payslip, type PayslipMatch } from '../../domain/payslip';
 import type { Attachment, Tx } from '../../domain/types';
 import { useEngine } from '../../store/actions';
-import { openAttachment } from '../../store/attachments';
+import { attachmentBlob, openAttachment, updateAttachment } from '../../store/attachments';
 import { useStore } from '../../store/store';
 import { Empty, InfoBox, Money, Tile } from '../components/common';
 import { SplitDialog } from '../components/SplitDialog';
@@ -33,6 +33,22 @@ export function PayslipsView() {
     for (const t of e.data.txs) for (const a of t.attachments ?? []) if (a.payslip || /^lønseddel/i.test(a.label ?? '')) rows.push({ tx: t, a });
     return rows.sort((x, y) => (y.a.payslip?.periodFrom ?? y.tx.date).localeCompare(x.a.payslip?.periodFrom ?? x.tx.date));
   }, [e.data.txs]);
+  // Lønsedler gemt med en ældre aflæsning (fx uden lønsystem): læs dem igen i baggrunden og opdatér oplysningerne.
+  const refreshed = useRef(new Set<string>());
+  useEffect(() => {
+    for (const { tx, a } of saved) {
+      if ((a.payslip?.provider && a.payslip.gross !== undefined) || refreshed.current.has(a.id)) continue;
+      refreshed.current.add(a.id);
+      void (async () => {
+        try {
+          const p = await readPayslip(new File([await attachmentBlob(a)], a.name, { type: a.type }));
+          if (p.missing.length) return;
+          const { periodFrom, periodTo, payDate, gross, net, provider } = p;
+          updateAttachment(tx.id, a.id, { payslip: { periodFrom, periodTo, payDate, gross, net, provider } });
+        } catch { /* filen findes ikke længere – vis det, vi har */ }
+      })();
+    }
+  }, [saved]);
   const year = new Date().getFullYear().toString();
   const thisYear = saved.filter((r) => (r.a.payslip?.payDate ?? r.tx.date).startsWith(year));
   const grossYear = thisYear.reduce((s, r) => s + (r.a.payslip?.gross ?? 0), 0);

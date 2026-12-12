@@ -145,9 +145,16 @@ const IS = {
   info: /(grundlag|pligtig|indkomst|skatte?fradrag|personligt fradrag|skattemæssige fradrag|timer|saldo|i alt|samlet|år til dato|optjent|opsparet|afholdt|rest|arbejdsdage|basis|income|tax deduction|working hours|balance|year to date)/,
 };
 
+/**
+ * Lønsystemet. Logoet er ofte et billede (fx Dataløns), så navnet står ikke altid som tekst – derfor genkendes også
+ * opstillingen: Dataløn har kolonnerne "Beskrivelse · Grundlag · Sats · Total" og "Pension overføres til (nr.)",
+ * Danløn "Tekst · Grundlag · Sats · Udbetalt · Trukket".
+ */
 function detectProvider(text: string): Payslip['provider'] {
-  if (/dataløn/i.test(text)) return 'Dataløn';
+  if (/dataløn|dataloen/i.test(text)) return 'Dataløn';
   if (/danløn|danlon/i.test(text)) return 'Danløn';
+  if (/(pension overføres til|pension transferred to)\s*\(\d+\)/i.test(text) || /beskrivelse\s+grundlag\s+sats\s+total|description\s+basis\s+rate\s+total/i.test(text)) return 'Dataløn';
+  if (/tekst\s+grundlag\s+sats\s+udbetalt\s+trukket/i.test(text)) return 'Danløn';
   if (/salary\.dk|shine salary|udbetalt via salary/i.test(text)) return 'Shine Salary';
   if (/visma/i.test(text)) return 'Visma';
   return undefined;
@@ -337,4 +344,29 @@ export function matchPayslip(p: Payslip, txs: Tx[]): PayslipMatch[] {
   }
   const rank = { net: 0, gross: 1, near: 2 };
   return out.sort((a, b) => rank[a.why] - rank[b.why] || Math.abs(a.days) - Math.abs(b.days) || Math.abs(a.tx.amount - (p.net ?? 0)) - Math.abs(b.tx.amount - (p.net ?? 0))).slice(0, 5);
+}
+
+// ------------------------------------------------------------------ lønseddel oven på en eksisterende opdeling
+
+export interface MergePart { cls: Classification; amt: number; dir: 1 | -1; label?: string }
+
+/**
+ * Tilføj lønsedlens træk til en opdeling, du allerede har lavet – uden at røre dine valg: en del, der allerede svarer til en
+ * linje på lønsedlen (samme navn, samme beløb og retning – eller samme kategori), beholder sin kategori og sit beløb og får
+ * lønsedlens navn; kun de træk,
+ * der mangler, tilføjes. Tomme dele (beløb 0) fjernes. Om det så går op, viser payslipIssues.
+ */
+export function mergePayslipParts(existing: MergePart[], expected: PayslipPart[]): MergePart[] {
+  const out = existing.filter((p) => p.amt > 0).map((p) => ({ ...p }));
+  const used = new Set<number>();
+  for (const e of expected) {
+    let i = out.findIndex((p, j) => !used.has(j) && p.label === e.label);
+    if (i < 0) i = out.findIndex((p, j) => !used.has(j) && !p.label && p.amt === e.amt && p.dir === e.dir);
+    // Samme kategori (fx din egen "Skat › A-skat" med et andet beløb): det er samme linje – beløbet tjekkes af kontrollen.
+    if (i < 0 && e.cls.categoryId) i = out.findIndex((p, j) => !used.has(j) && !p.label && p.dir === e.dir && p.cls.type === e.cls.type && p.cls.categoryId === e.cls.categoryId);
+    if (i >= 0) { used.add(i); out[i] = { ...out[i], label: e.label }; continue; }
+    out.push({ cls: e.cls, amt: e.amt, dir: e.dir, label: e.label });
+    used.add(out.length - 1);
+  }
+  return out;
 }

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import type { Attachment } from '../../domain/types';
 import { clsOfLine, type Resolved } from '../../domain/classify';
 import { kr } from '../../domain/format';
 import type { Category, Classification, Split, Tx } from '../../domain/types';
 import { saveSplitRule, setManual, setSplits } from '../../store/actions';
 import { kr2f } from '../../domain/format';
-import { payslipIssues, payslipParts, type Payslip } from '../../domain/payslip';
-import { readPayslip } from '../payslipPdf';
-import { attachToTx, openAttachment, removeAttachment } from '../../store/attachments';
+import { mergePayslipParts, payslipIssues, payslipParts, type Payslip } from '../../domain/payslip';
+import { readPayslip, renderPdf } from '../payslipPdf';
+import { attachToTx, attachmentBlob, openAttachment, removeAttachment } from '../../store/attachments';
 import { useStore } from '../../store/store';
 import { AmountInput, ClassEditor, Money, isComplete } from './common';
 
@@ -81,10 +82,19 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
   // Lønseddel (PDF): aflæses lokalt og udfylder delene. gen: tegn delene på ny, når de er udfyldt udefra.
   const [slip, setSlip] = useState<{ p?: Payslip; error?: string; busy?: boolean; name?: string; file?: File }>();
   const [gen, setGen] = useState(0);
-  const applySlip = (p: Payslip, file: File) => {
+  const [showPdf, setShowPdf] = useState(false);
+  // Den lønseddel, der allerede er gemt på transaktionen (den nyeste).
+  const slipAttachment = [...(tx.attachments ?? [])].reverse().find((a) => a.payslip || /^lønseddel/i.test(a.label ?? ''));
+  /**
+   * merge (standard): din opdeling/kategori bevares – kun lønsedlens manglende træk tilføjes.
+   * replace ("Udfyld igen fra lønsedlen"): delene erstattes af lønsedlens.
+   */
+  const applySlip = (p: Payslip, file: File, mode: 'merge' | 'replace' = 'merge') => {
     const s = payslipParts(p, categories, accounts);
-    setParts(s.parts.map((x) => ({ cls: x.cls, amt: x.amt, dir: x.dir, label: x.label })));
-    // Har du allerede valgt en lønkategori, bevares den.
+    setParts((cur) => (mode === 'merge'
+      ? mergePayslipParts(cur, s.parts)
+      : s.parts.map((x) => ({ cls: x.cls, amt: x.amt, dir: x.dir, label: x.label }))));
+    // Har du allerede valgt en lønkategori (eller kategoriseret transaktionen som en indtægt), bevares den.
     setRest((r) => (r.type === 'income' && r.categoryId ? r : s.rest));
     setGen((g) => g + 1);
     setSlip({ p, name: file.name, file });
@@ -176,14 +186,18 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
               </span>
             ))}
             {slip?.error && <span className="small" style={{ color: 'var(--critical)' }}>{slip.error}</span>}
+            {(slip?.file || slipAttachment) && (
+              <button className="btn sm ghost" aria-pressed={showPdf} onClick={() => setShowPdf((v) => !v)}>{showPdf ? 'Skjul lønsedlen' : '👁 Vis lønsedlen'}</button>
+            )}
           </div>
         )}
+        {showPdf && (slip?.file || slipAttachment) && <PdfPreview source={slip?.file ?? slipAttachment!} />}
         {slip?.p && <PayslipSummary p={slip.p} txAmount={tx.amount} />}
         {slip?.p && (slipIssues.length
           ? <div className="banner warn small slip-issues" role="status" style={{ marginBottom: 12, display: 'block' }}>
               <b>Opdelingen passer ikke med lønsedlen:</b>
               <ul>{slipIssues.map((t) => <li key={t}>{t}</li>)}</ul>
-              <button className="btn sm" onClick={() => applySlip(slip.p!, slip.file!)}>Udfyld igen fra lønsedlen</button>
+              <button className="btn sm" onClick={() => applySlip(slip.p!, slip.file!, 'replace')}>Udfyld igen fra lønsedlen</button>
             </div>
           : <div className="small" style={{ marginBottom: 12, color: 'var(--accent)' }}>✓ Opdelingen går op med lønsedlen.</div>)}
 
@@ -218,6 +232,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
             <input type="checkbox" checked={remember} onChange={(ev) => setRemember(ev.target.checked)} /> Husk opdelingen fremover
           </label>}
           <span className="small ink2">{flipped ? `Delene er ${kr(restAmt)} større end beløbet – resten bliver ${restDir === 'income' ? 'en indtægt' : 'en udgift'}.` : ''}</span>
+          <NetLine lines={[{ cls: rest, amount: restSigned }, ...parts.map((p) => ({ cls: p.cls, amount: p.dir * p.amt }))]} />
           <span className="spacer" />
           {(tx.splits?.length ?? 0) > 0 && <button className="btn sm ghost" onClick={() => { setSplits(tx.id, undefined); onClose(); }}>Fjern opdeling</button>}
           <button className="btn sm" onClick={onClose}>Annullér</button>
@@ -244,6 +259,40 @@ function PayslipSummary({ p, txAmount }: { p: Payslip; txAmount: number }) {
         : <> ✓ Passer med indbetalingen.</>}
       {p.additions.length > 0 && <div style={{ marginTop: 4 }}>Skattefrit oven i lønnen: {p.additions.map((a) => `${a.label} ${kr2f(a.amount)} kr.`).join(', ')} – lagt ind som en indtægt for sig.</div>}
       {extra.length > 0 && <div className="muted" style={{ marginTop: 4 }}>Til orientering (ikke penge på kontoen): {extra.join(' · ')}</div>}
+    </div>
+  );
+}
+
+/** Netto: hvad der er tilbage, når udgifterne er trukket fra indtægterne (fx løn før skat − skat og ATP). */
+function NetLine({ lines }: { lines: { cls: Classification; amount: number }[] }) {
+  const sum = (t: string) => lines.filter((l) => l.cls.type === t).reduce((s, l) => s + l.amount, 0);
+  const income = sum('income'), expense = -sum('expense'), internal = sum('internal') + sum('outlay');
+  if (!income || !expense) return null;
+  return (
+    <span className="net-line small" title="Indtægterne minus udgifterne i opdelingen – det, der er tilbage">
+      Indtægter {kr2f(income)} − udgifter {kr2f(expense)} = <b>netto {kr2f(income - expense)} kr.</b>
+      {internal ? <span className="muted"> · {internal < 0 ? `${kr2f(-internal)} kr. til` : `${kr2f(internal)} kr. fra`} en post (intern)</span> : null}
+    </span>
+  );
+}
+
+/** Lønsedlen vist her i dialogen – tegnet lokalt med pdf.js. */
+function PdfPreview({ source }: { source: File | Attachment }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const blob = source instanceof Blob ? source : await attachmentBlob(source);
+        if (alive && ref.current) await renderPdf(blob, ref.current, Math.min(ref.current.clientWidth || 640, 820));
+      } catch (e) { if (alive) setError((e as Error).message); }
+    })();
+    return () => { alive = false; };
+  }, [source]);
+  return (
+    <div className="pdf-preview">
+      {error ? <div className="small" style={{ color: 'var(--critical)' }}>Lønsedlen kunne ikke vises: {error}</div> : <div ref={ref} className="pdf-pages"><span className="small muted">Henter lønsedlen …</span></div>}
     </div>
   );
 }

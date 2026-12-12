@@ -170,8 +170,8 @@ export const DANLON: Row[] = [
 
 /** Dataløn, 14-dages lønnet (dataloen.dk "14dageslonnede.pdf", januar 2024): timeløn, personaletræk, fri telefon, feriepenge til FerieKonto. */
 export const DATALON_14: Row[] = [
-  [[420, 'VISMA | DataLøn']],
-  [[60, 'Lars Lønsen'], [380, 'Visma DataLøn']],
+  // (Logoet er et billede, og arbejdsgiveren hedder noget andet end DataLøn.)
+  [[60, 'Lars Lønsen'], [380, 'Bageriet ApS']],
   [[60, 'Lønkonto'], [140, 'XXXX XXXXXXXXXX'], [420, 'Lønseddel']],
   [[60, 'LØNPERIODE'], [230, 'UDBETALINGSDATO'], [430, 'TIL UDBETALING']],
   [[60, 'Uge 03-04 2024'], [230, '31.01.2024'], [430, '2.768,68 kr.']],
@@ -202,7 +202,7 @@ export const DATALON_14: Row[] = [
 
 /** Dataløn, nyeste udgave (dataloen.dk "Sådan læser du din lønseddel", november 2025): "Fradrag efter skat" som træk. */
 export const DATALON_2025: Row[] = [
-  [[420, 'DataLøn by VISMA']],
+  // (Logoet "DataLøn by VISMA" er et billede – ingen tekst.)
   [[60, 'Medarbejder nr.'], [140, '0001']],
   [[60, 'Lønkonto'], [420, 'Lønseddel']],
   [[60, 'LØNPERIODE'], [230, 'UDBETALINGSDATO'], [430, 'TIL UDBETALING']],
@@ -234,7 +234,7 @@ export const DATALON_2025: Row[] = [
 
 /** Dataløn på engelsk (dataloen.dk "How to read your payslip", november 2025). */
 export const DATALON_EN: Row[] = [
-  [[420, 'DataLøn by VISMA']],
+  // (Logoet "DataLøn by VISMA" er et billede – ingen tekst.)
   [[60, 'Employee No.'], [140, '0001']],
   [[60, 'Account'], [420, 'Payslip']],
   [[60, 'SALARY PERIOD'], [230, 'PAYOUT DATE'], [430, 'TO BE PAID']],

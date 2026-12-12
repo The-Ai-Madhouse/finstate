@@ -1212,3 +1212,9 @@ li.bud-row { cursor: default; }
 .slip-match { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); cursor: pointer; flex-wrap: wrap; }
 .slip-match.on { border-color: var(--accent); background: var(--accent-soft); }
 .slip-match .grow { flex: 1; min-width: 160px; }
+
+/* Opdel: netto og lønsedlen vist i dialogen */
+.net-line { color: var(--ink-2); }
+.pdf-preview { margin-bottom: 12px; max-height: 460px; overflow: auto; border-radius: 16px; border: 1px solid var(--line); background: var(--surface-2); padding: 10px; }
+.pdf-pages { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.pdf-page { border-radius: 8px; box-shadow: 0 1px 4px rgba(19, 48, 31, 0.15); max-width: 100%; }
