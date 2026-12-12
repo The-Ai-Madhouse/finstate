@@ -264,3 +264,25 @@ export const DATALON_EN: Row[] = [
   [[290, 'A-tax, total'], [470, '83.791,00']],
   [[260, 'Document number 1'], [470, 'Page 1 of 1']],
 ];
+
+/**
+ * Shine Salary med "Lønsaldi" nederst (kolonnerne Periode og Samlet) – og uden en "Udbetalt"-linje i selve tabellen.
+ * Bygget efter brugerens beskrivelse af en nyere Shine Salary-lønseddel (samme tal som eksemplet ovenfor).
+ */
+export const SHINE_SALARY_SALDI: Row[] = [
+  [[40, 'Shine Salary'], [440, 'Lønseddel']],
+  [[40, 'Løn for perioden 01-02-2020 - 29-02-2020']],
+  [[40, 'Beskrivelse'], [340, 'Sats'], [420, 'Enheder'], [500, 'Beløb']],
+  [[40, 'Grundløn'], [500, '25.000,00']],
+  [[40, 'Medarbejderbetalt pension (Velliv)'], [340, '5,00 %'], [420, '25.000,00'], [500, '-1.250,00']],
+  [[40, 'ATP medarbejderbidrag'], [340, '33,33 %'], [420, '284,00'], [500, '-94,65']],
+  [[40, 'AM bidrag'], [340, '8,00 %'], [420, '23.897,02'], [500, '-1.911,00']],
+  [[40, 'A-skat'], [340, '40,00 %'], [420, '16.486,02'], [500, '-6.594,00']],
+  [[40, 'Egenbetaling Frokostordning'], [340, '1,00'], [420, '400,00'], [500, '-400,00']],
+  [[40, 'Dispositionsdato 28-02-2020']],
+  [[40, 'Lønsaldi'], [300, 'Periode'], [400, 'Samlet'], [460, 'Pension'], [520, 'Periode'], [560, 'Samlet']],
+  [[40, 'Bruttoløn'], [290, '25.000,00'], [390, '50.000,00'], [460, 'Egen'], [510, '1.250,00'], [550, '2.500,00']],
+  [[40, 'AM-bidrag'], [295, '1.911,00'], [395, '3.822,00'], [460, 'Firma'], [510, '2.500,00'], [550, '5.000,00']],
+  [[40, 'A-skat'], [295, '6.594,00'], [390, '13.188,00']],
+  [[40, 'Udbetalt'], [290, '14.750,35'], [390, '29.500,70']],
+];

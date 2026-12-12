@@ -14,17 +14,50 @@ export interface TextItem { str: string; transform: number[]; width?: number }
 
 /** Tekstelementer → linjer (samme højde = samme linje), læst fra venstre mod højre, oppefra og ned. */
 export function linesFromItems(items: TextItem[]): string[] {
-  const rows: { y: number; parts: { x: number; s: string }[] }[] = [];
+  const rows: { y: number; parts: { x: number; c: number; s: string }[] }[] = [];
   for (const it of items) {
     const s = it.str.replace(/\s+/g, ' ').trim();
     if (!s) continue;
     const x = it.transform[4], y = it.transform[5];
+    const part = { x, c: x + (it.width ?? 0) / 2, s };
     const row = rows.find((r) => Math.abs(r.y - y) <= 2.5);
-    if (row) row.parts.push({ x, s });
-    else rows.push({ y, parts: [{ x, s }] });
+    if (row) row.parts.push(part);
+    else rows.push({ y, parts: [part] });
   }
   rows.sort((a, b) => b.y - a.y);
-  return rows.map((r) => r.parts.sort((a, b) => a.x - b.x).map((p) => p.s).join('  '));
+  for (const r of rows) r.parts.sort((a, b) => a.x - b.x);
+  dropTotalColumns(rows);
+  return rows.map((r) => r.parts.map((p) => p.s).join('  ')).filter(Boolean);
+}
+
+const PERIOD_HEAD = /^(periode|perioden|i perioden|denne periode|period)$/i;
+const TOTAL_HEAD = /^(samlet|samlede|år til dato|ferieår til dato|i år|akkumuleret|year to date|total i år)$/i;
+const IS_AMOUNT = /^-?\d{1,3}(?:\.\d{3})*,\d{2}$/;
+
+/**
+ * Saldi nederst på lønsedlen (fx Shine Salarys "Lønsaldi" med kolonnerne "Periode" og "Samlet", Danløns "Perioden / År til
+ * dato"): beløbene under "Samlet"/"År til dato" er årets totaler – ikke denne løn. De fjernes, så de aldrig kan forveksles
+ * med periodens beløb (fx det udbetalte). Gælder rækkerne under overskriften, indtil der kommer en ny overskrift.
+ */
+function dropTotalColumns(rows: { parts: { c: number; s: string }[] }[]) {
+  let periodC: number[] = [], totalC: number[] = [];
+  for (const r of rows) {
+    const heads = r.parts.filter((p) => PERIOD_HEAD.test(p.s) || TOTAL_HEAD.test(p.s));
+    if (heads.length && !r.parts.some((p) => IS_AMOUNT.test(p.s))) {
+      const t = heads.filter((p) => TOTAL_HEAD.test(p.s)).map((p) => p.c);
+      // En overskriftsrække med en periode- og en totalkolonne: herfra gælder kolonnerne.
+      if (t.length && heads.some((p) => PERIOD_HEAD.test(p.s))) { periodC = heads.filter((p) => PERIOD_HEAD.test(p.s)).map((p) => p.c); totalC = t; }
+      continue;
+    }
+    // En ny tabel (fx "Beskrivelse  Sats  Beløb") afslutter saldi-kolonnerne.
+    if (/^(beskrivelse|tekst|description)$/i.test(r.parts[0]?.s ?? '')) { periodC = []; totalC = []; continue; }
+    if (!totalC.length) continue;
+    r.parts = r.parts.filter((p) => {
+      if (!IS_AMOUNT.test(p.s)) return true;
+      const dT = Math.min(...totalC.map((c) => Math.abs(c - p.c))), dP = Math.min(...periodC.map((c) => Math.abs(c - p.c)));
+      return dP <= dT;
+    });
+  }
 }
 
 export interface PayslipLine { label: string; amount: number }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { linesFromItems, parsePayslip, type TextItem } from './payslip';
-import { DANLON, DATALON, DATALON_14, DATALON_2025, DATALON_EN, FAGFORENING, SHINE_SALARY, toPdf, type Row } from './testdata/payslips';
+import { DANLON, DATALON, DATALON_14, DATALON_2025, DATALON_EN, FAGFORENING, SHINE_SALARY, SHINE_SALARY_SALDI, toPdf, type Row } from './testdata/payslips';
 
 /** Som i appen: PDF → pdf.js → linjer → aflæsning. */
 async function readPdf(rows: Row[]) {
@@ -25,6 +25,15 @@ describe('lønseddel: aflæses lokalt fra PDF', () => {
     expect(p).toMatchObject({
       provider: 'Shine Salary', net: 14_750_35, aSkat: 6_594_00, amBidrag: 1_911_00, atp: 94_65, pensionOwn: 1_250_00,
       pensionEmployer: 2_500_00, other: [{ label: 'Egenbetaling Frokostordning', amount: 400_00 }], gross: 25_000_00, statedGross: 25_000_00,
+      periodFrom: '2020-02-01', periodTo: '2020-02-29', payDate: '2020-02-28', missing: [],
+    });
+  });
+
+  it('Shine Salary med "Lønsaldi" (Periode | Samlet) – det udbetalte er periodens beløb, aldrig "Samlet"', async () => {
+    const p = await readPdf(SHINE_SALARY_SALDI);
+    expect(p).toMatchObject({
+      provider: 'Shine Salary', net: 14_750_35, aSkat: 6_594_00, amBidrag: 1_911_00, atp: 94_65, pensionOwn: 1_250_00,
+      other: [{ label: 'Egenbetaling Frokostordning', amount: 400_00 }], gross: 25_000_00, statedGross: 25_000_00,
       periodFrom: '2020-02-01', periodTo: '2020-02-29', payDate: '2020-02-28', missing: [],
     });
   });
