@@ -1234,3 +1234,20 @@ li.bud-row { cursor: default; }
   .drawer-grid { grid-template-columns: minmax(0, 1fr); }
   .drawer-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Kurser på aktier og fonde */
+.prices-table td { vertical-align: top; }
+.prices-name { font-weight: 650; color: var(--ink); }
+.prices-detail > td { background: var(--surface-2); border-radius: 12px; padding: 12px; }
+.prices-date { min-width: 72px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.prices-add { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 16px; background: var(--surface-2); }
+.prices-results { display: flex; flex-direction: column; gap: 4px; }
+.prices-result { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; font: inherit; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; transition: border-color .15s, background .15s; }
+.prices-result:hover, .prices-result:focus-visible { border-color: var(--brand); background: var(--mint); }
+.prices-result:hover .small, .prices-result:hover .prices-name { color: var(--pastel-ink); }
+.prices-table td:first-child { min-width: 150px; }
+@media (max-width: 720px) {
+  .prices-table .prices-kurs { display: none; }
+  .prices-table td:first-child { min-width: 0; }
+  .prices-table { table-layout: auto; width: 100%; }
+}

@@ -122,6 +122,7 @@ export function withValuation(d: AppData, acc: Pick<Account, 'id' | 'side'>, dat
   const ex = d.valuations.find((v) => v.accountId === acc.id && v.date === date);
   if (shown === undefined) return { ...d, valuations: d.valuations.filter((v) => v !== ex) };
   const value = acc.side === 'liability' ? -Math.abs(shown) : shown;
-  if (ex) return { ...d, valuations: d.valuations.map((v) => (v === ex ? { ...v, value } : v)) };
+  // En værdi, du selv retter, er ikke længere beregnet ud fra kurser.
+  if (ex) return { ...d, valuations: d.valuations.map((v) => (v === ex ? { ...v, value, auto: undefined } : v)) };
   return { ...d, valuations: [...d.valuations, { id: uid('val'), accountId: acc.id, date, value, adjustments: [] }] };
 }

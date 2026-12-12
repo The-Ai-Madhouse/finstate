@@ -17,6 +17,7 @@ import { importFiles, removeImport, setImportRange, type ImportFile } from '../.
 import { dateDa } from '../../domain/format';
 import { AccountSelect, Empty, Money, SearchCombo, InfoBox } from '../components/common';
 import { BankCard } from '../components/BankConnect';
+import { PricesCard } from '../components/PricesCard';
 
 interface Pending {
   key: string;
@@ -121,6 +122,7 @@ function ImportInner() {
       <h1>Importér bankdata</h1>
       <CoverageCard />
       <BankCard />
+      <PricesCard />
       <InfoBox label="Sådan henter du filen">
         Eksportér transaktioner som CSV fra netbanken for hver konto (typisk under kontoen → Eksportér). Filen læses kun her i browseren.
         Det er sikkert at importere overlappende perioder – transaktioner, der allerede findes, springes over.

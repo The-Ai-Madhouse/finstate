@@ -22,6 +22,7 @@ import type { Plugin } from 'vite';
 import { Auth, AuthError, SESSION_DAYS } from './auth.ts';
 import { newDataKey, open, otpauthUri, seal } from './crypto.ts';
 import { BankError, EnableBanking, parseKey, toBankTxs, type BankConfig } from './bank.ts';
+import { PriceError, fetchHistory, searchSecurities } from './prices.ts';
 import { APP_COOKIE, AppLock } from './applock.ts';
 
 const MAX_BODY = 200 * 1024 * 1024;
@@ -358,6 +359,21 @@ export function handler(root: string, opts: HandlerOptions = {}) {
           return res.end(Buffer.from(data, 'base64'));
         }
         if (req.method === 'DELETE') { await rm(f, { force: true }); return send(res, 200, { ok: true }); }
+      }
+
+      // ---------------- Kurser på aktier og fonde: serveren henter dem (kun papirets navn sendes ud) – browseren gemmer dem i dine data
+      if (url.pathname.startsWith('/api/prices')) {
+        try {
+          if (url.pathname === '/api/prices/search' && req.method === 'GET') return send(res, 200, { results: await searchSecurities(url.searchParams.get('q') ?? '') });
+          if (url.pathname === '/api/prices/history' && req.method === 'POST') {
+            const b = await json<{ symbol?: string; from?: string }>();
+            return send(res, 200, await fetchHistory(String(b.symbol ?? ''), String(b.from ?? '')));
+          }
+          return send(res, 404, { error: 'Ukendt' });
+        } catch (e) {
+          if (e instanceof PriceError) return send(res, e.status, { error: e.message });
+          throw e;
+        }
       }
 
       // ---------------- Automatisk bankimport (Enable Banking) – nøglen ligger krypteret i bank.json og sendes aldrig til browseren

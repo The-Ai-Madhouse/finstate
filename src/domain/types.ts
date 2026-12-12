@@ -172,6 +172,31 @@ export interface Valuation {
   /** Specificerede dele af værdiændringen (fx renter, skat). Fortegn = effekt på egenkapital. */
   adjustments: { id: string; categoryId: string; amount: number; note?: string }[];
   note?: string;
+  /** Beregnet ud fra beholdning × kurs (se prices.ts) – erstattes, næste gang depotværdien opdateres. */
+  auto?: 'prices';
+}
+
+/** Hentede kurser for ét papir (aktie, ETF, investeringsforening). */
+export interface PriceSeries {
+  /** Kursleverandørens id, fx "NOVO-B.CO". */
+  symbol: string;
+  name: string;
+  /** Papirets egen valuta – kurserne herunder er omregnet til kroner. */
+  currency: string;
+  exchange?: string;
+  /** [dato, lukkekurs i øre pr. stk.], stigende efter dato. */
+  days: [string, number][];
+  fetchedAt: string;
+}
+
+/** Hvor mange stk. af et papir der ligger i et depot (en værdipost) – som ændringer over tid. */
+export interface Holding {
+  id: string;
+  symbol: string;
+  /** Værdiposten (depotet), papiret ligger i. */
+  accountId: string;
+  /** Køb (+) og salg (−) i stk.; brøkdele er tilladt (fx månedsopsparing i en forening). */
+  changes: { id: string; date: string; qty: number }[];
 }
 
 /** Manuelt tilgodehavende/gæld over for en person. */
@@ -324,6 +349,10 @@ export interface AppData {
   budget?: BudgetData;
   /** Opsparingsmål (kun planlægning – flytter ingen penge og påvirker ikke regnskabet). Mangler i ældre data. */
   goals?: Goal[];
+  /** Hentede kurser pr. papir (symbol → kurser). Mangler i ældre data. */
+  prices?: Record<string, PriceSeries>;
+  /** Beholdninger i depoter. Mangler i ældre data. */
+  holdings?: Holding[];
 }
 
 export type GoalKind = 'travel' | 'holiday' | 'buffer' | 'car' | 'home' | 'gift' | 'education' | 'other';

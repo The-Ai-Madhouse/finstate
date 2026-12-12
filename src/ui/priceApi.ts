@@ -1,0 +1,66 @@
+/**
+ * Kurser hentes af Finstate-serveren på din egen computer (server/prices.ts). I demoen findes ingen server –
+ * der svarer vi med fiktive papirer og kurser, så funktionen kan vises.
+ */
+import { DEMO } from '../demo';
+
+export interface Security { symbol: string; name: string; exchange?: string; type?: string }
+export interface History { symbol: string; name: string; currency: string; exchange?: string; days: [string, number][] }
+
+async function api<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j as { error?: string }).error ?? `HTTP ${r.status}`);
+  return j as T;
+}
+
+// ------------------------------------------------------------------ demo: fiktive papirer
+const DEMO_PAPERS: (Security & { base: number; drift: number; vol: number; currency: string })[] = [
+  { symbol: 'DEMO-GLOBAL', name: 'Demo Indeks Globale Aktier KL', exchange: 'København', type: 'Investeringsforening', base: 160, drift: 0.0004, vol: 0.008, currency: 'DKK' },
+  { symbol: 'DEMO-DK', name: 'Demo Danske Aktier KL', exchange: 'København', type: 'Investeringsforening', base: 95, drift: 0.0002, vol: 0.01, currency: 'DKK' },
+  { symbol: 'DEMO-PHARMA', name: 'Fiktiv Pharma A/S B', exchange: 'København', type: 'Aktie', base: 620, drift: 0.0001, vol: 0.018, currency: 'DKK' },
+  { symbol: 'DEMO-WORLD', name: 'Demo World UCITS ETF', exchange: 'Amsterdam', type: 'ETF', base: 85, drift: 0.0004, vol: 0.009, currency: 'EUR' },
+];
+
+function demoHistory(symbol: string, from: string): History {
+  const p = DEMO_PAPERS.find((x) => x.symbol === symbol);
+  if (!p) throw new Error('Papiret findes ikke hos kursleverandøren.');
+  // Deterministisk "tilfældig" gang fra 2020, så samme dag altid har samme kurs.
+  let seed = [...symbol].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32 - 0.5; };
+  const fx = p.currency === 'EUR' ? 7.46 : 1;
+  const days: [string, number][] = [];
+  const end = new Date().toISOString().slice(0, 10);
+  let v = p.base;
+  for (let t = Date.parse('2020-01-01'); ; t += 86_400_000) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (d > end) break;
+    if (new Date(t).getUTCDay() % 6 === 0) continue;
+    v *= 1 + p.drift + rnd() * p.vol * 2;
+    if (d >= from) days.push([d, Math.round(v * fx * 100)]);
+  }
+  return { symbol, name: p.name, currency: p.currency, exchange: p.exchange, days };
+}
+
+// ------------------------------------------------------------------
+
+/** Kan denne Finstate hente kurser? (Kræver serveren på din egen computer – eller demoen.) */
+export async function pricesAvailable(): Promise<boolean> {
+  if (DEMO) return true;
+  try { await api('/api/prices/search?q='); return true; } catch { return false; }
+}
+
+export async function searchPapers(q: string): Promise<Security[]> {
+  if (DEMO) {
+    const s = q.trim().toLowerCase();
+    const hit = DEMO_PAPERS.filter((p) => `${p.name} ${p.symbol}`.toLowerCase().includes(s));
+    // Demoen kender kun sine egne fiktive papirer – søger man på noget andet, vises de alle.
+    return (hit.length ? hit : DEMO_PAPERS).map(({ symbol, name, exchange, type }) => ({ symbol, name, exchange, type }));
+  }
+  return (await api<{ results: Security[] }>(`/api/prices/search?q=${encodeURIComponent(q)}`)).results;
+}
+
+export async function fetchPrices(symbol: string, from: string): Promise<History> {
+  if (DEMO) { await new Promise((r) => setTimeout(r, 250)); return demoHistory(symbol, from); }
+  return api<History>('/api/prices/history', { symbol, from });
+}

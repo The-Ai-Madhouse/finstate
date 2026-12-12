@@ -271,6 +271,7 @@ export function deleteAccount(accountId: string) {
       ...d,
       accounts: d.accounts.filter((a) => a.id !== accountId),
       valuations: d.valuations.filter((v) => v.accountId !== accountId),
+      holdings: d.holdings?.filter((h) => h.accountId !== accountId),
       openItems: d.openItems.filter((o) => o.accountId !== accountId),
       matches: (d.matches ?? []).filter((m) => m.accountId !== accountId),
       periods: d.periods.map((p) => (p.settle?.includes(accountId) ? { ...p, settle: p.settle.filter((id) => id !== accountId) } : p)),
