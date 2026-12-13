@@ -1051,11 +1051,31 @@ describe('indsigter måned for måned', () => {
     const rows = monthlyRows(d.categories, e.ledger, y25, '2026-11-10');
     expect(rows).toHaveLength(12);
     const s = e.statement(y25);
-    expect(rows.reduce((a, r) => a + r.income, 0)).toBe(s.incomeTotal);
-    expect(rows.reduce((a, r) => a + r.expense, 0)).toBe(s.expenseTotal);
+    // Månedernes resultat summerer til årets. (Indtægter og udgifter hver for sig kan afvige, fordi en "begge veje"-kategori
+    // som Renter & afkast står på den side, månedens beløb giver – i regnskabet efter hele årets.)
+    expect(rows.reduce((a, r) => a + r.net, 0)).toBe(s.result);
+    expect(rows.every((r) => r.income >= 0)).toBe(true);
     expect(rows[11].equity).toBe(s.equityClose);
     expect(topExpenseCategories(rows)[0]).toBe('ex-bolig');
     expect(monthsOf({ start: '2026-01-01', end: '2026-12-31' }, '2026-03-15')).toEqual(['2026-01', '2026-02', '2026-03']);
+  });
+});
+
+describe('negativt afkast i en måned', () => {
+  it('is an expense that month, not negative income', async () => {
+    const { monthlyRows } = await import('./monthly');
+    const d = demoData();
+    // Depotet falder 2.000 kr. i september (uden overførsler) og stiger igen i oktober.
+    const sep = demoData().valuations.find((v) => v.accountId === 'acc-depot' && v.date === '2025-06-30')!;
+    d.valuations.push({ id: 'v-sep', accountId: 'acc-depot', date: '2025-09-30', value: sep.value - 2000_00 + (d.txs.filter((t) => t.text === 'Overførsel til Aktiedepot' && t.date > '2025-06-30' && t.date <= '2025-09-30').length * 1500_00), adjustments: [] });
+    const e = buildEngine(d);
+    const rows = monthlyRows(d.categories, e.ledger, d.periods[0], '2026-11-10');
+    const septemberAfkast = e.ledger.postings.filter((x) => x.ref === 'cat:bo-renter-afkast' && x.date.startsWith('2025-09')).reduce((a, x) => a + x.amount, 0);
+    expect(septemberAfkast).toBeLessThan(0);
+    const sepRow = rows.find((r) => r.month === '2025-09')!;
+    expect(sepRow.income).toBeGreaterThanOrEqual(0);
+    expect(sepRow.byCategory.get('bo-renter-afkast')).toBe(-septemberAfkast);
+    expect(rows.find((r) => r.month === '2025-12')!.byCategory.get('bo-renter-afkast')).toBeUndefined();
   });
 });
 

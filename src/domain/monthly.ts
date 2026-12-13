@@ -49,14 +49,15 @@ export function monthlyRows(categories: Category[], ledger: Ledger, p: Pick<Peri
   const kindOf = new Map(categories.map((c) => [c.id, c.kind]));
   const rootOf = new Map<string, string>();
   const root = (id: string) => rootOf.get(id) ?? rootOf.set(id, ancestors(categories, id)[0]?.id ?? id).get(id)!;
-  // En "begge veje"-kategori står i regnskabet efter periodens nettobeløb – samme side her, så månederne summer til regnskabet.
+  // En "begge veje"-kategori (fx Renter & afkast) står på den side, dens nettobeløb giver – her for hver måned for sig:
+  // en måned med negativt afkast er en udgift, ikke en negativ indtægt.
   const bothNet = new Map<string, number>();
   for (const x of ledger.postings) {
     if (x.date < p.start || x.date > p.end || !x.ref.startsWith('cat:')) continue;
     const id = x.ref.slice(4);
     if (kindOf.get(id) !== 'both') continue;
-    const r0 = root(id);
-    bothNet.set(r0, (bothNet.get(r0) ?? 0) + x.amount);
+    const k = `${x.date.slice(0, 7)}|${root(id)}`;
+    bothNet.set(k, (bothNet.get(k) ?? 0) + x.amount);
   }
   for (const x of ledger.postings) {
     if (x.date < p.start || x.date > p.end) continue;
@@ -69,7 +70,7 @@ export function monthlyRows(categories: Category[], ledger: Ledger, p: Pick<Peri
     else if (x.ref === 'uncat:expense') kind = 'expense';
     else continue;
     // En refusion trækker fra udgiften (og omvendt).
-    const isIncome = kind === 'income' || (kind === 'both' && (bothNet.get(root(catId!)) ?? 0) >= 0);
+    const isIncome = kind === 'income' || (kind === 'both' && (bothNet.get(`${x.date.slice(0, 7)}|${root(catId!)}`) ?? 0) >= 0);
     if (isIncome) r.income += x.amount;
     else {
       r.expense -= x.amount;
