@@ -30,11 +30,13 @@ export function nextFetchFrom(d: AppData, accountId: string, fallback: string): 
 }
 
 /** Læg de nye transaktioner ind (dem, der allerede findes, springes over) og notér hentningen som en import. */
-export function addBankTxs(d: AppData, accountId: string, list: BankTx[], label: string, now = new Date().toISOString()): { data: AppData; added: number; skipped: number } {
+export function addBankTxs(d: AppData, accountId: string, list: BankTx[], label: string, now = new Date().toISOString(), range?: { from: string; to: string }): { data: AppData; added: number; skipped: number } {
   const txs = bankTxsToTxs(accountId, list, now);
   const have = new Set(d.txs.map((t) => t.id));
   const fresh = txs.filter((t) => !have.has(t.id));
-  if (!txs.length) return { data: d, added: 0, skipped: 0 };
-  const rec: ImportRecord = { id: uid('imp'), fileName: label, accountId, importedAt: now, txIds: txs.map((t) => t.id), from: txs[0].date, to: txs[txs.length - 1].date };
+  // Uden transaktioner og uden kendt periode er der intet at notere. Med en periode noteres den: banken har bekræftet,
+  // at der intet var (så tæller perioden som dækket).
+  if (!txs.length && !range) return { data: d, added: 0, skipped: 0 };
+  const rec: ImportRecord = { id: uid('imp'), fileName: label, accountId, importedAt: now, txIds: txs.map((t) => t.id), from: range?.from ?? txs[0].date, to: range?.to ?? txs[txs.length - 1].date };
   return { data: { ...d, txs: [...d.txs, ...fresh], imports: [...(d.imports ?? []), rec] }, added: fresh.length, skipped: txs.length - fresh.length };
 }

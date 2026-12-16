@@ -37,6 +37,9 @@ export function ImportView() {
 }
 
 /** Dækker de importerede data det aktuelle financial statement – konto for konto? */
+/** "1. maj – 1. jul 2024" (og flere huller adskilt af komma). */
+const gapText = (gaps: [string, string][]) => gaps.map(([f, t]) => (f === t ? dateDa(f) : `${dateDa(f).replace(/ \d{4}$/, f.slice(0, 4) === t.slice(0, 4) ? '' : ` ${f.slice(0, 4)}`)} – ${dateDa(t)}`)).join(', ');
+
 function CoverageCard() {
   const data = useStore((s) => s.data);
   const period = usePeriod()!;
@@ -57,12 +60,13 @@ function CoverageCard() {
       <h2>Data til {period.name}</h2>
       <InfoBox>
         Til dette financial statement skal hver bankkonto have data fra {dateDa(period.start)} til {dateDa(period.end)} (gerne lidt før og efter).
+        Kun data inden for {period.name} vises her – og huller på over en måned uden transaktioner regnes som manglende data.
       </InfoBox>
       {!cov.length ? (
         <Empty>Ingen bankkonti endnu – træk din første CSV-fil herind nedenfor, så oprettes kontoen.</Empty>
       ) : (
         <table>
-          <thead><tr><th>Konto</th><th>Data fra</th><th>Data til</th><th>Dækker perioden</th></tr></thead>
+          <thead><tr><th>Konto</th><th>Data i {period.name} fra</th><th>til</th><th>Dækker perioden</th></tr></thead>
           <tbody>
             {cov.map((c) => (
               <tr key={c.accountId} data-focus={`import:cover:${c.accountId}`}>
@@ -73,12 +77,12 @@ function CoverageCard() {
                   {c.coversStart && c.coversEnd ? <span className="chip user">✓ Ja</span>
                     : c.accepted ? (
                       <span className="row" style={{ gap: 6 }}>
-                        <span className="chip" title="Du har markeret, at det er i orden">✓ OK ({!c.first ? 'ingen data' : !c.coversStart ? `fra ${c.first}` : `til ${c.last}`})</span>
+                        <span className="chip" title="Du har markeret, at det er i orden">✓ OK ({!c.first ? 'ingen data' : `mangler ${gapText(c.gaps)}`})</span>
                         <button className="btn sm ghost" onClick={() => setAccepted(c.accountId, false)}>Fortryd</button>
                       </span>
                     ) : (
                       <span className="row" style={{ gap: 6 }}>
-                        <span className="chip review">{!c.first ? 'Ingen data' : !c.coversStart ? `Mangler data før ${c.first}` : `Mangler data efter ${c.last}`}</span>
+                        <span className="chip review">{!c.first ? `Ingen data i ${period.name}` : `Mangler ${gapText(c.gaps)}`}</span>
                         <button className="btn sm ghost" data-focus-input title="Fx hvis kontoen er lukket eller ikke har haft bevægelser – advarslen forsvinder for denne periode" onClick={() => setAccepted(c.accountId, true)}>Det er i orden</button>
                       </span>
                     )}

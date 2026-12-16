@@ -56,6 +56,8 @@ export interface Account {
   bankLink?: string;
   /** Automatisk bankimport: sidste gang, der blev hentet (eller forsøgt) til kontoen. */
   bankFetch?: FetchStatus;
+  /** De seneste hentninger med deres periode – så "sidst hentet" kan vises pr. financial statement. */
+  bankFetches?: FetchStatus[];
   /** Manuel åbningssaldo for bankkonti (ellers udledes den af første transaktions saldo). */
   openingBalance?: number;
   archived?: boolean;
@@ -324,6 +326,9 @@ export interface FetchStatus {
   /** Antal nye (transaktioner/kurser). */
   added?: number;
   error?: string;
+  /** Den periode, der blev hentet (fra–til). */
+  from?: string;
+  to?: string;
 }
 
 /** Dagligt budget: hvor ofte et abonnement eller en fast udgift trækkes. */

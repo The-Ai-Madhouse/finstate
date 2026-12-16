@@ -1,3 +1,4 @@
+import { coverageIn } from './coverage';
 import { coveredRange } from './imports';
 import { isSettled, settleState } from './settle';
 import { compareFor, elapsedEnd, inProgress, yearPeriod } from './periods';
@@ -209,6 +210,8 @@ export interface Coverage {
   coversEnd: boolean;
   /** Brugeren har accepteret, at data ikke dækker hele perioden – ingen advarsel. */
   accepted: boolean;
+  /** Huller i data inden for perioden (fra–til). */
+  gaps: [string, string][];
 }
 
 /** Dækker de importerede bankdata perioden – for hver bankkonto? */
@@ -218,15 +221,17 @@ export function importCoverage(data: AppData, p: Period, today = new Date().toIS
     // Samme konti som periodens kontroller: periodens liste – ellers alle ikke-arkiverede.
     .filter((a) => a.kind === 'bank' && (p.accountIds ? p.accountIds.includes(a.id) : !a.archived))
     .map((a) => {
-      const { first, last } = coveredRange(data, a.id);
+      // Kun data inden for perioden tæller (et 2024-regnskab skal ikke se 2026-data – og omvendt).
+      const c = coverageIn(data, a.id, p, today);
       return {
         accountId: a.id,
         name: a.name,
-        first,
-        last,
-        coversStart: !!first && !!last && first <= addDays(p.start, 14) && last >= addDays(p.start, -1),
-        coversEnd: !!last && last >= addDays(effectiveEnd, -14),
+        first: c.first,
+        last: c.last,
+        coversStart: !!c.first && !c.gaps.some(([f]) => f === p.start),
+        coversEnd: !!c.last && !c.gaps.some(([, t]) => t === effectiveEnd),
         accepted: !!p.coverageOk?.includes(a.id),
+        gaps: c.gaps,
       };
     });
 }

@@ -76,7 +76,7 @@ function buildSteps(e: Engine, period: Period | undefined, update: ReturnType<ty
       status: !period ? 'waiting' : coverage.length && !uncovered.length ? 'done' : 'todo',
       detail: !period ? undefined : !coverage.length
         ? 'Ingen bankkonti endnu – de oprettes, når du importerer din første fil.'
-        : uncovered.length ? `Mangler data: ${uncovered.map((c) => `${c.name} (${!c.first ? 'ingen data' : !c.coversStart ? `fra ${c.first}` : `til ${c.last}`})`).join(', ')}` : undefined,
+        : uncovered.length ? `Mangler data: ${uncovered.map((c) => `${c.name} (${!c.first ? 'ingen data' : c.gaps.map(([f, t]) => `${f} – ${t}`).join(', ')})`).join(', ')}` : undefined,
     },
     {
       id: 'ledger',

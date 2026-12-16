@@ -3,7 +3,8 @@
  * Nøglen og forbindelserne ligger krypteret i datamappen på serveren (din egen computer) – browseren ser aldrig nøglen.
  */
 import { useEffect, useState } from 'react';
-import { addBankTxs, nextFetchFrom, type BankTx } from '../../domain/bankImport';
+import { addBankTxs, type BankTx } from '../../domain/bankImport';
+import { autoRange, lastFetchIn } from '../../domain/coverage';
 import { slug } from '../../domain/defaults';
 import { withAccountInPeriods } from '../../domain/accountTypes';
 import { dateDa, dateTimeDa } from '../../domain/format';
@@ -163,20 +164,16 @@ function BankConnected({ st, busy, run, setSt, setMsg }: { st: BankStatus; busy:
   const linkedAll = st.connections.filter((c) => !c.validUntil || c.validUntil >= now).flatMap((c) => c.accounts
     .map((a) => ({ a, bank: c.aspsp.name, acc: data.accounts.find((x) => x.bankLink === linkKey(a)) }))
     .filter((x): x is { a: BankAccountInfo; bank: string; acc: Account } => !!x.acc));
-  const lastAll = linkedAll.map((x) => x.acc.bankFetch?.at).filter(Boolean).sort().pop();
-  const [allTo, setAllTo] = useState<string>();
-  const allToValue = allTo ?? (period && period.end < today() ? period.end : today());
-  const fromOf = (id: string) => nextFetchFrom(useStore.getState().data, id, period?.start ?? `${new Date().getFullYear()}-01-01`);
-  const allFrom = linkedAll.map((x) => fromOf(x.acc.id)).sort()[0];
-  const allWarn = allFrom ? outsidePeriod(allFrom, allToValue, period) : undefined;
+  const scope = period ?? { start: `${new Date().getFullYear()}-01-01`, end: `${new Date().getFullYear()}-12-31`, name: String(new Date().getFullYear()) };
+  const lastIn = linkedAll.map((x) => lastFetchIn(x.acc, scope)?.at).filter(Boolean).sort().pop();
+  const missing = linkedAll.filter((x) => !autoRange(data, x.acc.id, scope).complete).length;
+  // Automatisk for hver konto: det, der mangler i det åbne financial statement.
   const fetchAll = () => run(async () => {
-    if (allWarn && !confirm(`${allWarn}\n\nHent alligevel?`)) return;
     const lines: string[] = [];
     let added = 0, failed = 0;
     for (const x of linkedAll) {
-      const from = fromOf(x.acc.id);
-      if (from > allToValue) { lines.push(`${x.acc.name}: allerede hentet til ${dateDa(allToValue)}.`); continue; }
-      const r = await fetchToAccount(x.a, x.bank, x.acc.id, from, allToValue);
+      const r0 = autoRange(useStore.getState().data, x.acc.id, scope);
+      const r = await fetchToAccount(x.a, x.bank, x.acc.id, r0.from, r0.to);
       lines.push(r.text); added += r.added; if (!r.ok) failed++;
     }
     setMsg({ level: failed ? 'error' : 'info', text: `${lines.join(' ')}${added ? ' Næste trin: Kategorisér.' : ''}` });
@@ -196,10 +193,8 @@ function BankConnected({ st, busy, run, setSt, setMsg }: { st: BankStatus; busy:
       {!st.connections.length && <div className="small ink2">Opsætningen virker. Forbind nu din bank – du logger ind med MitID hos banken selv, og Finstate får kun lov til at læse.</div>}
       {linkedAll.length > 1 && (
         <div className="bank-all">
-          <button className="btn primary" disabled={busy} onClick={() => void fetchAll()}>⇣ Hent fra alle {linkedAll.length} konti</button>
-          <label className="small muted">til <input type="date" className="sm" value={allToValue} max={today()} onChange={(e) => setAllTo(e.target.value)} aria-label="Hent alle konti til" /></label>
-          <span className="small muted">Hver konto hentes fra dagen efter dens seneste transaktion.{lastAll ? <> Sidst hentet {dateTimeDa(lastAll)}.</> : ''}</span>
-          {allWarn && <span className="bank-warn small">⚠ {allWarn}</span>}
+          <button className="btn primary" disabled={busy} onClick={() => void fetchAll()}>⇣ Hent {scope.name} for alle {linkedAll.length} konti</button>
+          <span className="small muted">Automatisk: det, der mangler i {scope.name} ({missing ? `${missing} ${missing === 1 ? 'konto mangler' : 'konti mangler'} data` : 'alt er hentet – henter seneste uge igen'}).{lastIn ? <> Sidst hentet til {scope.name} {dateTimeDa(lastIn)}.</> : ''}</span>
         </div>
       )}
       {st.connections.map((c) => <Connection key={c.sessionId} c={c} busy={busy} run={run} setSt={setSt} setMsg={setMsg} />)}
@@ -291,20 +286,22 @@ async function fetchToAccount(a: BankAccountInfo, bank: string, accountId: strin
   const { update } = useStore.getState();
   const name = useStore.getState().data.accounts.find((x) => x.id === accountId)?.name ?? a.name ?? 'Konto';
   const label = a.name || a.iban || 'Konto';
-  const stamp = (st: FetchStatus) => update((d) => ({ ...d, accounts: d.accounts.map((x) => (x.id === accountId ? { ...x, bankFetch: st } : x)) }));
+  // Husk hentningen med dens periode – så "sidst hentet" kan vises pr. financial statement (højst 30 gemmes).
+  const range = { from, to: to && to < today() ? to : today() };
+  const stamp = (st: FetchStatus) => update((d) => ({ ...d, accounts: d.accounts.map((x) => (x.id === accountId ? { ...x, bankFetch: { ...st, ...range }, bankFetches: [{ ...st, ...range }, ...(x.bankFetches ?? [])].slice(0, 30) } : x)) }));
   try {
     const until = to && to < today() ? to : undefined;
     const r = await api<{ transactions: BankTx[] }>('/api/bank/transactions', { method: 'POST', body: { uid: a.uid, dateFrom: from, ...(until ? { dateTo: until } : {}) } });
     let res = { added: 0, skipped: 0 };
     const span = until ? `${dateDa(from)} – ${dateDa(until)}` : `fra ${dateDa(from)}`;
-    update((d) => { const x = addBankTxs(d, accountId, r.transactions, `${bank} · ${label} (bankimport ${dateDa(today())})`); res = x; return x.data; });
+    update((d) => { const x = addBankTxs(d, accountId, r.transactions, `${bank} · ${label} (bankimport ${dateDa(today())})`, new Date().toISOString(), range); res = x; return x.data; });
     stamp({ at: new Date().toISOString(), ok: true, added: res.added });
     return {
       ok: true, added: res.added,
       text: r.transactions.length && !res.added
         ? `${name}: intet nyt – de ${res.skipped} transaktioner ${span} er allerede hentet.`
         : r.transactions.length
-        ? `${name}: ${res.added} nye transaktioner ${span}${res.skipped ? ` (${res.skipped} fandtes allerede)` : ''}.`
+        ? `${name}: ${res.added} ${res.added === 1 ? 'ny transaktion' : 'nye transaktioner'} ${span}${res.skipped ? ` (${res.skipped} fandtes allerede)` : ''}.`
         : `${name}: ingen nye bogførte transaktioner ${span}.`,
     };
   } catch (e) {
@@ -314,10 +311,10 @@ async function fetchToAccount(a: BankAccountInfo, bank: string, accountId: strin
 }
 
 /** "Sidst hentet i dag kl. 08.31 · 4 nye" – eller at sidste forsøg fejlede. */
-function LastFetch({ st }: { st?: FetchStatus }) {
-  if (!st) return <span className="small muted">Ikke hentet endnu</span>;
+function LastFetch({ st, period }: { st?: FetchStatus; period?: Pick<Period, 'name'> }) {
+  if (!st) return <span className="small muted">Ikke hentet {period ? `til ${period.name}` : ''} endnu</span>;
   return st.ok
-    ? <span className="small muted" title={new Date(st.at).toLocaleString('da-DK')}>Sidst hentet {dateTimeDa(st.at)}{st.added !== undefined ? ` · ${st.added} nye` : ''}</span>
+    ? <span className="small muted" title={`${new Date(st.at).toLocaleString('da-DK')}${st.from && st.to ? ` · hentede ${dateDa(st.from)} – ${dateDa(st.to)}` : ''}`}>{period ? `${period.name}: sidst` : 'Sidst'} hentet {dateTimeDa(st.at)}{st.added !== undefined ? ` · ${st.added} ${st.added === 1 ? 'ny' : 'nye'}` : ''}</span>
     : <span className="small neg" title={st.error}>Sidste forsøg {dateTimeDa(st.at)} fejlede{st.error ? `: ${st.error}` : ''}</span>;
 }
 
@@ -328,14 +325,15 @@ function AccountRow({ a, bank, disabled, run, setMsg }: { a: BankAccountInfo; ba
   const key = linkKey(a);
   const linked = data.accounts.find((x) => x.bankLink === key);
   const label = a.name || a.iban || 'Konto';
+  // Automatisk (standard): fra der, hvor der mangler data i det åbne financial statement, til dets slut (eller i dag).
+  const [mode, setMode] = useState<'auto' | 'manual'>('auto');
   const [from, setFrom] = useState<string>();
   const [to, setTo] = useState<string>();
-  // Til: periodens slut (eller i dag, hvis perioden ikke er slut endnu).
-  const toValue = to ?? (period && period.end < today() ? period.end : today());
-  // Fra: dagen efter seneste transaktion – er kontoen allerede hentet længere frem, så fra periodens start (dubletter springes over).
-  const nextFrom = linked ? nextFetchFrom(data, linked.id, period?.start ?? `${new Date().getFullYear()}-01-01`) : '';
-  const fromValue = from ?? (period && nextFrom > toValue ? period.start : nextFrom);
-  const warn = linked && fromValue ? outsidePeriod(fromValue, toValue, period) : undefined;
+  const scope = period ?? { start: `${new Date().getFullYear()}-01-01`, end: `${new Date().getFullYear()}-12-31`, name: String(new Date().getFullYear()) };
+  const auto = linked ? autoRange(data, linked.id, scope) : undefined;
+  const fromValue = mode === 'auto' ? auto?.from ?? '' : from ?? auto?.from ?? '';
+  const toValue = mode === 'auto' ? auto?.to ?? today() : to ?? auto?.to ?? today();
+  const warn = linked && fromValue && mode === 'manual' ? outsidePeriod(fromValue, toValue, period) : undefined;
 
   const link = (accountId?: string) => update((d) => ({
     ...d,
@@ -349,7 +347,6 @@ function AccountRow({ a, bank, disabled, run, setMsg }: { a: BankAccountInfo; ba
     if (!linked) return;
     if (warn && !confirm(`${warn}\n\nHent alligevel?`)) return;
     const r = await fetchToAccount(a, bank, linked.id, fromValue, toValue);
-    setFrom(undefined); setTo(undefined);
     setMsg({ level: r.ok ? 'info' : 'error', text: r.added ? `${r.text} Næste trin: Kategorisér.` : r.text });
   });
 
@@ -365,11 +362,19 @@ function AccountRow({ a, bank, disabled, run, setMsg }: { a: BankAccountInfo; ba
       </div>
       <div className="bank-acc-fetch">
         {linked && <>
-          <label className="small muted">fra <input type="date" className="sm" value={fromValue} max={toValue} onChange={(e) => setFrom(e.target.value)} aria-label={`${label}: hent fra`} /></label>
-          <label className="small muted">til <input type="date" className="sm" value={toValue} min={fromValue} max={today()} onChange={(e) => setTo(e.target.value)} aria-label={`${label}: hent til`} /></label>
+          <div className="seg sm" role="radiogroup" aria-label={`${label}: periode`}>
+            <button role="radio" aria-checked={mode === 'auto'} className={mode === 'auto' ? 'on plain' : ''} onClick={() => setMode('auto')} title={`Hent det, der mangler i ${scope.name}`}>Automatisk</button>
+            <button role="radio" aria-checked={mode === 'manual'} className={mode === 'manual' ? 'on plain' : ''} onClick={() => setMode('manual')}>Vælg datoer</button>
+          </div>
+          {mode === 'auto' ? (
+            <span className="small muted bank-auto">{auto?.complete ? `${scope.name} er hentet – henter seneste uge igen` : `${dateDa(fromValue)} – ${dateDa(toValue)}`}</span>
+          ) : <>
+            <label className="small muted">fra <input type="date" className="sm" value={fromValue} max={toValue} onChange={(e) => setFrom(e.target.value)} aria-label={`${label}: hent fra`} /></label>
+            <label className="small muted">til <input type="date" className="sm" value={toValue} min={fromValue} max={today()} onChange={(e) => setTo(e.target.value)} aria-label={`${label}: hent til`} /></label>
+          </>}
           <button className="btn sm primary" disabled={disabled || !fromValue || fromValue > toValue} onClick={() => void fetchTxs()}>Hent transaktioner</button>
           {warn && <span className="bank-warn small">⚠ {warn}</span>}
-          <span className="bank-last"><LastFetch st={linked.bankFetch} /></span>
+          <span className="bank-last"><LastFetch st={lastFetchIn(linked, scope)} period={period} /></span>
         </>}
       </div>
     </div>

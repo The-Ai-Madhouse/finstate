@@ -1355,3 +1355,5 @@ li.bud-row { cursor: default; }
 .years-toast > div:first-child { flex: 1; min-width: 0; }
 .years-toast .btn { color: var(--pastel-ink); }
 @media (max-width: 640px) { .years-toast { flex-direction: column; align-items: stretch; bottom: 72px; } }
+.bank-auto { white-space: nowrap; }
+.seg.sm button { padding: 4px 10px; font-size: 12.5px; }
