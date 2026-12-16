@@ -155,3 +155,26 @@ export function categoryTrend(categories: Category[], ledger: Ledger, p: Pick<Pe
   // Delt op: underkategorier (og "direkte") uden bevægelser i perioden vises ikke. En valgt kategori vises altid.
   return { months, series: series.filter((s) => ids.includes(s.id) || s.values.some((v) => v !== 0)) };
 }
+
+/**
+ * Hovedbogen uden de fravalgte posters gevinst/tab (fx et depots afkast eller en bils værditab) – til månedsoversigterne.
+ * Kun resultatsiden fjernes: posternes saldi og dine overførsler til dem røres ikke (en overførsel er aldrig en udgift).
+ */
+export function withoutValuationResults(ledger: Ledger, valuations: { id: string; accountId: string }[], accountIds: ReadonlySet<string>): Ledger {
+  if (!accountIds.size) return ledger;
+  const drop = new Set(valuations.filter((v) => accountIds.has(v.accountId)).map((v) => v.id));
+  return { ...ledger, postings: ledger.postings.filter((x) => !(x.valuationId && drop.has(x.valuationId) && !isBalanceRef(x.ref) && x.ref !== 'opening')) };
+}
+
+/** Hvad hver værdipost har givet i resultatet i perioden (gevinst +, tab −) – kun poster med noget. */
+export function valuationResults(ledger: Ledger, valuations: { id: string; accountId: string }[], p: Pick<Period, 'start' | 'end'>): Map<string, number> {
+  const acc = new Map(valuations.map((v) => [v.id, v.accountId]));
+  const out = new Map<string, number>();
+  for (const x of ledger.postings) {
+    if (!x.valuationId || x.date < p.start || x.date > p.end || isBalanceRef(x.ref) || x.ref === 'opening') continue;
+    const a = acc.get(x.valuationId);
+    if (a) out.set(a, (out.get(a) ?? 0) + x.amount);
+  }
+  for (const [k, v] of out) if (!v) out.delete(k);
+  return out;
+}

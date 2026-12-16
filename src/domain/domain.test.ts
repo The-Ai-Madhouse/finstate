@@ -1079,6 +1079,27 @@ describe('negativt afkast i en måned', () => {
   });
 });
 
+describe('fravælg en posts gevinst/tab i månederne', () => {
+  it('drops only the result side – transfers to the post stay non-expenses and net worth is unchanged', async () => {
+    const { monthlyRows, valuationResults, withoutValuationResults } = await import('./monthly');
+    const d = demoData();
+    const e = buildEngine(d);
+    const p = d.periods[0];
+    const res = valuationResults(e.ledger, d.valuations, p);
+    expect(res.get('acc-depot')).toBeTruthy();
+    const all = monthlyRows(d.categories, e.ledger, p, '2026-11-10');
+    const ex = monthlyRows(d.categories, withoutValuationResults(e.ledger, d.valuations, new Set(['acc-depot'])), p, '2026-11-10');
+    const sum = (rs: typeof all, k: 'net' | 'expense') => rs.reduce((a, r) => a + r[k], 0);
+    expect(sum(ex, 'net')).toBe(sum(all, 'net') - res.get('acc-depot')!);
+    expect(ex.map((r) => r.equity)).toEqual(all.map((r) => r.equity));
+    // Overførslerne til depotet (1.500 kr. hver 3. måned) bliver ikke til udgifter: alle andre kategorier er uændrede.
+    const others = (rs: typeof all) => rs.map((r) => [...r.byCategory].filter(([k]) => k !== 'bo-renter-afkast').sort());
+    expect(others(ex)).toEqual(others(all));
+    // Billånets renter (samme kategori) er stadig med – kun depotet er fravalgt.
+    expect(valuationResults(withoutValuationResults(e.ledger, d.valuations, new Set(['acc-depot'])), d.valuations, p).get('acc-bil')).toBe(res.get('acc-bil'));
+  });
+});
+
 describe('versionsstyring: ændringer mellem to versioner', () => {
   it('finds recategorised transactions, renamed categories, new posts and changed values', async () => {
     const { diffData } = await import('./diff');

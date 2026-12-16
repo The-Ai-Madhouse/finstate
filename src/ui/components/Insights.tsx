@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { categoryPath } from '../../domain/categories';
 import { dateShort, kr } from '../../domain/format';
-import { balancesBefore, biggestExpense, categoryTrend, equityExcluding, monthlyRows, topExpenseCategories, type MonthRow } from '../../domain/monthly';
+import { balancesBefore, biggestExpense, categoryTrend, equityExcluding, monthlyRows, topExpenseCategories, valuationResults, withoutValuationResults, type MonthRow } from '../../domain/monthly';
 import type { BsRow } from '../../domain/ledger';
 import { tracksPrices } from '../../domain/prices';
 import { CategoryCombo } from './common';
@@ -165,6 +165,7 @@ const Tile = ({ label, value, sub }: { label: string; value: ReactNode; sub?: Re
 
 /** Nederst i regnskabet: periodens økonomi måned for måned. */
 const EXCL_KEY = 'finstate:ui:netWorthExclude';
+const RES_KEY = 'finstate:ui:resultExclude';
 const readExcl = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(EXCL_KEY) ?? '[]') as string[]); } catch { return new Set(); } };
 
 /** Vælg hvilke poster (aktiver og gæld), der tæller med i nettoformue-grafen. Huskes på tværs af perioder. */
@@ -192,7 +193,13 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
   const showTx = useStore((s) => s.showTx);
   const [asTable, setAsTable] = useState(false);
   const [detail, setDetail] = useState<string>();
-  const rows: MonthRow[] = useMemo(() => monthlyRows(e.data.categories, e.ledger, period), [e, period]);
+  // Poster med værdi (depot, bil, lån …) og deres gevinst/tab i perioden – kan fravælges i månedsoversigterne.
+  const valRes = useMemo(() => valuationResults(e.ledger, e.data.valuations, period), [e, period]);
+  const [resExcl, setResExclState] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(RES_KEY) ?? '[]') as string[]); } catch { return new Set(); } });
+  const setResExcl = (x: Set<string>) => { setResExclState(x); try { localStorage.setItem(RES_KEY, JSON.stringify([...x])); } catch { /* ingen adgang */ } };
+  const resActive = useMemo(() => new Set([...resExcl].filter((id) => valRes.has(id))), [resExcl, valRes]);
+  const ledger = useMemo(() => withoutValuationResults(e.ledger, e.data.valuations, resActive), [e, resActive]);
+  const rows: MonthRow[] = useMemo(() => monthlyRows(e.data.categories, ledger, period), [e, ledger, period]);
   const [exclude, setExcludeState] = useState(readExcl);
   const [pickOpen, setPickOpen] = useState(false);
   const setExclude = (x: Set<string>) => { setExcludeState(x); try { localStorage.setItem(EXCL_KEY, JSON.stringify([...x])); } catch { /* ingen adgang */ } };
@@ -218,17 +225,38 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
   const dearest = rows.reduce((a, b) => (b.expense > a.expense ? b : a));
   const cheapest = rows.reduce((a, b) => (b.expense < a.expense ? b : a));
   const big = biggestExpense(e.data.txs, period, (t) => !!e.resolved.get(t.id)?.lines.some((l) => l.type === 'expense'));
-  const savings = incomeTotal > 0 ? result / incomeTotal : undefined;
+  // Med fravalgte gevinster/tab regnes nøgletallene ud fra månederne (ellers ud fra regnskabet).
+  const incSum = resActive.size ? rows.reduce((a, r) => a + r.income, 0) : incomeTotal;
+  const expSum = resActive.size ? rows.reduce((a, r) => a + r.expense, 0) : expenseTotal;
+  const resSum = resActive.size ? incSum - expSum : result;
+  const savings = incSum > 0 ? resSum / incSum : undefined;
   const plusMonths = rows.filter((r) => r.net >= 0).length;
 
   return (
     <section className="fs-card viz-root">
       <h2 className="fs-title">Indsigter</h2>
-      {detail && <MonthDetail period={period} months={months} month={detail} onMonth={setDetail} onClose={() => setDetail(undefined)} />}
+      {detail && <MonthDetail period={period} ledger={ledger} months={months} month={detail} onMonth={setDetail} onClose={() => setDetail(undefined)} />}
       <p className="small muted viz-hint">Klik på en måned i graferne for at se, hvorfor den gik, som den gik.</p>
+      {valRes.size > 0 && (
+        <div className="res-pick">
+          <span className="small ink2">Gevinst og tab på værdier med i månederne:</span>
+          {[...valRes].map(([id, v]) => {
+            const acc = e.data.accounts.find((a) => a.id === id);
+            const on = !resActive.has(id);
+            return (
+              <button key={id} className={`post-chip${on ? ' on' : ''}`} aria-pressed={on}
+                title={`${acc?.name}: ${v >= 0 ? 'gevinst' : 'tab'} ${kr(Math.abs(v))} i perioden. ${on ? 'Klik for at se månederne uden.' : 'Fravalgt – klik for at tage med.'}`}
+                onClick={() => { const x = new Set(resExcl); if (x.has(id)) x.delete(id); else x.add(id); setResExcl(x); }}>
+                {on ? '✓ ' : ''}{acc?.name ?? id} <span className="res-v">{v >= 0 ? '+' : '−'}{krs(Math.abs(v))}</span>
+              </button>
+            );
+          })}
+          {resActive.size > 0 && <span className="small muted res-note">Månederne viser nu dine indtægter og udgifter uden {[...resActive].map((id) => e.data.accounts.find((a) => a.id === id)?.name).join(', ')}s gevinst/tab. Overførsler dertil er stadig ikke udgifter, og regnskabet er uændret.</span>}
+        </div>
+      )}
       <div className="viz-tiles">
         <Tile label="Opsparingsrate" value={savings === undefined ? '–' : `${Math.round(savings * 100)} %`} sub="af indtægterne blev til overskud" />
-        <Tile label="Forbrug pr. dag" value={kr(Math.round(expenseTotal / spentDays))} sub={`gennemsnit over ${spentDays} dage`} />
+        <Tile label="Forbrug pr. dag" value={kr(Math.round(expSum / spentDays))} sub={`gennemsnit over ${spentDays} dage`} />
         <Tile label="Dyreste måned" value={mLabel(dearest.month, true)} sub={`${kr(dearest.expense)} · billigst: ${mLabel(cheapest.month, false)} ${kr(cheapest.expense)}`} />
         <Tile label="Måneder med overskud" value={`${plusMonths} af ${rows.length}`} />
         {big && <Tile label="Største enkeltudgift" value={kr(-big.amount)} sub={<button className="linkish" onClick={() => showTx(big.id)}>{dateShort(big.date)} {big.text}</button>} />}

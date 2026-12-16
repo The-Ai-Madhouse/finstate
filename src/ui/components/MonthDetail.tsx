@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { dateShort, kr } from '../../domain/format';
 import { monthInsight, type CatMove, type TxLine } from '../../domain/monthInsight';
 import type { Period } from '../../domain/types';
+import type { Ledger } from '../../domain/ledger';
 import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
 
@@ -23,11 +24,14 @@ function why(c: CatMove): string {
  * Detaljer for en måned i indsigterne: resultatet sammenlignet med en gennemsnitsmåned, hvilke kategorier der hjalp
  * eller trak ned, de største udgifter og indtægter og engangsudgifter. Pilene skifter måned.
  */
-export function MonthDetail({ period, months, month, onMonth, onClose }: {
+export function MonthDetail({ period, months, month, onMonth, onClose, ledger }: {
   period: Period; months: string[]; month: string; onMonth: (m: string) => void; onClose: () => void;
+  /** Hovedbogen, månederne vises ud fra (fx uden et depots gevinst/tab). */
+  ledger?: Ledger;
 }) {
   const e = useEngine();
-  const m = useMemo(() => monthInsight(e.data.categories, e.ledger, e.txById, period, month), [e, period, month]);
+  const l = ledger ?? e.ledger;
+  const m = useMemo(() => monthInsight(e.data.categories, l, e.txById, period, month), [e, l, period, month]);
   const i = months.indexOf(month);
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -42,30 +46,43 @@ export function MonthDetail({ period, months, month, onMonth, onClose }: {
   const show = (t: TxLine) => { onClose(); useStore.getState().showTx(t.tx.id); };
   const diff = m.avg ? m.net - m.avg.net : 0;
   const main = [...m.helped, ...m.hurt].sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect))[0];
-  const maxExp = Math.max(1, ...m.expenses.map((c) => -c.month));
+  const avgDiff = (v: number, avg: number | undefined, goodWhenUp: boolean) => avg === undefined ? null
+    : <small className={(v - avg >= 0) === goodWhenUp ? 'pos' : 'neg'}>{sgn(v - avg)} mod normalt</small>;
 
-  const txList = (list: TxLine[], empty: string) => !list.length ? <p className="small muted">{empty}</p> : (
+  const txList = (list: TxLine[]) => (
     <ul className="md-tx">
       {list.map((l) => (
         <li key={l.tx.id}>
           <span className="small muted md-date">{dateShort(l.tx.date)}</span>
-          <span className="grow ellipsis" title={l.tx.text}>{l.tx.text}<span className="small muted"> · {l.category}</span></span>
+          <span className="grow ellipsis" title={`${l.tx.text} · ${l.category}`}>{l.tx.text}<span className="small muted"> · {l.category}</span></span>
           <b className={`num ${l.amount > 0 ? 'pos' : ''}`}>{sgn(l.amount)}</b>
-          <button className="btn sm ghost" onClick={() => show(l)} title="Åbn i Kategorisér">Vis →</button>
+          <button className="btn sm ghost md-show" onClick={() => show(l)} title="Åbn i Kategorisér" aria-label={`Vis ${l.tx.text}`}>→</button>
         </li>
       ))}
     </ul>
   );
-  const moveList = (list: CatMove[], tone: 'pos' | 'neg', empty: string) => !list.length ? <p className="small muted">{empty}</p> : (
-    <ul className="md-moves">
-      {list.map((c) => (
-        <li key={c.id}>
-          <span className="grow"><b>{c.label}</b><span className="small muted"> · {why(c)}</span></span>
-          <b className={`num ${tone}`}>{sgn(c.effect)}</b>
-        </li>
-      ))}
-    </ul>
-  );
+
+  /** Kategorier som barer – samme opbygning for indtægter (grøn) og udgifter (rød). */
+  const catBars = (list: CatMove[], kind: 'in' | 'out') => {
+    const vals = list.map((c) => Math.abs(c.month));
+    const max = Math.max(1, ...vals);
+    return (
+      <ul className="md-bars">
+        {list.slice(0, 7).map((c) => (
+          <li key={c.id}>
+            <span className="ellipsis" title={c.label}>{c.label}</span>
+            <span className="md-bar"><i className={kind} style={{ width: `${(Math.abs(c.month) / max) * 100}%` }} /></span>
+            <b className="num">{kr(Math.abs(c.month))}</b>
+          </li>
+        ))}
+        {list.length > 7 && <li className="md-more"><span className="small muted">+ {list.length - 7} andre · {kr(list.slice(7).reduce((s, c) => s + Math.abs(c.month), 0))}</span></li>}
+      </ul>
+    );
+  };
+
+  const moves = m.avg ? [...m.helped, ...m.hurt].sort((a, b) => b.effect - a.effect) : [];
+  const maxMove = Math.max(1, ...moves.map((c) => Math.abs(c.effect)));
+  const flowMax = Math.max(1, m.income, m.expense, m.avg?.income ?? 0, m.avg?.expense ?? 0);
 
   return (
     <ModalLayer>
@@ -88,50 +105,58 @@ export function MonthDetail({ period, months, month, onMonth, onClose }: {
           </div>
         </div>
 
-        <div className="md-tiles">
-          <div><span>Indtægter</span><b className="num">{kr(m.income)}</b>{m.avg && <small className={m.income - m.avg.income >= 0 ? 'pos' : 'neg'}>{sgn(m.income - m.avg.income)} mod normalt</small>}</div>
-          <div><span>Udgifter</span><b className="num">{kr(m.expense)}</b>{m.avg && <small className={m.expense - m.avg.expense <= 0 ? 'pos' : 'neg'}>{sgn(m.expense - m.avg.expense)} mod normalt</small>}</div>
-          <div><span>En gennemsnitsmåned</span><b className="num">{m.avg ? sgn(m.avg.net) : '–'}</b>{m.avg && <small className="muted">de {m.avg.months} andre måneder</small>}</div>
+        {/* Ind og ud – to barer på samme skala, med en gennemsnitsmåned som streg */}
+        <div className="md-flow">
+          {([['Indtægter', m.income, m.avg?.income, 'in', true], ['Udgifter', m.expense, m.avg?.expense, 'out', false]] as const).map(([label, v, avg, kind, up]) => (
+            <div key={label} className="md-flow-row">
+              <span className="md-flow-label">{label}</span>
+              <span className="md-flow-bar">
+                <i className={kind} style={{ width: `${(v / flowMax) * 100}%` }} />
+                {avg !== undefined && <em style={{ left: `${(avg / flowMax) * 100}%` }} title={`Gennemsnitsmåned: ${kr(avg)}`} />}
+              </span>
+              <span className="md-flow-v"><b className="num">{kr(v)}</b>{avgDiff(v, avg, up)}</span>
+            </div>
+          ))}
+          {m.avg && <div className="small muted">Den lodrette streg er en gennemsnitsmåned (de {m.avg.months} andre måneder i perioden).</div>}
         </div>
-
-        {m.avg && (
-          <div className="md-cols">
-            <section><h3 className="md-h">Hjalp resultatet</h3>{moveList(m.helped, 'pos', 'Ingen kategorier skilte sig ud positivt.')}</section>
-            <section><h3 className="md-h">Trak ned</h3>{moveList(m.hurt, 'neg', 'Ingen kategorier skilte sig ud negativt.')}</section>
-          </div>
-        )}
 
         <div className="md-cols">
-          <section>
-            <h3 className="md-h">Udgifter fordelt</h3>
-            {!m.expenses.length ? <p className="small muted">Ingen udgifter.</p> : (
-              <ul className="md-bars">
-                {m.expenses.slice(0, 8).map((c) => (
-                  <li key={c.id}>
-                    <span className="ellipsis">{c.label}</span>
-                    <span className="md-bar"><i style={{ width: `${(-c.month / maxExp) * 100}%` }} /></span>
-                    <b className="num">{kr(-c.month)}</b>
-                  </li>
-                ))}
-              </ul>
-            )}
+          <section className="md-card">
+            <div className="md-card-head"><h3 className="md-h">Indtægter</h3><b className="num pos">{kr(m.income)}</b></div>
+            {m.incomes.length ? catBars(m.incomes, 'in') : <p className="small muted">Ingen indtægter.</p>}
+            {m.topIncomes.length > 0 && <><div className="md-sub">Største indbetalinger</div>{txList(m.topIncomes.slice(0, 4))}</>}
           </section>
-          <section>
-            <h3 className="md-h">Indtægter</h3>
-            {!m.incomes.length ? <p className="small muted">Ingen indtægter.</p> : (
-              <ul className="md-moves">{m.incomes.map((c) => <li key={c.id}><span className="grow">{c.label}</span><b className="num pos">{sgn(c.month)}</b></li>)}</ul>
-            )}
+          <section className="md-card">
+            <div className="md-card-head"><h3 className="md-h">Udgifter</h3><b className="num">{kr(m.expense)}</b></div>
+            {m.expenses.length ? catBars(m.expenses, 'out') : <p className="small muted">Ingen udgifter.</p>}
+            {m.topExpenses.length > 0 && <><div className="md-sub">Største udgifter</div>{txList(m.topExpenses.slice(0, 4))}</>}
           </section>
         </div>
 
-        <section className="md-sec"><h3 className="md-h">Største udgifter</h3>{txList(m.topExpenses, 'Ingen udgifter.')}</section>
-        {m.oneOffs.length > 0 && (
-          <section className="md-sec">
-            <h3 className="md-h">Engangsudgifter <span className="small muted">– kom ikke igen i periodens andre måneder</span></h3>
-            {txList(m.oneOffs, '')}
+        {moves.length > 0 && (
+          <section className="md-card">
+            <div className="md-card-head"><h3 className="md-h">Mod en gennemsnitsmåned</h3><span className="small muted">hvad gjorde forskellen</span></div>
+            <ul className="md-div">
+              {moves.map((c) => (
+                <li key={c.id}>
+                  <span className="ellipsis" title={why(c)}><b>{c.label}</b><span className="small muted"> · {why(c)}</span></span>
+                  <span className="md-div-bar">
+                    <span className="neg-side">{c.effect < 0 && <i style={{ width: `${(-c.effect / maxMove) * 100}%` }} />}</span>
+                    <span className="pos-side">{c.effect > 0 && <i style={{ width: `${(c.effect / maxMove) * 100}%` }} />}</span>
+                  </span>
+                  <b className={`num ${c.effect >= 0 ? 'pos' : 'neg'}`}>{sgn(c.effect)}</b>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
-        {m.topIncomes.length > 0 && <section className="md-sec"><h3 className="md-h">Største indtægter</h3>{txList(m.topIncomes, '')}</section>}
+
+        {m.oneOffs.length > 0 && (
+          <section className="md-card">
+            <div className="md-card-head"><h3 className="md-h">Engangsudgifter</h3><span className="small muted">kom ikke igen i periodens andre måneder</span></div>
+            {txList(m.oneOffs)}
+          </section>
+        )}
         <p className="small muted" style={{ marginTop: 10 }}>Brug ← → for at skifte måned. Interne overførsler (fx til opsparing) tæller ikke med – de er hverken indtægt eller udgift.</p>
       </div>
     </div>
