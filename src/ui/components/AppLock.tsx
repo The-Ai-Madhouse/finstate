@@ -27,13 +27,26 @@ function usePollUnlock(active: boolean, onUnlocked: () => void) {
   }, [active, onUnlocked]);
 }
 
+/** Kører Finstate i Mac-appens eget vindue? Så kan siden selv bede appen om Touch ID. */
+const nativeApp = () => (window as unknown as { webkit?: { messageHandlers?: { finstate?: { postMessage: (m: string) => void } } } }).webkit?.messageHandlers?.finstate;
+
 export function LockedCard() {
+  const app = nativeApp();
   return (
     <div className="applock-card">
       <span className="brand-mark" aria-hidden>fs<i /></span>
       <h2>Finstate er låst</h2>
-      <p className="ink2">Klik på <b>Finstate</b> i Dock (eller åbn den fra Programmer) og godkend med <b>Touch ID</b> eller din Mac-adgangskode.</p>
-      <p className="small muted">Låser op af sig selv her, når du har godkendt.</p>
+      {app ? (
+        <>
+          <p className="ink2">Godkend med <b>Touch ID</b> eller din Mac-adgangskode for at fortsætte.</p>
+          <button className="btn primary" onClick={() => app.postMessage('unlock')}>🔓 Lås op med Touch ID</button>
+        </>
+      ) : (
+        <>
+          <p className="ink2">Klik på <b>Finstate</b> i Dock (eller åbn den fra Programmer) og godkend med <b>Touch ID</b> eller din Mac-adgangskode.</p>
+          <p className="small muted">Låser op af sig selv her, når du har godkendt.</p>
+        </>
+      )}
     </div>
   );
 }
@@ -86,5 +99,5 @@ export function LockButton() {
   const [on, setOn] = useState(false);
   useEffect(() => { void appPing().then((p) => setOn(!!p?.lock)); }, []);
   if (!on) return null;
-  return <button className="btn sm" onClick={() => void lockNow()} title="Lås Finstate – lås op igen med Touch ID fra Dock">🔒 Lås</button>;
+  return <button className="btn sm" onClick={() => void lockNow()} title={nativeApp() ? 'Lås Finstate (ctrl+cmd+L) – lås op igen med Touch ID' : 'Lås Finstate – lås op igen med Touch ID fra Dock'}>🔒 Lås</button>;
 }

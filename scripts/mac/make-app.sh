@@ -110,17 +110,72 @@ if command -v swiftc >/dev/null 2>&1; then
   fi
 fi
 
+# Finstate.app som en rigtig Mac-app (Swift + WebKit): ejer selv sit vindue, så cmd+tab, klik i Dock og cmd+Q virker
+# som i andre apps. Kræver Xcodes kommandolinjeværktøjer – uden dem laves den lille AppleScript-app (åbner Chrome) i stedet.
+KIND="AppleScript (åbner et browservindue)"
+build_native() { # app
+  local app="$1" bin="$TMP/FinstateNative" set="$TMP/native.iconset" esc
+  command -v swiftc >/dev/null 2>&1 || return 1
+  swiftc -O -o "$bin" "$DIR/scripts/mac/FinstateApp.swift" >"$TMP/swiftc.log" 2>&1 || { cp "$TMP/swiftc.log" "$STATE/swiftc.log"; return 1; }
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$set"
+  cp "$bin" "$app/Contents/MacOS/Finstate"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "$DIR/scripts/mac/icon-1024.png" --out "$set/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s * 2)) $((s * 2)) "$DIR/scripts/mac/icon-1024.png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$set" -o "$app/Contents/Resources/AppIcon.icns"
+  esc="$(printf '%s' "$LAUNCH" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+  cat >"$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Finstate</string>
+  <key>CFBundleDisplayName</key><string>Finstate</string>
+  <key>CFBundleIdentifier</key><string>dk.finstate.app</string>
+  <key>CFBundleExecutable</key><string>Finstate</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleDevelopmentRegion</key><string>da</string>
+  <key>LSMinimumSystemVersion</key><string>11.3</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.finance</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>FinstateLauncher</key><string>$esc</string>
+</dict>
+</plist>
+PLIST
+  codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
+  touch "$app"
+}
+
 rm -rf "$APP" "$UPD"
-osacompile -s -o "$APP" "$TMP/Finstate.applescript"     # -s: bliver åben (ikon i Dock), stopper Finstate ved "Afslut"
+if [ -z "${FINSTATE_APPLESCRIPT:-}" ] && build_native "$APP"; then
+  KIND="rigtig Mac-app (eget vindue)"
+else
+  rm -rf "$APP"
+  osacompile -s -o "$APP" "$TMP/Finstate.applescript"     # -s: bliver åben (ikon i Dock), stopper Finstate ved "Afslut"
+  finish_app "$APP" "$DIR/scripts/mac/icon-1024.png" "Finstate" "dk.finstate.launcher"
+fi
 osacompile -o "$UPD" "$TMP/Opdater.applescript"
-finish_app "$APP" "$DIR/scripts/mac/icon-1024.png" "Finstate" "dk.finstate.launcher"
 finish_app "$UPD" "$DIR/scripts/mac/icon-update-1024.png" "Opdater Finstate" "dk.finstate.updater"
 
 echo
 echo "✓ $APP"
 echo "✓ $UPD"
 echo "  Dobbeltklik på Finstate i $DEST – eller træk ikonet til Dock."
-echo "  Afslut via Dock (højreklik → Afslut). Log: ~/Library/Logs/Finstate.log"
+echo "  Finstate.app: $KIND."
+if [ "$KIND" = "rigtig Mac-app (eget vindue)" ]; then
+  echo "  cmd+tab og klik i Dock viser vinduet; cmd+Q afslutter Finstate helt (også serveren). Log: ~/Library/Logs/Finstate.log"
+else
+  echo "  Afslut via Dock (højreklik → Afslut). Log: ~/Library/Logs/Finstate.log"
+  command -v swiftc >/dev/null 2>&1 \
+    && echo "  (Den rigtige Mac-app kunne ikke bygges – se ~/Library/Application Support/Finstate/swiftc.log)" \
+    || echo "  Vil du have Finstate som en rigtig Mac-app (cmd+tab, Dock, cmd+Q): kør 'xcode-select --install' og derefter 'npm run mac:app' igen."
+fi
 echo "  Ny version: dobbeltklik på \"Opdater Finstate\" (henter, bygger og genstarter)."
 if [ "$TOUCH" = klar ]; then
   echo "  🔒 Finstate åbnes med Touch ID (eller din Mac-adgangskode) og låses efter 15 min. uden aktivitet."

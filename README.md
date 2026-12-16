@@ -55,9 +55,11 @@ npm test         # tests af regnskabsmotoren
 
 > **Mac: Finstate som app med ikon** – uden terminal. Kør én gang i projektmappen på din Mac:
 > `npm run mac:app`. Så ligger **Finstate** i `~/Applications` (træk den gerne til Dock). Dobbeltklik starter Finstate
-> usynligt i baggrunden på din egen computer (127.0.0.1, intet login) og åbner den i sit eget vindue i Chrome, Edge eller
-> Brave (ellers i din standardbrowser). Data ligger krypteret i `~/Documents/Finstate` – samme mappe som `npm start`.
-> Afslut via Dock (højreklik → Afslut). Kræver Node 22 på Mac'en.
+> usynligt i baggrunden på din egen computer (127.0.0.1, intet login) og åbner den i **sit eget vindue** – en rigtig Mac-app
+> (Swift + WebKit), så cmd+tab og klik i Dock viser vinduet, og **cmd+Q afslutter Finstate helt** (også serveren). Data ligger
+> krypteret i `~/Documents/Finstate` – samme mappe som `npm start`. Kræver Node 22 og Xcodes kommandolinjeværktøjer
+> (`xcode-select --install`); uden dem laves en enklere app, der åbner Finstate i et Chrome-, Edge- eller Brave-vindue
+> (afslut den via Dock → højreklik → Afslut).
 > **Lås med Touch ID:** Finstate åbnes kun, når du har godkendt med Touch ID (eller din Mac-adgangskode) – ligesom andre apps –
 > og låses igen efter 15 minutter uden aktivitet (eller med *🔒 Lås* øverst). Så længe den er låst, kan hverken en anden fane
 > eller et andet program hente dine data fra Finstate. Touch ID kræver Xcodes kommandolinjeværktøjer (`xcode-select --install`);
