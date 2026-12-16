@@ -28,7 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   // MARK: - launcher-scriptet
 
   /// Kør finstate-launch.sh med argumenterne. Giver (exitkode, stdout, stderr).
-  func runLauncher(_ args: [String]) -> (code: Int32, out: String, err: String) {
+  /// nonisolated: kaldes fra en baggrundstråd (inBackground), og klassen bliver @MainActor via NSApplicationDelegate.
+  nonisolated func runLauncher(_ args: [String]) -> (code: Int32, out: String, err: String) {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/bash")
     p.arguments = [launcher] + args
