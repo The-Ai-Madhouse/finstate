@@ -1312,3 +1312,17 @@ li.bud-row { cursor: default; }
 .bank-acc-fetch { flex-wrap: wrap; }
 .bank-acc-fetch .bank-last { flex-basis: 100%; text-align: right; }
 @media (max-width: 720px) { .bank-acc-fetch { justify-content: flex-start; } .bank-acc-fetch .bank-last { text-align: left; } }
+
+/* Arbejdsgangens trin: ikon + lille trinnummer, forbundet af en stiplet linje, så rækkefølgen ses */
+.nav-work { position: relative; display: flex; flex-direction: column; gap: 3px; }
+.nav-work::before { content: ''; position: absolute; left: 25px; top: 22px; bottom: 22px; border-left: 1.5px dashed var(--line-strong); pointer-events: none; }
+.nav .step.work { position: relative; width: 24px; height: 24px; z-index: 1; box-shadow: 0 0 0 3px var(--page); }
+.nav button:hover .step.work { box-shadow: 0 0 0 3px var(--surface-2); }
+.nav button.active .step.work { box-shadow: none; }
+.nav .step.work .step-n { position: absolute; right: -5px; bottom: -4px; min-width: 13px; height: 13px; padding: 0 2px; box-sizing: border-box; border-radius: 999px; display: grid; place-items: center; font-style: normal; font-size: 8.5px; font-weight: 800; line-height: 1; background: var(--surface); color: var(--ink-2); border: 1px solid var(--line-strong); }
+.nav .step.work.done .step-n { background: var(--good); color: #fff; border-color: var(--good); }
+.nav .step.work.current .step-n { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.nav button.active .step.work .step-n { background: var(--brand-ink); color: var(--brand); border-color: var(--brand-ink); }
+@media (max-width: 760px) { .nav-work { flex-direction: row; gap: 4px; } .nav-work::before { display: none; } .nav .step.work { width: 22px; height: 22px; box-shadow: none; } }
+.nav-work > button { position: relative; z-index: 1; }
+.nav-work > button:not(.active):not(:hover) { background: transparent; }

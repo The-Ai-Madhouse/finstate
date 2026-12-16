@@ -25,7 +25,20 @@ import { BudgetView } from './views/BudgetView';
 import { PairDialog } from './components/PairDialog';
 import { NavCallout, useNavFocus } from './components/NavFocus';
 
-/** Arbejdstrin: her skal brugeren gøre noget → nummer, der bliver til ✓. */
+/** Små ikoner til arbejdstrinnene (tegnet med currentColor, så de følger lys/mørk og aktiv). */
+const ic = (d: React.ReactNode) => <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>;
+const STEP_ICON: Record<string, React.ReactNode> = {
+  // bakke med pil ned
+  import: ic(<><path d="M8 2.5v7" /><path d="M5 6.8 8 9.8l3-3" /><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" /></>),
+  // mærkat
+  ledger: ic(<><path d="M2.5 3.5v4l6 6 5-5-6-6h-4a1 1 0 0 0-1 1Z" /><circle cx="5.5" cy="5.5" r="1" /></>),
+  // pile frem og tilbage
+  transfers: ic(<><path d="M3 5.5h9.5" /><path d="m10 3 2.5 2.5L10 8" /><path d="M13 10.5H3.5" /><path d="M6 8l-2.5 2.5L6 13" /></>),
+  // vægt
+  balance: ic(<><path d="M8 2.5v11" /><path d="M5 13.5h6" /><path d="M3 4.5h10" /><path d="m4.5 4.5-2 4.5a2 2 0 0 0 4 0Z" /><path d="m11.5 4.5-2 4.5a2 2 0 0 0 4 0Z" /></>),
+};
+
+/** Arbejdstrin: her skal brugeren gøre noget → ikon med trinnummer, der bliver til ✓. */
 const WORK: { id: View; label: string; n: number; steps: string[] }[] = [
   { id: 'import', label: 'Importér', n: 1, steps: ['import'] },
   { id: 'ledger', label: 'Kategorisér', n: 2, steps: ['ledger'] },
@@ -74,15 +87,19 @@ export function App() {
         <NavItem id="goals" label="Mål" icon={<span className="step goal-ic">★</span>} />
 
         <div className="nav-label">Arbejdsgang</div>
-        {WORK.map((w) => {
-          const steps = guide.filter((g) => w.steps.includes(g.id));
-          const done = steps.length > 0 && steps.every((g) => g.status === 'done');
-          return (
-            <NavItem key={w.id} id={w.id} label={w.label} disabled={!period}
-              icon={<span className={`step ${done ? 'done' : period && nextStep?.view === w.id ? 'current' : ''}`} title={done ? 'Færdig' : nextStep?.view === w.id ? 'Næste trin' : undefined}>{done ? '✓' : w.n}</span>}
-              extra={w.id === 'ledger' && reviewCount > 0 ? <span className="badge">{reviewCount}</span> : undefined} />
-          );
-        })}
+        <div className="nav-work">
+          {WORK.map((w) => {
+            const steps = guide.filter((g) => w.steps.includes(g.id));
+            const done = steps.length > 0 && steps.every((g) => g.status === 'done');
+            return (
+              <NavItem key={w.id} id={w.id} label={w.label} disabled={!period}
+                icon={<span className={`step work ${done ? 'done' : period && nextStep?.view === w.id ? 'current' : ''}`} title={`Trin ${w.n}${done ? ' · færdig' : nextStep?.view === w.id ? ' · næste trin' : ''}`}>
+                  {STEP_ICON[w.id]}<i className="step-n" aria-label={`Trin ${w.n}`}>{done ? '✓' : w.n}</i>
+                </span>}
+                extra={w.id === 'ledger' && reviewCount > 0 ? <span className="badge">{reviewCount}</span> : undefined} />
+            );
+          })}
+        </div>
 
         <div className="nav-label">Resultat</div>
         {RESULTS.map((r) => (
