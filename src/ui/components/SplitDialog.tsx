@@ -1,3 +1,4 @@
+import { ModalLayer } from './common';
 import { useEffect, useRef, useState } from 'react';
 import type { Attachment } from '../../domain/types';
 import { clsOfLine, type Resolved } from '../../domain/classify';
@@ -7,7 +8,8 @@ import { saveSplitRule, setManual, setSplits } from '../../store/actions';
 import { kr2f } from '../../domain/format';
 import { mergePayslipParts, payslipIssues, payslipParts, type Payslip } from '../../domain/payslip';
 import { readPayslip, renderPdf } from '../payslipPdf';
-import { attachToTx, attachmentBlob, openAttachment, removeAttachment } from '../../store/attachments';
+import { attachToTx, attachmentBlob, removeAttachment } from '../../store/attachments';
+import { viewAttachment } from './AttachmentViewer';
 import { useStore } from '../../store/store';
 import { AmountInput, ClassEditor, Money, isComplete } from './common';
 
@@ -166,6 +168,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
   };
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal card split-modal" role="dialog" aria-label="Opdel transaktion" onMouseDown={(ev) => ev.stopPropagation()} onKeyDown={(ev) => ev.stopPropagation()}>
         <div className="card-head">
@@ -186,7 +189,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
             {!slip && <span className="small muted">A-skat, AM-bidrag, ATP, pension og andre træk udfyldes – lønsedlen læses kun lokalt og gemmes krypteret på transaktionen.</span>}
             {(tx.attachments ?? []).map((a) => (
               <span key={a.id} className="attach-chip">
-                <button className="linkish" onClick={() => void openAttachment(a)} title={a.name}>📎 {a.label ?? a.name}</button>
+                <button className="linkish" onClick={() => viewAttachment(a)} title={a.name}>📎 {a.label ?? a.name}</button>
                 <button className="linkish" aria-label={`Fjern ${a.label ?? a.name}`} title="Fjern vedhæftningen (filen slettes)"
                   onClick={() => { if (confirm(`Fjern ${a.label ?? a.name} fra transaktionen? Filen slettes fra datamappen.`)) void removeAttachment(tx, a); }}>✕</button>
               </span>
@@ -246,6 +249,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 }
 

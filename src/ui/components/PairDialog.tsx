@@ -1,3 +1,4 @@
+import { ModalLayer } from './common';
 import { useEffect, useRef, useState } from 'react';
 import { dateShort, kr2f } from '../../domain/format';
 import type { Classification, Tx } from '../../domain/types';
@@ -101,6 +102,7 @@ function PairDialogInner() {
     </div>
   );
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={close}>
       <div className="modal card pair-modal" role="dialog" aria-label="Par transaktioner" onMouseDown={(ev) => ev.stopPropagation()}>
         <div className="card-head">
@@ -139,5 +141,6 @@ function PairDialogInner() {
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 }

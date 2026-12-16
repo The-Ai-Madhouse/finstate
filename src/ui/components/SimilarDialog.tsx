@@ -1,3 +1,4 @@
+import { ModalLayer } from './common';
 import { useEffect, useState } from 'react';
 import { NEEDS_REVIEW, clsOfLine, splitLines, type Resolved } from '../../domain/classify';
 import { inPeriod } from '../../domain/engine';
@@ -84,6 +85,7 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
   };
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal card" role="dialog" aria-label="Lignende transaktioner" onMouseDown={(ev) => ev.stopPropagation()}
         onKeyDown={(ev) => ev.stopPropagation()}>
@@ -180,6 +182,7 @@ export function SimilarDialog({ tx, similar, initial, onClose, onApplied }: {
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 }
 

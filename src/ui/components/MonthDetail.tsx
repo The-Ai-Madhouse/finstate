@@ -1,3 +1,4 @@
+import { ModalLayer } from './common';
 import { useEffect, useMemo } from 'react';
 import { dateShort, kr } from '../../domain/format';
 import { monthInsight, type CatMove, type TxLine } from '../../domain/monthInsight';
@@ -67,6 +68,7 @@ export function MonthDetail({ period, months, month, onMonth, onClose }: {
   );
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal card md" role="dialog" aria-label={`Detaljer for ${monthName(month)}`} onMouseDown={(ev) => ev.stopPropagation()}>
         <div className="card-head">
@@ -133,5 +135,6 @@ export function MonthDetail({ period, months, month, onMonth, onClose }: {
         <p className="small muted" style={{ marginTop: 10 }}>Brug ← → for at skifte måned. Interne overførsler (fx til opsparing) tæller ikke med – de er hverken indtægt eller udgift.</p>
       </div>
     </div>
+    </ModalLayer>
   );
 }

@@ -23,13 +23,14 @@ export async function pdfLines(file: File): Promise<string[]> {
  * Tegn PDF'en (højst 3 sider) som billeder i containeren – lokalt med pdf.js, så den kan ses ved siden af opdelingen.
  * Returnerer en funktion, der rydder op.
  */
-export async function renderPdf(file: Blob, container: HTMLElement, width: number): Promise<void> {
+export async function renderPdf(file: Blob, container: HTMLElement, width: number, maxPages = 3): Promise<number> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), verbosity: 0, disableFontFace: true });
   const doc = await task.promise;
   container.replaceChildren();
-  for (let i = 1; i <= Math.min(doc.numPages, 3); i++) {
+  const pages = doc.numPages;
+  for (let i = 1; i <= Math.min(pages, maxPages); i++) {
     const page = await doc.getPage(i);
     const base = page.getViewport({ scale: 1 });
     const ratio = window.devicePixelRatio || 1;
@@ -43,6 +44,7 @@ export async function renderPdf(file: Blob, container: HTMLElement, width: numbe
     await page.render({ canvas, viewport: vp }).promise;
   }
   await task.destroy();
+  return pages;
 }
 
 export async function readPayslip(file: File): Promise<Payslip> {

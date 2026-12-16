@@ -1,3 +1,4 @@
+import { ModalLayer } from '../components/common';
 import { useEffect, useMemo, useState } from 'react';
 import { dateDa } from '../../domain/format';
 import {
@@ -317,6 +318,7 @@ function SubDialog({ item, today, onClose, onSave, onRemove, onReset }: {
   };
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
       <form className="card modal bud-dialog" role="dialog" aria-modal aria-label={item ? `Ret ${item.name}` : 'Tilføj abonnement'}
         onSubmit={(ev) => { ev.preventDefault(); submit(); }}>
@@ -352,5 +354,6 @@ function SubDialog({ item, today, onClose, onSave, onRemove, onReset }: {
         </div>
       </form>
     </div>
+    </ModalLayer>
   );
 }

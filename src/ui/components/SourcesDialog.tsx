@@ -1,3 +1,4 @@
+import { ModalLayer } from './common';
 import { TRANSFER_LABEL, transferInfo, type TransferInfo } from '../../domain/transfers';
 import { useEffect, useState } from 'react';
 import { moveKey, openMoves } from '../../domain/openMoves';
@@ -37,6 +38,7 @@ export function SourcesDialog({ title, refs, kind, period, onClose }: {
   }, [onClose]);
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal card" role="dialog" aria-label={title} onMouseDown={(ev) => ev.stopPropagation()}>
         <div className="card-head">
@@ -129,6 +131,7 @@ export function SourcesDialog({ title, refs, kind, period, onClose }: {
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 }
 
@@ -196,6 +199,7 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
   };
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal card" role="dialog" aria-label={label} onMouseDown={(ev) => ev.stopPropagation()}>
         <div className="card-head">
@@ -288,6 +292,7 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
         )}
       </div>
     </div>
+    </ModalLayer>
   );
 }
 

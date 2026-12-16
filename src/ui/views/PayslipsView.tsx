@@ -7,7 +7,8 @@ import { dateDa, kr } from '../../domain/format';
 import { matchPayslip, type Payslip, type PayslipMatch } from '../../domain/payslip';
 import type { Attachment, Tx } from '../../domain/types';
 import { useEngine } from '../../store/actions';
-import { attachmentBlob, openAttachment, updateAttachment } from '../../store/attachments';
+import { attachmentBlob, updateAttachment } from '../../store/attachments';
+import { viewAttachment } from '../components/AttachmentViewer';
 import { useStore } from '../../store/store';
 import { Empty, InfoBox, Money, Tile } from '../components/common';
 import { SplitDialog } from '../components/SplitDialog';
@@ -144,7 +145,7 @@ export function PayslipsView() {
                   <td className="num">{a.payslip?.gross !== undefined ? <Money v={a.payslip.gross} decimals /> : '–'}</td>
                   <td className="num"><Money v={tx.amount} decimals /></td>
                   <td className="num" style={{ whiteSpace: 'nowrap' }}>
-                    <button className="attach-chip" onClick={() => void openAttachment(a)} title={a.name}>📎 Åbn</button>
+                    <button className="attach-chip" onClick={() => viewAttachment(a)} title={a.name}>📎 Vis</button>
                     <button className="btn sm ghost" onClick={() => setSplit({ txId: tx.id })}>Opdeling</button>
                     <button className="btn sm ghost" onClick={() => showTx(tx.id)}>Vis →</button>
                   </td>

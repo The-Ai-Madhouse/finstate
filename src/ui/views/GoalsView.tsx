@@ -1,3 +1,4 @@
+import { ModalLayer } from '../components/common';
 import { useEffect, useMemo, useState } from 'react';
 import { dateDa } from '../../domain/format';
 import {
@@ -190,6 +191,7 @@ function GoalDialog({ goal, isNew, today, capacity, fixedPerMonth, onClose, onSa
   }, [onClose]);
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
       <form className="card modal goal-dialog" role="dialog" aria-modal aria-label={isNew ? 'Nyt mål' : `Ret ${goal.name}`}
         onSubmit={(ev) => { ev.preventDefault(); if (ok) onSave(final); }}>
@@ -274,5 +276,6 @@ function GoalDialog({ goal, isNew, today, capacity, fixedPerMonth, onClose, onSa
         </div>
       </form>
     </div>
+    </ModalLayer>
   );
 }

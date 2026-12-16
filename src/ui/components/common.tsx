@@ -15,7 +15,7 @@ import { isSettled, settleState } from '../../domain/settle';
 import { dateShort } from '../../domain/format';
 import { KIND_LABEL, NO_TYPE, addAccountType, noteFor, suggestCategory, withAccountInPeriods } from '../../domain/accountTypes';
 import { addDays, uid } from '../../domain/util';
-import { openAttachment } from '../../store/attachments';
+import { viewAttachment } from './AttachmentViewer';
 
 /**
  * Beløb. decimals: "1.234,56" (tabeller med transaktioner). precise: "1.234,56 kr" (saldi i balancen).
@@ -252,7 +252,9 @@ export function SearchCombo({ options, value, onChange, onCommit, onTypeKey, onC
                 role="option"
                 aria-selected={i === hi}
                 className={`combo-opt ${i === hi ? 'hi' : ''} ${o.id === value || (o.isClear && !value) ? 'cur' : ''} ${o.isNew ? 'new' : ''} ${o.isClear ? 'clear' : ''} ${o.sub ? 'sub' : ''}`}
-                onMouseDown={(e) => { e.preventDefault(); choose(o, false); }}
+                // Valget sker ved klik (ikke ved mus-ned): ellers forsvinder listen midt i klikket, og klikket rammer det, der lå under.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => { e.stopPropagation(); choose(o, false); }}
                 onMouseEnter={() => setHi(i)}
                 style={o.depth && o.depth > 1 ? { paddingLeft: 16 + (o.depth - 1) * 14 } : undefined}
               >
@@ -266,6 +268,14 @@ export function SearchCombo({ options, value, onChange, onCommit, onTypeKey, onC
       )}
     </div>
   );
+}
+
+/**
+ * Lægger en dialog oven på hele siden (i <body>), så den aldrig arver gennemsigtighed, animation eller lag fra det element,
+ * den åbnes fra (fx en kategoriseret række, der er halvt gennemsigtig).
+ */
+export function ModalLayer({ children }: { children: ReactNode }) {
+  return createPortal(children, document.body);
 }
 
 /** Søgbart kategorivalg (bygger på SearchCombo) – med "+ Ny kategori…" på stedet. */
@@ -678,7 +688,7 @@ export function TxNotes({ tx }: { tx: Tx }) {
     <div className="tx-notes">
       {tx.note && <div className="bank-note" title="Kommentar fra din netbank (importeret)">❝ {tx.note} <span className="src">fra banken</span></div>}
       {tx.attachments?.map((a) => (
-        <button key={a.id} className="attach-chip" title={`Åbn ${a.name} – gemt krypteret i datamappen`} onClick={(ev) => { ev.stopPropagation(); void openAttachment(a); }}>
+        <button key={a.id} className="attach-chip" title={`Vis ${a.name} – gemt krypteret i datamappen`} onClick={(ev) => { ev.stopPropagation(); viewAttachment(a); }}>
           📎 {a.label ?? a.name}
         </button>
       ))}
