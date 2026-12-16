@@ -54,6 +54,8 @@ export interface Account {
   note?: string;
   /** Automatisk bankimport: kontoen i banken (Enable Banking identification_hash), som denne konto hentes fra. */
   bankLink?: string;
+  /** Automatisk bankimport: sidste gang, der blev hentet (eller forsøgt) til kontoen. */
+  bankFetch?: FetchStatus;
   /** Manuel åbningssaldo for bankkonti (ellers udledes den af første transaktions saldo). */
   openingBalance?: number;
   archived?: boolean;
@@ -310,6 +312,18 @@ export interface Settings {
    * modregnes i kategorien i stedet for at stå for sig. Resultatet er det samme. Uden: alt vises brutto.
    */
   netCategories?: string[];
+  /** Kurser på værdipapirer: sidste gang, der blev hentet (eller forsøgt). */
+  pricesFetch?: FetchStatus;
+}
+
+/** Hvornår der sidst blev hentet data udefra (bank, kurser) – og om det lykkedes. */
+export interface FetchStatus {
+  /** ISO-tidspunkt. */
+  at: string;
+  ok: boolean;
+  /** Antal nye (transaktioner/kurser). */
+  added?: number;
+  error?: string;
 }
 
 /** Dagligt budget: hvor ofte et abonnement eller en fast udgift trækkes. */

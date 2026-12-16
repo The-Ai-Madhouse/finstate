@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { addBankTxs, nextFetchFrom, type BankTx } from '../../domain/bankImport';
 import { slug } from '../../domain/defaults';
 import { withAccountInPeriods } from '../../domain/accountTypes';
-import { dateDa } from '../../domain/format';
+import { dateDa, dateTimeDa } from '../../domain/format';
+import type { Account, FetchStatus } from '../../domain/types';
 import { usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { AccountSelect, InfoBox, SearchCombo } from './common';
@@ -155,6 +156,24 @@ function BankConnected({ st, busy, run, setSt, setMsg }: { st: BankStatus; busy:
   const direct = !!directUrl;
   const redirectUrl = directUrl ?? st.redirectUrls[0];
 
+  // Alle bankkonti, der er koblet til en Finstate-konto, og hvis forbindelse ikke er udløbet.
+  const data = useStore((s) => s.data);
+  const period = usePeriod();
+  const now = new Date().toISOString();
+  const linkedAll = st.connections.filter((c) => !c.validUntil || c.validUntil >= now).flatMap((c) => c.accounts
+    .map((a) => ({ a, bank: c.aspsp.name, acc: data.accounts.find((x) => x.bankLink === linkKey(a)) }))
+    .filter((x): x is { a: BankAccountInfo; bank: string; acc: Account } => !!x.acc));
+  const lastAll = linkedAll.map((x) => x.acc.bankFetch?.at).filter(Boolean).sort().pop();
+  const fetchAll = () => run(async () => {
+    const lines: string[] = [];
+    let added = 0, failed = 0;
+    for (const x of linkedAll) {
+      const from = nextFetchFrom(useStore.getState().data, x.acc.id, period?.start ?? `${new Date().getFullYear()}-01-01`);
+      const r = await fetchToAccount(x.a, x.bank, x.acc.id, from);
+      lines.push(r.text); added += r.added; if (!r.ok) failed++;
+    }
+    setMsg({ level: failed ? 'error' : 'info', text: `${lines.join(' ')}${added ? ' Næste trin: Kategorisér.' : ''}` });
+  });
   const loadBanks = () => run(async () => setAspsps(await api<Aspsp[]>('/api/bank/aspsps?country=DK')));
   const connect = () => run(async () => {
     const a = aspsps?.find((x) => x.name === bank);
@@ -168,6 +187,12 @@ function BankConnected({ st, busy, run, setSt, setMsg }: { st: BankStatus; busy:
   return (
     <div className="col" style={{ gap: 14 }}>
       {!st.connections.length && <div className="small ink2">Opsætningen virker. Forbind nu din bank – du logger ind med MitID hos banken selv, og Finstate får kun lov til at læse.</div>}
+      {linkedAll.length > 1 && (
+        <div className="bank-all">
+          <button className="btn primary" disabled={busy} onClick={() => void fetchAll()}>⇣ Hent fra alle {linkedAll.length} konti</button>
+          <span className="small muted">Hver konto hentes fra dagen efter dens seneste transaktion.{lastAll ? <> Sidst hentet {dateTimeDa(lastAll)}.</> : ''}</span>
+        </div>
+      )}
       {st.connections.map((c) => <Connection key={c.sessionId} c={c} busy={busy} run={run} setSt={setSt} setMsg={setMsg} />)}
 
       <div className="bank-connect">
@@ -241,6 +266,42 @@ function Connection({ c, busy, run, setSt, setMsg }: { c: BankConnection; busy: 
   );
 }
 
+/**
+ * Henter bogførte transaktioner fra banken til en Finstate-konto og husker, hvornår der sidst blev hentet (eller forsøgt).
+ * Giver en kort tekst til beskeden.
+ */
+async function fetchToAccount(a: BankAccountInfo, bank: string, accountId: string, from: string): Promise<{ text: string; added: number; ok: boolean }> {
+  const { update } = useStore.getState();
+  const name = useStore.getState().data.accounts.find((x) => x.id === accountId)?.name ?? a.name ?? 'Konto';
+  const label = a.name || a.iban || 'Konto';
+  const stamp = (st: FetchStatus) => update((d) => ({ ...d, accounts: d.accounts.map((x) => (x.id === accountId ? { ...x, bankFetch: st } : x)) }));
+  try {
+    const r = await api<{ transactions: BankTx[] }>('/api/bank/transactions', { method: 'POST', body: { uid: a.uid, dateFrom: from } });
+    let res = { added: 0, skipped: 0 };
+    update((d) => { const x = addBankTxs(d, accountId, r.transactions, `${bank} · ${label} (bankimport ${dateDa(today())})`); res = x; return x.data; });
+    stamp({ at: new Date().toISOString(), ok: true, added: res.added });
+    return {
+      ok: true, added: res.added,
+      text: r.transactions.length && !res.added
+        ? `${name}: intet nyt – de ${res.skipped} transaktioner fra ${dateDa(from)} er allerede hentet.`
+        : r.transactions.length
+        ? `${name}: ${res.added} nye transaktioner fra ${dateDa(from)}${res.skipped ? ` (${res.skipped} fandtes allerede)` : ''}.`
+        : `${name}: ingen nye bogførte transaktioner siden ${dateDa(from)}.`,
+    };
+  } catch (e) {
+    stamp({ at: new Date().toISOString(), ok: false, error: (e as Error).message });
+    return { ok: false, added: 0, text: `${name}: kunne ikke hente (${(e as Error).message.replace(/\.$/, "")}).` };
+  }
+}
+
+/** "Sidst hentet i dag kl. 08.31 · 4 nye" – eller at sidste forsøg fejlede. */
+function LastFetch({ st }: { st?: FetchStatus }) {
+  if (!st) return <span className="small muted">Ikke hentet endnu</span>;
+  return st.ok
+    ? <span className="small muted" title={new Date(st.at).toLocaleString('da-DK')}>Sidst hentet {dateTimeDa(st.at)}{st.added !== undefined ? ` · ${st.added} nye` : ''}</span>
+    : <span className="small neg" title={st.error}>Sidste forsøg {dateTimeDa(st.at)} fejlede{st.error ? `: ${st.error}` : ''}</span>;
+}
+
 function AccountRow({ a, bank, disabled, run, setMsg }: { a: BankAccountInfo; bank: string; disabled: boolean; run: Run; setMsg: (m: { level: 'info' | 'error'; text: string }) => void }) {
   const data = useStore((s) => s.data);
   const update = useStore((s) => s.update);
@@ -261,15 +322,9 @@ function AccountRow({ a, bank, disabled, run, setMsg }: { a: BankAccountInfo; ba
   };
   const fetchTxs = () => run(async () => {
     if (!linked) return;
-    const r = await api<{ transactions: BankTx[] }>('/api/bank/transactions', { method: 'POST', body: { uid: a.uid, dateFrom: fromValue } });
-    let res = { added: 0, skipped: 0 };
-    update((d) => { const x = addBankTxs(d, linked.id, r.transactions, `${bank} · ${label} (bankimport ${dateDa(today())})`); res = x; return x.data; });
+    const r = await fetchToAccount(a, bank, linked.id, fromValue);
     setFrom(undefined);
-    setMsg({ level: 'info', text: r.transactions.length && !res.added
-      ? `${linked.name}: intet nyt – de ${res.skipped} transaktioner fra ${dateDa(fromValue)} er allerede hentet.`
-      : r.transactions.length
-      ? `${linked.name}: ${res.added} nye transaktioner hentet fra ${dateDa(fromValue)}${res.skipped ? ` (${res.skipped} fandtes allerede)` : ''}. Næste trin: Kategorisér.`
-      : `${linked.name}: ingen nye bogførte transaktioner siden ${dateDa(fromValue)}.` });
+    setMsg({ level: r.ok ? 'info' : 'error', text: r.added ? `${r.text} Næste trin: Kategorisér.` : r.text });
   });
 
   return (
@@ -286,6 +341,7 @@ function AccountRow({ a, bank, disabled, run, setMsg }: { a: BankAccountInfo; ba
         {linked && <>
           <label className="small muted">fra <input type="date" className="sm" value={fromValue} max={today()} onChange={(e) => setFrom(e.target.value)} /></label>
           <button className="btn sm primary" disabled={disabled || !fromValue} onClick={() => void fetchTxs()}>Hent transaktioner</button>
+          <span className="bank-last"><LastFetch st={linked.bankFetch} /></span>
         </>}
       </div>
     </div>

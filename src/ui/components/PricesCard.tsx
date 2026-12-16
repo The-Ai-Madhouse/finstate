@@ -3,7 +3,7 @@
  * computer) og gemmer dem i dine data. Depotets værdi ved hver måneds udgang lægges ind som værdiansættelser.
  */
 import { useEffect, useState } from 'react';
-import { dateShort, kr } from '../../domain/format';
+import { dateShort, dateTimeDa, kr } from '../../domain/format';
 import { anchorOffset, depotIds, depotValueAt, gainSeries, hasEstimates, holdingYears, paperLinks, priceAt, qtyAt, sample, withDepotValues } from '../../domain/prices';
 import { addDays } from '../../domain/util';
 import { useEngine } from '../../store/actions';
@@ -54,13 +54,15 @@ export function PricesCard() {
   if (available === undefined) return null;
   const holdings = (data.holdings ?? []).filter((h) => h.accountId === depotId);
   const now = depot ? depotValueAt(data, depot.id, today()) : undefined;
-  const lastFetch = Object.values(data.prices ?? {}).map((p) => p.fetchedAt).sort().pop();
+  const lastFetch = data.settings.pricesFetch ?? (() => { const at = Object.values(data.prices ?? {}).map((p) => p.fetchedAt).sort().pop(); return at ? { at, ok: true } : undefined; })();
 
   return (
     <div className="card" data-focus="securities:prices">
       <div className="card-head">
         <h2>Depoter og papirer</h2>
-        {lastFetch && <span className="chip" title="Sidst hentet">Hentet {dateShort(lastFetch.slice(0, 10))}</span>}
+        {lastFetch && (lastFetch.ok
+          ? <span className="chip" title={new Date(lastFetch.at).toLocaleString('da-DK')}>Kurser sidst hentet {dateTimeDa(lastFetch.at)}</span>
+          : <span className="chip review" title={lastFetch.error}>Sidste forsøg {dateTimeDa(lastFetch.at)} fejlede</span>)}
       </div>
       {!available ? (
         <div className="small ink2">Kræver, at Finstate kører på din egen computer (<code>npm start</code> eller Mac-appen) – ikke med data i browseren.</div>

@@ -2,7 +2,7 @@
  * Værdipapirer: beholdning, kurser, grafer og gevinst – samlet ét sted. Alt her er vejledende: kurserne hentes udefra
  * (via Finstate på din computer), og de værdier, du selv taster på depotet under Aktiver & passiver, tæller altid i regnskabet.
  */
-import { dateShort, kr } from '../../domain/format';
+import { dateShort, dateTimeDa, kr } from '../../domain/format';
 import { anchorOffset, depotIds, depotValueAt } from '../../domain/prices';
 import { useStore } from '../../store/store';
 import { PricesCard } from '../components/PricesCard';
@@ -30,6 +30,7 @@ export function SecuritiesView() {
             <div className="hero-big">{kr(total)}</div>
             <div className="hero-sub">
               Beholdning × kurs{priceDate ? <> pr. <b>{dateShort(priceDate)}</b></> : ''}, justeret til de værdier, du selv har tastet.
+              {data.settings.pricesFetch && <> Kurser sidst hentet {dateTimeDa(data.settings.pricesFetch.at)}{data.settings.pricesFetch.ok ? '' : ' (fejlede)'}.</>}
               {parts.length > 1 && <> {parts.map((p) => `${p.name} ${kr(p.value)}`).join(' · ')}.</>}
             </div>
           </div>

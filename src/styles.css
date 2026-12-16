@@ -1201,7 +1201,7 @@ li.bud-row { cursor: default; }
 
 /* Automatisk bankimport (Enable Banking) */
 .bank-conn { border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--surface); }
-.bank-acc { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 1.2fr) minmax(290px, auto); gap: 10px; align-items: center; padding-top: 8px; border-top: 1px dashed var(--line); }
+.bank-acc { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 1.2fr) minmax(300px, 1.2fr); gap: 10px; align-items: center; padding-top: 8px; border-top: 1px dashed var(--line); }
 .bank-acc-name { display: flex; flex-direction: column; min-width: 0; }
 .bank-acc-name > span:first-child { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank-iban { font-variant-numeric: tabular-nums; }
@@ -1308,3 +1308,7 @@ li.bud-row { cursor: default; }
 .res-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
 .res-pick .res-v { font-weight: 500; opacity: .75; margin-left: 2px; }
 .res-pick .res-note { flex-basis: 100%; }
+.bank-all { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-radius: 16px; background: var(--surface-2); }
+.bank-acc-fetch { flex-wrap: wrap; }
+.bank-acc-fetch .bank-last { flex-basis: 100%; text-align: right; }
+@media (max-width: 720px) { .bank-acc-fetch { justify-content: flex-start; } .bank-acc-fetch .bank-last { text-align: left; } }

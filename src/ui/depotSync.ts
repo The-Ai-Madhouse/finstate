@@ -31,12 +31,19 @@ export async function syncDepots(accountIds?: string[]): Promise<SyncResult> {
     } catch (e) { failed.push(`${h.name ?? h.isin}: ${(e as Error).message}`); }
   }
   // 2. Kurser.
+  let newDays = 0;
   const symbols = [...new Set((get().holdings ?? []).filter((h) => !isUnresolved(h) && inScope(h.accountId) && h.changes.length).map((h) => h.symbol))];
   for (const sym of symbols) {
     try {
       const res = await fetchPrices(sym, fetchFrom(get(), sym));
+      const known = new Set((get().prices?.[sym]?.days ?? []).map(([x]) => x));
+      newDays += res.days.filter(([x]) => !known.has(x)).length;
       update((d) => withPrices(d, res));
     } catch (e) { failed.push(`${sym}: ${(e as Error).message}`); }
+  }
+  // Husk hvornår der sidst blev hentet (eller forsøgt) – vises på Værdipapirer.
+  if (symbols.length || failed.length) {
+    update((d) => ({ ...d, settings: { ...d.settings, pricesFetch: { at: new Date().toISOString(), ok: !failed.length, added: newDays, ...(failed.length ? { error: failed.join(' · ') } : {}) } } }));
   }
   // 3. Estimater (dine egne værdier tæller altid – se withDepotValues).
   const written: Record<string, number> = {};

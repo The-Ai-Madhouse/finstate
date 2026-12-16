@@ -17,6 +17,16 @@ export const dateDa = (iso: string) => {
   const [y, m, d] = iso.split('-');
   return `${Number(d)}. ${months[Number(m) - 1]} ${y}`;
 };
+/** "16. dec 2026 kl. 08.31" (lokal tid) – til "sidst hentet". I dag/i går skrives som "i dag kl. 08.31". */
+export const dateTimeDa = (iso: string, now = new Date()) => {
+  const t = new Date(iso);
+  const day = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  const time = `${String(t.getHours()).padStart(2, '0')}.${String(t.getMinutes()).padStart(2, '0')}`;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const that = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+  const rel = that === today ? 'i dag' : that === today - 86_400_000 ? 'i går' : dateDa(day);
+  return `${rel} kl. ${time}`;
+};
 export const dateShort = (iso: string) => {
   const [y, m, d] = iso.split('-');
   return `${d}.${m}.${y.slice(2)}`;
