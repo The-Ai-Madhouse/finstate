@@ -95,12 +95,13 @@ function BalanceSheet({ period }: { period: Period }) {
               {autoRows.map((r) => (
                 <tr key={r.ref} data-focus={r.kind === 'cp' ? 'balance:cp' : 'balance:transit'}>
                   <td>{r.label}</td>
-                  <td><span className="chip">{r.kind === 'cp' ? (r.side === 'asset' ? 'Tilgodehavende · udlæg' : 'Gæld · udlæg') : 'Penge undervejs'}</span></td>
+                  <td><span className="chip" title={r.kind === 'transit' ? 'Interne overførsler, hvor den anden side ikke er fundet (endnu) – klik "Løs det" for en forklaring' : undefined}>{r.kind === 'cp' ? (r.side === 'asset' ? 'Tilgodehavende · udlæg' : 'Gæld · udlæg') : 'Penge undervejs'}</span></td>
                   <td className="num"><SrcAmount v={r.open * sign(sd)} onOpen={() => setSources({ ref: r.ref, label: r.label, side: sd, view: 'primo' })} /></td>
                   <td className="num"><SrcAmount v={r.close * sign(sd)} onOpen={() => setSources({ ref: r.ref, label: r.label, side: sd, view: 'period' })} /></td>
                   <td className="num ink2"><SrcAmount v={(r.close - r.open) * sign(sd)} signed colored inverted={sd === 'liability'} onOpen={() => setSources({ ref: r.ref, label: r.label, side: sd, view: 'period' })} /></td>
                   <td className="num">{r.kind === 'cp'
                     ? <button className="btn sm ghost" title="Se udlæggene, beløbet består af" onClick={() => setSources({ ref: r.ref, label: r.label, side: sd, view: 'period' })}>Se udlæg</button>
+                    : r.close ? <button className="btn sm" title="Hvad er det – og hvordan løser jeg det?" onClick={() => setSources({ ref: r.ref, label: r.label, side: sd, view: 'period' })}>Løs det →</button>
                     : <button className="btn sm ghost" onClick={() => useStore.getState().showTransfers({ status: 'transit' })}>Se overførsler →</button>}</td>
                 </tr>
               ))}

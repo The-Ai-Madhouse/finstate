@@ -1357,3 +1357,13 @@ li.bud-row { cursor: default; }
 @media (max-width: 640px) { .years-toast { flex-direction: column; align-items: stretch; bottom: 72px; } }
 .bank-auto { white-space: nowrap; }
 .seg.sm button { padding: 4px 10px; font-size: 12.5px; }
+
+/* Penge undervejs: forklaring og rettelser */
+.transit-guide { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; padding: 14px 16px; border-radius: 16px; background: var(--butter); color: var(--pastel-ink); }
+.transit-guide p { margin: 0; line-height: 1.5; }
+.transit-guide-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.transit-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.transit-steps li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--surface) 70%, transparent); color: var(--ink); }
+.transit-steps .transit-date { width: 64px; flex: none; }
+.transit-steps .grow { min-width: 160px; }
+.transit-fix { min-width: 200px; }

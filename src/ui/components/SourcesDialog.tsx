@@ -4,11 +4,11 @@ import { useEffect, useState } from 'react';
 import { moveKey, openMoves } from '../../domain/openMoves';
 import { addDays } from '../../domain/util';
 import { dateShort, kr } from '../../domain/format';
-import { balanceSources, plSources } from '../../domain/ledger';
+import { balanceSources, isTransitRef, plSources, transitAccountId } from '../../domain/ledger';
 import type { Period } from '../../domain/types';
-import { useEngine } from '../../store/actions';
+import { setManual, useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
-import { Money, categoryLabel } from './common';
+import { AccountSelect, Money, categoryLabel } from './common';
 
 /**
  * "Hvor kommer beløbet fra?" – transaktioner, værdiændringer på aktiver/passiver og manuelle poster,
@@ -194,6 +194,7 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
       if (p.date === bookStart) return { text: `Værdi pr. ${dateShort(v?.date ?? bookStart)} (dit tal)${v && v.date !== bookStart ? ' minus overførsler indtil da' : ''}`, where: 'åbning' };
       return { text: 'Værdiændring ud over dine overførsler (afkast/renter)', where: '' };
     }
+    if (p.date === bookStart && isTransitRef(refKey)) return { text: 'Penge undervejs ved bogføringsstart – tastet af dig under Åbningsbalance', where: 'åbning' };
     if (p.date === bookStart) return { text: 'Åbningssaldo (fra bankens saldo)', where: 'åbning' };
     return { text: 'Åbningssaldo', where: '' };
   };
@@ -211,6 +212,8 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
             ? <>Saldoen pr. {dateShort(primoDate)}: åbningen ved bogføringsstart ({dateShort(bookStart)}) plus alt, der er sket siden, frem til {period.name} starter.</>
             : <>{period.name} · {dateShort(period.start)} – {dateShort(period.end)}</>}
         </p>
+
+        {isTransitRef(refKey) && <TransitGuide refKey={refKey} period={period} onClose={onClose} />}
 
         {om && (
           <div className="row" style={{ marginBottom: 10, gap: 10 }}>
@@ -305,4 +308,81 @@ export function XferChip({ info }: { info: TransferInfo }) {
     : 'Den anden side af overførslen er ikke fundet';
   if (info.transitRef) return <span className="chip" title="Bogført mod penge undervejs fra forrige periode">Fra undervejs</span>;
   return <span className={`chip ${cls}`} title={tip}>{info.kind === 'pair' ? '⇄ ' : ''}{TRANSFER_LABEL[info.kind]}</span>;
+}
+
+/**
+ * Penge undervejs: hvad er det, hvor kommer beløbet fra – og hvordan løser man det? Med rettelser direkte her.
+ * "Ukendt modtager" = en intern overførsel, hvor der ikke er valgt, hvilken af dine konti pengene gik til
+ * (eller et beløb tastet ved bogføringsstart). "Undervejs til X" = pengene er sendt, men ikke fundet på X endnu.
+ */
+function TransitGuide({ refKey, period, onClose }: { refKey: string; period: Period; onClose: () => void }) {
+  const e = useEngine();
+  const { data } = e;
+  const update = useStore((st) => st.update);
+  const { bookStart } = data.settings;
+  const receiver = transitAccountId(refKey);
+  const receiverName = receiver ? data.accounts.find((a) => a.id === receiver)?.name ?? 'en slettet konto' : undefined;
+  const upTo = e.ledger.postings.filter((p) => p.ref === refKey && p.date <= period.end);
+  const total = upTo.reduce((sum, p) => sum + p.amount, 0);
+  const opening = refKey === 'transit' ? data.settings.openingTransit : 0;
+  const byTx = new Map<string, number>();
+  for (const p of upTo) if (p.txId) byTx.set(p.txId, (byTx.get(p.txId) ?? 0) + p.amount);
+  const rows = [...byTx].filter(([, v]) => v).map(([id, v]) => ({ tx: e.txById.get(id)!, v })).filter((x) => x.tx)
+    .sort((a, b) => (a.tx.date < b.tx.date ? 1 : -1));
+  // Kun transaktioner med én linje (intern uden modtager) kan rettes her – opdelte åbnes i Kategorisér.
+  const fixable = (id: string) => {
+    const r = e.resolved.get(id);
+    return !!r && r.lines.length === 1 && r.lines[0].type === 'internal' && !r.lines[0].targetAccountId && !r.lines[0].transitRef;
+  };
+  if (!total && !rows.length && !opening) return null;
+  return (
+    <div className="transit-guide">
+      <div className="transit-guide-head">
+        <b>{receiver ? `Penge sendt til ${receiverName}, som ikke er fundet dér` : 'Penge undervejs uden kendt modtager'}</b>
+        <span className="small">I alt <b><Money precise v={total} /></b> pr. {dateShort(period.end)}</span>
+      </div>
+      {receiver ? (
+        <p className="small">
+          Pengene er gået fra en af dine konti til <b>{receiverName}</b>, men indsætningen på {receiverName} er ikke fundet. Det er helt normalt ved årsskiftet
+          (overførslen lander først i det nye år). Ellers: mangler der data på {receiverName} (se <b>Importér</b>), eller er indsætningen bogført som noget andet?
+        </p>
+      ) : (
+        <p className="small">
+          Beløbet stammer fra <b>interne overførsler, hvor der ikke er valgt, hvilken af dine konti pengene gik til</b>{opening ? <> – og et beløb, der er tastet ved bogføringsstart</> : ''}.
+          Løs det ved at vælge modtagerkontoen herunder. Gik pengene til en anden person eller et firma, er det ikke en intern overførsel: åbn transaktionen og vælg en udgift (eller et udlæg).
+          Er det din egen konto, som ikke er i Finstate endnu (fx en opsparing), så tilføj den under <b>Aktiver &amp; passiver</b> først.
+        </p>
+      )}
+      <ol className="transit-steps small">
+        {opening !== 0 && (
+          <li>
+            <span className="grow"><b>Startbeløb {kr(opening)}</b> tastet som "penge undervejs" pr. {dateShort(bookStart)} (Åbningsbalance). Var der ikke penge på vej mellem dine konti ved start, skal det være 0.</span>
+            <button className="btn sm" onClick={() => update((d) => ({ ...d, settings: { ...d.settings, openingTransit: 0 } }))}>Sæt til 0</button>
+            <button className="btn sm ghost" onClick={() => { onClose(); useStore.getState().goTo({ view: 'balance', key: 'balance:bookstart' }); }}>Åbningsbalance →</button>
+          </li>
+        )}
+        {rows.slice(0, 25).map(({ tx, v }) => (
+          <li key={tx.id}>
+            <span className="small muted transit-date">{dateShort(tx.date)}</span>
+            <span className="grow ellipsis" title={tx.text}>{tx.text}<span className="muted"> · {data.accounts.find((a) => a.id === tx.accountId)?.name}</span></span>
+            <b className="num"><Money precise v={v} /></b>
+            {!receiver && fixable(tx.id) && (
+              <span className="transit-fix" title="Vælg den af dine konti, pengene gik til">
+                <AccountSelect className="sm" filter={(a) => a.id !== tx.accountId && !a.archived} placeholder="— gik til konto —"
+                  onChange={(id) => id && setManual([tx.id], { type: 'internal', targetAccountId: id })} />
+              </span>
+            )}
+            <button className="btn sm ghost" title="Åbn i Kategorisér – fx hvis det ikke er en intern overførsel" onClick={() => { onClose(); useStore.getState().showTx(tx.id); }}>Vis →</button>
+          </li>
+        ))}
+        {rows.length > 25 && <li className="muted">… og {rows.length - 25} til</li>}
+      </ol>
+      {receiver && (
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn sm" onClick={() => { onClose(); useStore.getState().showTransfers({ status: 'transit' }); }}>Se overførslerne, der er undervejs →</button>
+          <button className="btn sm ghost" onClick={() => { onClose(); useStore.getState().goTo({ view: 'import', key: `import:cover:${receiver}` }); }}>Mangler data på {receiverName}? →</button>
+        </div>
+      )}
+    </div>
+  );
 }
