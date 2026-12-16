@@ -231,8 +231,13 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
       searchPlaceholder="Søg kolonne…" ariaLabel={`Kolonne: ${k}`} emptyText="Ingen kolonne matcher" onChange={(id) => setCol(k, id ?? '')} />
   );
 
+  // Nye transaktioner uden for det financial statement, der er åbent – advar, før de lægges ind.
+  const offPeriod = period ? fresh.filter((t) => t.date < period.start || t.date > period.end) : [];
+  const offSpan = offPeriod.length ? [offPeriod.map((t) => t.date).sort()[0], offPeriod.map((t) => t.date).sort().pop()!] : undefined;
+
   const doImport = () => {
     if (!preview || !p.accountId) return;
+    if (offPeriod.length && period && !confirm(`${offPeriod.length} af de ${fresh.length} nye transaktioner ligger uden for ${period.name}, som du har åbent.\n\nImportér alligevel?`)) return;
     const notes = new Map(noteFills.map((t) => [t.id, t.note!]));
     const tradeById = new Map(tradeFills.map((t) => [t.id, t.trade!]));
     const accountId = p.accountId;
@@ -411,6 +416,14 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
 
       <div className="section-label">{built && fileFirst ? 4 : 3} · Importér</div>
       {!complete && <div className="banner warn">Vælg mindst dato-, tekst- og beløbskolonne.</div>}
+      {offPeriod.length > 0 && period && offSpan && (
+        <div className="banner warn" style={{ marginBottom: 12 }}>
+          <span>⚠ <b>{offPeriod.length} af de {fresh.length} nye transaktioner ligger uden for {period.name}</b>, som du har åbent ({dateDa(offSpan[0])} – {dateDa(offSpan[1])}).
+            Er det det rigtige financial statement? Skift øverst i menuen – eller importér kun {period.name}.</span>
+          <span className="spacer" />
+          <button className="btn sm" onClick={() => onChange({ ...p, from: period.start, to: period.end })}>Kun {period.name}</button>
+        </div>
+      )}
       {complete && !p.accountId && <div className="banner warn">Vælg hvilken konto filen tilhører (trin 1).</div>}
       {preview && (
         <div className="row">

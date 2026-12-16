@@ -2,6 +2,7 @@ import { GoalsView } from './views/GoalsView';
 import { PayslipsView } from './views/PayslipsView';
 import { SecuritiesView } from './views/SecuritiesView';
 import { AttachmentViewer } from './components/AttachmentViewer';
+import { OtherYearsGuard } from './components/OtherYearsGuard';
 import { UndoLayer } from './components/Undo';
 import { StatementSwitcher } from './components/PeriodPrompt';
 import { NEEDS_REVIEW } from '../domain/classify';
@@ -76,6 +77,7 @@ export function App() {
       <NavCallout />
       <UndoLayer />
       <AttachmentViewer />
+      <OtherYearsGuard />
       <AppLockLayer />
       <nav className="nav" aria-label="Hovedmenu">
         <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate {DEMO ? <small className="demo-tag" title="Fiktive data, der kun ligger i denne fane – intet gemmes">demo</small> : <small>lokalt & privat</small>}</div>
