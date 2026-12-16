@@ -151,3 +151,25 @@ describe('hvor kommer værdien fra', () => {
     expect(valueSource(withValuation(data, acc, '2026-12-31', 50000_00), 'acc-depot', '2026-12-31')).toEqual({ kind: 'own', date: '2026-12-31' });
   });
 });
+
+describe('perioder og gevinst pr. måned', () => {
+  it('maps spans to dates, and the months of a year add up to the year', async () => {
+    const { gainSeries, monthlyGains, spanRange } = await import('./prices');
+    expect(spanRange('ytd', '2026-12-11', '2024-01-02')).toEqual({ from: '2025-12-31', to: '2026-12-11' });
+    expect(spanRange('y2025', '2026-12-11', '2024-01-02')).toEqual({ from: '2024-12-31', to: '2025-12-31' });
+    expect(spanRange('y2026', '2026-12-11', '2024-01-02')).toEqual({ from: '2025-12-31', to: '2026-12-11' });
+    expect(spanRange('3m', '2026-05-31', '2024-01-02')).toEqual({ from: '2026-02-28', to: '2026-05-31' });
+    expect(spanRange('max', '2026-12-11', '2024-01-02').from).toBe('2024-01-01');
+    const d = withDepot();
+    const months = monthlyGains(d, d.holdings!, 2025, '2026-12-11');
+    expect(months).toHaveLength(12);
+    const year = gainSeries(d, d.holdings!, '2024-12-31', '2025-12-31')!;
+    expect(months.reduce((a, m) => a + m.gain, 0)).toBe(year.points.at(-1)!.gain);
+    // Også for depotet med offset og indskud: månederne lægges præcis sammen til året.
+    const off = anchorOffset(d, 'acc-depot');
+    const dm = monthlyGains(d, d.holdings!, 2025, '2026-12-11', { offset: off });
+    expect(dm.reduce((a, m) => a + m.gain, 0)).toBe(gainSeries(d, d.holdings!, '2024-12-31', '2025-12-31', { offset: off })!.points.at(-1)!.gain);
+    const now = monthlyGains(d, d.holdings!, 2026, '2026-12-11');
+    expect(now.at(-1)).toMatchObject({ month: '2026-12', partial: true });
+  });
+});

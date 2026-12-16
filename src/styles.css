@@ -1326,3 +1326,25 @@ li.bud-row { cursor: default; }
 @media (max-width: 760px) { .nav-work { flex-direction: row; gap: 4px; } .nav-work::before { display: none; } .nav .step.work { width: 22px; height: 22px; box-shadow: none; } }
 .nav-work > button { position: relative; z-index: 1; }
 .nav-work > button:not(.active):not(:hover) { background: transparent; }
+.tl-sel { fill: color-mix(in srgb, var(--series-1) 14%, transparent); stroke: none; pointer-events: none; }
+.tl .viz { user-select: none; -webkit-user-select: none; }
+.tl-sel-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; padding: 6px 4px 8px; }
+.tl-sel-box .btn { padding: 2px 8px; }
+.mg-bar { transition: opacity .15s; }
+.mg-bar.pos { fill: var(--type-income); }
+.mg-bar.neg { fill: var(--type-expense); }
+.mg-bar.partial { opacity: .55; }
+.mg-bar.hi { opacity: .85; }
+.span-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.span-pick .seg { flex-wrap: wrap; }
+.span-pick .seg button { padding-left: 10px; padding-right: 10px; }
+.chart-head { font-size: 13.5px; }
+.chart-head b { font-size: 15px; }
+.mg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+@media (max-width: 720px) { .span-pick .seg { overflow-x: auto; flex-wrap: nowrap; max-width: 100%; scrollbar-width: none; } }
+.span-pick .seg button { white-space: nowrap; }
+@media (max-width: 720px) {
+  .prices-detail > td { padding: 10px 8px; }
+  .prices-detail .paper-chart, .prices-detail > td > .col { position: sticky; left: 8px; width: calc(100vw - 90px); max-width: calc(100vw - 90px); }
+  .tl-sel-box { font-size: 12px; }
+}

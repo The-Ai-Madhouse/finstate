@@ -7,6 +7,7 @@
 import { tradeTxs } from './brokerTrades';
 import { resolveAll } from './classify';
 import { addDays, uid } from './util';
+import { addMonths } from './goals';
 import type { AppData, Holding, PriceSeries } from './types';
 
 /** Seneste kurs på eller før datoen. */
@@ -225,7 +226,8 @@ export function gainSeries(d: AppData, holdings: Holding[], from: string, to: st
   };
   const start = valueAt(from);
   if (start === undefined) return undefined;
-  const dates = [...new Set(hs.flatMap((h) => d.prices![h.symbol].days.map(([x]) => x)).filter((x) => x > from && x <= to))].sort();
+  // Periodens sidste dag er altid med (ikke kun sidste handelsdag), så perioder i træk lægges præcis sammen.
+  const dates = [...new Set([...hs.flatMap((h) => d.prices![h.symbol].days.map(([x]) => x)).filter((x) => x > from && x <= to), to])].sort();
   const points: GainPoint[] = [{ date: from, value: start, invested: 0, gain: 0 }];
   for (const date of sample(dates, opts.max ?? 260)) {
     const value = valueAt(date);
@@ -275,4 +277,55 @@ export function valueSource(d: AppData, accountId: string, date: string): ValueS
   let best: { date: string; auto?: string } | undefined;
   for (const v of d.valuations) if (v.accountId === accountId && v.date <= date && (!best || v.date > best.date)) best = v;
   return best ? { kind: best.auto ? 'estimate' : 'own', date: best.date } : undefined;
+}
+
+// ------------------------------------------------------------------ perioder til graferne (som hos en netbroker)
+
+export type SpanId = '1d' | '1w' | '1m' | '3m' | '6m' | 'ytd' | '1y' | '3y' | '5y' | 'max' | `y${number}`;
+export const SPANS: { id: SpanId; label: string; title: string }[] = [
+  { id: '1d', label: '1D', title: 'I dag (seneste handelsdag)' },
+  { id: '1w', label: '1U', title: 'Seneste uge' },
+  { id: '1m', label: '1M', title: 'Seneste måned' },
+  { id: '3m', label: '3M', title: 'Seneste 3 måneder' },
+  { id: '6m', label: '6M', title: 'Seneste 6 måneder' },
+  { id: 'ytd', label: 'I år', title: 'Siden nytår (regnskabsåret indtil nu)' },
+  { id: '1y', label: '1Å', title: 'Seneste år' },
+  { id: '3y', label: '3Å', title: 'Seneste 3 år' },
+  { id: '5y', label: '5Å', title: 'Seneste 5 år' },
+  { id: 'max', label: 'Max', title: 'Hele perioden med kurser / siden første køb' },
+];
+
+/** Datoerne for en periode: gevinsten regnes fra værdien ved `from` (dagen før). Et regnskabsår er `y2025`. */
+export function spanRange(id: SpanId, today: string, first: string): { from: string; to: string } {
+  const y = Number(today.slice(0, 4));
+  const m = id.match(/^y(\d{4})$/);
+  if (m) { const yy = Number(m[1]); const end = `${yy}-12-31`; return { from: `${yy - 1}-12-31`, to: end < today ? end : today }; }
+  const back = (months: number) => addMonths(today, -months);
+  switch (id) {
+    case '1d': return { from: addDays(today, -1), to: today };
+    case '1w': return { from: addDays(today, -7), to: today };
+    case '1m': return { from: back(1), to: today };
+    case '3m': return { from: back(3), to: today };
+    case '6m': return { from: back(6), to: today };
+    case 'ytd': return { from: `${y - 1}-12-31`, to: today };
+    case '1y': return { from: back(12), to: today };
+    case '3y': return { from: back(36), to: today };
+    case '5y': return { from: back(60), to: today };
+    default: return { from: addDays(first, -1), to: today };
+  }
+}
+
+/** Gevinst eller tab pr. måned i et år (for papirerne – eller depotet med offset/invested som i gainSeries). */
+export function monthlyGains(d: AppData, holdings: Holding[], year: number, today: string, opts: Parameters<typeof gainSeries>[4] = {}): { month: string; gain: number; partial: boolean }[] {
+  const out: { month: string; gain: number; partial: boolean }[] = [];
+  for (let mo = 1; mo <= 12; mo++) {
+    const start = `${year}-${String(mo).padStart(2, '0')}-01`;
+    if (start > today) break;
+    const from = addDays(start, -1);
+    const end = addDays(addMonths(start, 1), -1);
+    const to = end < today ? end : today;
+    const g = gainSeries(d, holdings, from, to, { ...opts, max: 2 });
+    if (g) out.push({ month: start.slice(0, 7), gain: g.points[g.points.length - 1].gain, partial: to < end });
+  }
+  return out;
 }

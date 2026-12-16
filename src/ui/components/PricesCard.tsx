@@ -2,18 +2,18 @@
  * Kurser på aktier og fonde: søg papiret, angiv hvor mange du har, og Finstate henter kurserne (via serveren på din egen
  * computer) og gemmer dem i dine data. Depotets værdi ved hver måneds udgang lægges ind som værdiansættelser.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { dateShort, dateTimeDa, kr } from '../../domain/format';
-import { anchorOffset, depotIds, depotValueAt, gainSeries, hasEstimates, holdingYears, paperLinks, priceAt, qtyAt, sample, withDepotValues } from '../../domain/prices';
+import { SPANS, anchorOffset, depotIds, depotValueAt, gainSeries, hasEstimates, holdingYears, monthlyGains, paperLinks, priceAt, qtyAt, sample, spanRange, withDepotValues, type SpanId } from '../../domain/prices';
 import { addDays } from '../../domain/util';
 import { useEngine } from '../../store/actions';
-import { TimeLine } from './charts';
+import { MonthGainBars, TimeLine, type TimePoint } from './charts';
 import { avgCost, isUnresolved, tradeTxs, withSymbol, withTradesAsTransfers } from '../../domain/brokerTrades';
 import { syncDepots, type SyncResult } from '../depotSync';
 import type { Account, AppData, Holding } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useStore } from '../../store/store';
-import { pricesAvailable, searchPapers, type Security } from '../priceApi';
+import { fetchIntraday, pricesAvailable, searchPapers, type Intraday, type Security } from '../priceApi';
 import { DEMO } from '../../demo';
 import { InfoBox, SearchCombo } from './common';
 
@@ -281,109 +281,182 @@ function AddPaper({ depot, busy, onAdd }: { depot: Account; busy: boolean; onAdd
   );
 }
 
-type Range = '1y' | '3y' | '5y' | 'all';
-const RANGES: [Range, string][] = [['1y', '1 år'], ['3y', '3 år'], ['5y', '5 år'], ['all', 'Alt']];
-const rangeFrom = (r: Range, first: string) => (r === 'all' ? first : addDays(today(), -365 * Number(r[0])));
-const RangeSeg = ({ value, onChange }: { value: Range; onChange: (r: Range) => void }) => (
-  <div className="seg" role="radiogroup" aria-label="Periode">
-    {RANGES.map(([k, l]) => <button key={k} role="radio" aria-checked={value === k} className={value === k ? 'on plain' : ''} onClick={() => onChange(k)}>{l}</button>)}
-  </div>
-);
+const signedKr = (v: number) => { const r = Math.round(v / 100); return `${r > 0 ? '+' : r < 0 ? '−' : '±'}${kr(Math.abs(v))}`; };
+const pctTxt = (v: number, base: number) => { if (base <= 0) return ''; const p = Math.round((v / base) * 1000) / 10; return ` (${p > 0 ? '+' : p < 0 ? '−' : '±'}${Math.abs(p).toLocaleString('da-DK', { maximumFractionDigits: 1 })} %)`; };
 
-/** Gevinstperioder: regnskabets perioder (ellers kalenderår) med beholdning – plus "siden første køb". */
-type GainPeriod = { id: string; label: string; from: string; to: string };
-function gainPeriods(data: AppData, holdings: Holding[]): GainPeriod[] {
-  const first = holdings.flatMap((h) => h.changes.map((c) => c.date)).sort()[0];
-  if (!first) return [];
-  const t = today();
-  const ps: GainPeriod[] = data.periods.length
-    ? [...data.periods].sort((a, b) => (a.start < b.start ? -1 : 1)).filter((p) => p.end >= first && p.start <= t)
-      .map((p) => ({ id: p.id, label: p.name, from: addDays(p.start, -1), to: p.end < t ? p.end : t }))
-    : holdingYears(holdings, t).map((y) => ({ id: String(y), label: String(y), from: `${y - 1}-12-31`, to: `${y}-12-31` < t ? `${y}-12-31` : t }));
-  return [...ps, { id: 'all', label: 'Siden første køb', from: addDays(first, -1), to: t }];
-}
-
-function useGainPeriod(periods: GainPeriod[]) {
-  const [id, setId] = useState<string>();
-  // Standard: den seneste periode (indeværende år).
-  const cur = periods.find((p) => p.id === id) ?? periods.filter((p) => p.id !== 'all').pop() ?? periods[0];
-  const seg = (
-    <div className="seg" role="radiogroup" aria-label="Gevinst for">
-      {periods.map((p) => <button key={p.id} role="radio" aria-checked={cur?.id === p.id} className={cur?.id === p.id ? 'on plain' : ''} onClick={() => setId(p.id)}>{p.label}</button>)}
+/** Periodevalg som hos en netbroker – plus regnskabsårene, som gevinsten tæller i. */
+function SpanPicker({ value, onChange, years }: { value: SpanId; onChange: (s: SpanId) => void; years: number[] }) {
+  return (
+    <div className="span-pick">
+      <div className="seg" role="radiogroup" aria-label="Periode">
+        {SPANS.map((sp) => <button key={sp.id} role="radio" title={sp.title} aria-checked={value === sp.id} className={value === sp.id ? 'on plain' : ''} onClick={() => onChange(sp.id)}>{sp.label}</button>)}
+      </div>
+      {years.length > 0 && (
+        <div className="seg" role="radiogroup" aria-label="Regnskabsår">
+          {years.map((y) => { const id = `y${y}` as SpanId; return <button key={y} role="radio" title={`Regnskabsåret ${y}: fra ultimo ${y - 1}`} aria-checked={value === id} className={value === id ? 'on plain' : ''} onClick={() => onChange(id)}>{y}</button>; })}
+        </div>
+      )}
     </div>
   );
-  return { cur, seg };
 }
 
-const signedKr = (v: number) => `${v >= 0 ? '+' : '−'}${kr(Math.abs(v))}`;
-const fromText = (g: GainPeriod) => (g.id === 'all' ? 'første køb' : `ultimo ${dateShort(g.from)}`);
+/** Dagens kurser for papirerne (til 1D) – hentes, når 1D vælges, og gemmes ikke. */
+function useIntraday(symbols: string[], active: boolean, data: AppData) {
+  const [res, setRes] = useState<{ key: string; byS: Map<string, Intraday>; error?: string }>();
+  const key = symbols.join(',');
+  useEffect(() => {
+    if (!active || !symbols.length) return;
+    let alive = true;
+    (async () => {
+      const byS = new Map<string, Intraday>();
+      try {
+        for (const sym of symbols) byS.set(sym, await fetchIntraday(sym, data.prices?.[sym]?.days.at(-1)?.[1]));
+        if (alive) setRes({ key, byS });
+      } catch (e) { if (alive) setRes({ key, byS, error: (e as Error).message }); }
+    })();
+    return () => { alive = false; };
+  }, [active, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return res?.key === key ? res : undefined;
+}
+
+/** Dagens værdi/gevinst for papirerne: antal × (kurs − gårsdagens lukkekurs), lagt sammen over tidspunkterne. */
+function intradayGain(holdings: Holding[], byS: Map<string, Intraday>, data: AppData): TimePoint[] {
+  const t = today();
+  const parts = holdings.map((h) => ({ q: qtyAt(h, t), d: byS.get(h.symbol), prev: byS.get(h.symbol)?.prevClose ?? priceAt(data.prices?.[h.symbol], addDays(t, -1))?.price ?? 0 })).filter((x) => x.q && x.d?.points.length);
+  const times = [...new Set(parts.flatMap((x) => x.d!.points.map(([ts]) => ts)))].sort();
+  return times.map((ts) => {
+    let gain = 0, value = 0;
+    for (const x of parts) {
+      const last = x.d!.points.filter(([u]) => u <= ts).pop() ?? x.d!.points[0];
+      gain += Math.round(x.q * (last[1] - x.prev)); value += Math.round(x.q * last[1]);
+    }
+    return { date: ts, value: gain, extra: [{ label: 'Værdi', value }] };
+  });
+}
 
 /** Ét papir: vejledende kursgraf (med dine køb/salg) eller din gevinst på papiret – og links til at se det andre steder. */
 function PaperChart({ h, data }: { h: Holding; data: AppData }) {
   const s = data.prices![h.symbol];
   const [mode, setMode] = useState<'price' | 'gain'>('price');
-  const [range, setRange] = useState<Range>('1y');
-  const from = rangeFrom(range, s.days[0]?.[0] ?? today());
+  const [span, setSpan] = useState<SpanId>('ytd');
+  const t = today();
+  const firstChange = h.changes.map((c) => c.date).sort()[0] ?? t;
+  const years = holdingYears([h], t);
+  const { from, to } = spanRange(span, t, mode === 'price' ? (s.days[0]?.[0] ?? t) : firstChange);
+  const intra = useIntraday([h.symbol], span === '1d', data);
   const markers = h.changes.map((c) => ({ date: c.date, kind: c.qty > 0 ? 'buy' as const : 'sell' as const, text: `${dateShort(c.date)}: ${c.qty > 0 ? 'køb' : 'salg'} ${fmtQty(Math.abs(c.qty))} stk.` }));
-  const { cur, seg } = useGainPeriod(gainPeriods(data, [h]));
-  const gain = mode === 'gain' && cur ? gainSeries(data, [h], cur.from, cur.to) : undefined;
-  const last = gain?.points[gain.points.length - 1];
+  const year = /^y\d{4}$/.test(span) ? Number(span.slice(1)) : Number(t.slice(0, 4));
+  const months = monthlyGains(data, [h], year, t);
+
+  let chart: ReactNode, head: ReactNode;
+  if (span === '1d') {
+    const d = intra?.byS.get(h.symbol);
+    if (!intra) chart = <div className="small muted">Henter dagens kurser …</div>;
+    else if (intra.error || !d?.points.length) chart = <div className="small muted">Ingen kurser i dag{intra.error ? ` (${intra.error})` : ' – børsen har måske ikke åbnet endnu'}.</div>;
+    else if (mode === 'price') {
+      const pts: TimePoint[] = d.points.map(([date, value]) => ({ date, value }));
+      const base = d.prevClose ?? pts[0].value, last = pts[pts.length - 1].value;
+      head = <>Kurs <b>{kr(last)}</b> · <span className={last >= base ? 'pos' : 'neg'}>{signedKr(last - base)}{pctTxt(last - base, base)}</span> i dag</>;
+      chart = <TimeLine label="Kurs" intraday points={pts} />;
+    } else {
+      const pts = intradayGain([h], intra.byS, data);
+      const g = pts[pts.length - 1]?.value ?? 0;
+      head = <>Din gevinst i dag <b className={g >= 0 ? 'pos' : 'neg'}>{signedKr(g)}</b></>;
+      chart = <TimeLine label="Gevinst i dag" intraday zero signed points={pts} />;
+    }
+  } else if (mode === 'price') {
+    const base = priceAt(s, from);
+    const pts: TimePoint[] = [...(base ? [{ date: from, value: base.price }] : []), ...sample(s.days.filter(([d]) => d > from && d <= to), 320).map(([date, value]) => ({ date, value }))];
+    const last = pts[pts.length - 1];
+    if (base && last) head = <>Kurs <b>{kr(last.value)}</b> · <span className={last.value >= base.price ? 'pos' : 'neg'}>{signedKr(last.value - base.price)}{pctTxt(last.value - base.price, base.price)}</span> i perioden</>;
+    chart = <TimeLine label="Kurs" points={pts} markers={markers} />;
+  } else {
+    const g = gainSeries(data, [h], from, to);
+    const last = g?.points[g.points.length - 1];
+    if (g && last) head = <>Din gevinst <b className={last.gain >= 0 ? 'pos' : 'neg'}>{signedKr(last.gain)}</b> · værdi {kr(last.value)} − {kr(g.start)} ved start − sat ind {kr(last.invested)}</>;
+    chart = g ? <TimeLine label="Gevinst" zero signed markers={markers} points={g.points.map((p) => ({ date: p.date, value: p.gain, extra: [{ label: 'Værdi', value: p.value }, { label: 'Sat ind netto', value: p.invested }] }))} />
+      : <div className="small muted">Mangler kurser til at regne gevinsten for perioden.</div>;
+  }
+
   return (
-    <div className="col viz-root" style={{ gap: 8 }}>
+    <div className="col viz-root paper-chart" style={{ gap: 10 }}>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <div className="seg" role="radiogroup" aria-label="Graf">
           <button role="radio" aria-checked={mode === 'price'} className={mode === 'price' ? 'on plain' : ''} onClick={() => setMode('price')}>Kurs</button>
           <button role="radio" aria-checked={mode === 'gain'} className={mode === 'gain' ? 'on plain' : ''} onClick={() => setMode('gain')}>Din gevinst</button>
         </div>
-        {mode === 'price' ? <RangeSeg value={range} onChange={setRange} /> : seg}
         <span className="grow" />
         <span className="small prices-links">Se papiret hos {paperLinks(h.symbol, s.name, h.isin).map((l, i) => <span key={l.label}>{i ? ' · ' : ''}<a href={l.url} target="_blank" rel="noreferrer noopener">{l.label} ↗</a></span>)}</span>
       </div>
-      {mode === 'price' ? (
-        <>
-          <TimeLine label="Kurs" points={sample(s.days.filter(([d]) => d >= from), 320).map(([date, value]) => ({ date, value }))} markers={markers} />
-          <span className="small muted">Vejledende lukkekurs pr. stk. i kroner{s.currency !== 'DKK' ? ` (omregnet fra ${s.currency})` : ''}. Stiplede streger er dine køb (grøn) og salg (rød).</span>
-        </>
-      ) : gain && last && cur ? (
-        <>
-          <TimeLine label="Gevinst" zero signed points={gain.points.map((g) => ({ date: g.date, value: g.gain, extra: [{ label: 'Værdi', value: g.value }, { label: 'Sat ind netto', value: g.invested }] }))} markers={markers} />
-          <span className="small muted">Værdi {kr(last.value)} − {fromText(cur)} {kr(gain.start)} − sat ind netto siden {kr(last.invested)} = <b className={last.gain >= 0 ? 'pos' : 'neg'}>{signedKr(last.gain)}</b>.{cur.id !== 'all' && ' Gevinsten starter forfra fra 0 i hver periode.'}</span>
-        </>
-      ) : <span className="small muted">Mangler kurser til at regne gevinsten for perioden.</span>}
+      <SpanPicker value={span} onChange={setSpan} years={years} />
+      {head && <div className="small chart-head">{head}</div>}
+      {chart}
+      <span className="small muted">
+        {mode === 'price' ? <>Vejledende lukkekurs pr. stk. i kroner{s.currency !== 'DKK' ? ` (omregnet fra ${s.currency})` : ''}. Stiplede streger er dine køb (grøn) og salg (rød).</>
+          : <>Gevinst = værdi − værdien ved periodens start − køb + salg i perioden; den starter forfra fra 0 i hver periode.</>}
+        {' '}Træk hen over grafen for at markere en periode.
+      </span>
+      <div className="mg-head"><h4 className="md-h">Gevinst eller tab pr. måned · {year}</h4><span className="small muted">{signedKr(months.reduce((a, m) => a + m.gain, 0))} i alt</span></div>
+      <MonthGainBars items={months} />
     </div>
   );
 }
 
-/** Hele depotet: årets gevinst (forfra fra sidste års ultimo) uden det, du har sat ind. */
+/** Hele depotet: gevinst i den valgte periode (forfra fra periodens start) uden det, du har sat ind – og pr. måned. */
 function DepotGain({ depot, holdings, data }: { depot: Account; holdings: Holding[]; data: AppData }) {
   const hs = holdings.filter((h) => !isUnresolved(h));
-  const { cur, seg } = useGainPeriod(gainPeriods(data, hs));
-  // Værdien følger depotets estimat, så ultimo/primo er dine egne værdier, hvor du har tastet dem.
+  const t = today();
+  const [span, setSpan] = useState<SpanId>('ytd');
+  const first = hs.flatMap((h) => h.changes.map((c) => c.date)).sort()[0] ?? t;
+  const years = holdingYears(hs, t);
+  const { from, to } = spanRange(span, t, first);
   // "Sat ind" = alt, der er flyttet til depotet i regnskabet (køb/salg og andre indskud) – samme tal som årets afkast bruger.
   const ledger = useEngine().ledger;
   const transfers = ledger.postings.filter((p) => p.txId && p.ref === `acc:${depot.id}`);
-  const invested = (from: string, to: string) => transfers.reduce((sum, p) => (p.date > from && p.date <= to ? sum + p.amount : sum), 0);
-  const g = cur ? gainSeries(data, hs, cur.from, cur.to, { offset: anchorOffset(data, depot.id), invested }) : undefined;
+  const invested = (f: string, tt: string) => transfers.reduce((sum, p) => (p.date > f && p.date <= tt ? sum + p.amount : sum), 0);
+  const opts = { offset: anchorOffset(data, depot.id), invested };
+  const intra = useIntraday(hs.map((h) => h.symbol), span === '1d', data);
+  const g = span === '1d' ? undefined : gainSeries(data, hs, from, to, opts);
+  const year = /^y\d{4}$/.test(span) ? Number(span.slice(1)) : Number(t.slice(0, 4));
+  const months = monthlyGains(data, hs, year, t, opts);
   const last = g?.points[g.points.length - 1];
-  if (!g || !last || !cur) return null;
-  const base = g.start + Math.max(0, last.invested);
-  const pct = base > 0 ? (last.gain / base) * 100 : undefined;
+  const dayPts = span === '1d' && intra ? intradayGain(hs, intra.byS, data) : [];
+  const dayGain = dayPts[dayPts.length - 1]?.value;
+  const base = g ? g.start + Math.max(0, last?.invested ?? 0) : 0;
+  const pct = last && base > 0 ? (last.gain / base) * 100 : undefined;
+  const isYear = /^y\d{4}$/.test(span) || span === 'ytd';
   return (
     <div className="prices-gain viz-root">
       <div className="row" style={{ alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-        <h3 className="viz-title grow">Din gevinst i {depot.name} – {cur.id === 'all' ? 'siden første køb' : cur.label}</h3>
-        {seg}
+        <h3 className="viz-title grow">Din gevinst i {depot.name} – uden det, du har sat ind</h3>
       </div>
-      <div className="prices-tiles">
-        <div className="viz-tile"><div className="small ink2">Gevinst</div><div className={`viz-tile-v ${last.gain >= 0 ? 'pos' : 'neg'}`}>{signedKr(last.gain)}</div>{pct !== undefined && <div className="small muted">{pct >= 0 ? '+' : '−'}{Math.abs(pct).toLocaleString('da-DK', { maximumFractionDigits: 1 })} % af udgangspunkt + indsat</div>}</div>
-        <div className="viz-tile"><div className="small ink2">{cur.id === 'all' ? 'Ved start' : `Ultimo ${dateShort(cur.from)}`}</div><div className="viz-tile-v">{kr(g.start)}</div><div className="small muted">udgangspunktet</div></div>
-        <div className="viz-tile"><div className="small ink2">Sat ind netto</div><div className="viz-tile-v">{kr(last.invested)}</div><div className="small muted">flyttet til depotet i perioden</div></div>
-        <div className="viz-tile"><div className="small ink2">Værdi {last.date === today() || last.date >= addDays(today(), -5) ? 'nu' : dateShort(last.date)}</div><div className="viz-tile-v">{kr(last.value)}</div><div className="small muted">estimat</div></div>
-      </div>
-      <TimeLine label="Gevinst" zero signed points={g.points.map((p) => ({ date: p.date, value: p.gain, extra: [{ label: 'Værdi', value: p.value }, { label: 'Sat ind netto', value: p.invested }] }))} />
+      <SpanPicker value={span} onChange={setSpan} years={years} />
+      {span === '1d' ? (
+        <>
+          <div className="prices-tiles">
+            <div className="viz-tile"><div className="small ink2">Gevinst i dag</div><div className={`viz-tile-v ${(dayGain ?? 0) >= 0 ? 'pos' : 'neg'}`}>{dayGain === undefined ? '…' : signedKr(dayGain)}</div><div className="small muted">antal × (kurs − gårsdagens lukkekurs)</div></div>
+          </div>
+          {!intra ? <div className="small muted">Henter dagens kurser …</div>
+            : dayPts.length > 1 ? <TimeLine label="Gevinst i dag" intraday zero signed points={dayPts} />
+            : <div className="small muted">Ingen kurser i dag{intra.error ? ` (${intra.error})` : ' – børsen har måske ikke åbnet endnu'}.</div>}
+        </>
+      ) : g && last ? (
+        <>
+          <div className="prices-tiles">
+            <div className="viz-tile"><div className="small ink2">Gevinst</div><div className={`viz-tile-v ${last.gain >= 0 ? 'pos' : 'neg'}`}>{signedKr(last.gain)}</div>{pct !== undefined && <div className="small muted">{pct >= 0 ? '+' : '−'}{Math.abs(pct).toLocaleString('da-DK', { maximumFractionDigits: 1 })} % af udgangspunkt + indsat</div>}</div>
+            <div className="viz-tile"><div className="small ink2">{isYear ? `Ultimo ${dateShort(from)}` : `Ved start ${dateShort(from)}`}</div><div className="viz-tile-v">{kr(g.start)}</div><div className="small muted">udgangspunktet</div></div>
+            <div className="viz-tile"><div className="small ink2">Sat ind netto</div><div className="viz-tile-v">{kr(last.invested)}</div><div className="small muted">flyttet til depotet i perioden</div></div>
+            <div className="viz-tile"><div className="small ink2">Værdi {last.date >= addDays(t, -5) ? 'nu' : dateShort(last.date)}</div><div className="viz-tile-v">{kr(last.value)}</div><div className="small muted">estimat</div></div>
+          </div>
+          <TimeLine label="Gevinst" zero signed points={g.points.map((p) => ({ date: p.date, value: p.gain, extra: [{ label: 'Værdi', value: p.value }, { label: 'Sat ind netto', value: p.invested }] }))} />
+        </>
+      ) : <div className="small muted">Mangler kurser til at regne gevinsten for perioden.</div>}
+      <div className="mg-head"><h4 className="md-h">Gevinst eller tab pr. måned · {year}</h4><span className="small muted">{signedKr(months.reduce((a, m) => a + m.gain, 0))} i alt{year === Number(t.slice(0, 4)) ? ' indtil nu' : ''}</span></div>
+      <MonthGainBars items={months} />
       <span className="small muted">
-        Gevinst = værdi − {fromText(cur)} − det, du har flyttet til depotet (køb, salg og indskud){cur.id !== 'all' ? ' – den starter forfra fra 0 i hver periode' : ''}. Værdien er depotets estimat (beholdning × kurs, justeret til de værdier, du selv har tastet),
-        så ved periodens udgang er gevinsten lig årets afkast i regnskabet, når du har tastet ultimo. Udbetalt udbytte er ikke med.
+        Gevinst = værdi − værdien ved periodens start − det, du har flyttet til depotet (køb, salg og indskud); den starter forfra i hver periode.
+        Værdien er depotets estimat (beholdning × kurs, justeret til de værdier, du selv har tastet), så et regnskabsårs gevinst er lig årets afkast i regnskabet,
+        når du har tastet ultimo. Træk hen over grafen for at markere en periode. Udbetalt udbytte er ikke med.
       </span>
     </div>
   );

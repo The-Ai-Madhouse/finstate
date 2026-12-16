@@ -22,7 +22,7 @@ import type { Plugin } from 'vite';
 import { Auth, AuthError, SESSION_DAYS } from './auth.ts';
 import { newDataKey, open, otpauthUri, seal } from './crypto.ts';
 import { BankError, EnableBanking, parseKey, toBankTxs, type BankConfig } from './bank.ts';
-import { PriceError, fetchHistory, searchSecurities } from './prices.ts';
+import { PriceError, fetchHistory, fetchIntraday, searchSecurities } from './prices.ts';
 import { APP_COOKIE, AppLock } from './applock.ts';
 
 const MAX_BODY = 200 * 1024 * 1024;
@@ -365,6 +365,7 @@ export function handler(root: string, opts: HandlerOptions = {}) {
       if (url.pathname.startsWith('/api/prices')) {
         try {
           if (url.pathname === '/api/prices/search' && req.method === 'GET') return send(res, 200, { results: await searchSecurities(url.searchParams.get('q') ?? '') });
+          if (url.pathname === '/api/prices/intraday' && req.method === 'GET') return send(res, 200, await fetchIntraday(url.searchParams.get('symbol') ?? ''));
           if (url.pathname === '/api/prices/history' && req.method === 'POST') {
             const b = await json<{ symbol?: string; from?: string }>();
             return send(res, 200, await fetchHistory(String(b.symbol ?? ''), String(b.from ?? '')));

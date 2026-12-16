@@ -95,3 +95,31 @@ export async function fetchPrices(symbol: string, from: string): Promise<History
   if (DEMO) { await new Promise((r) => setTimeout(r, 250)); return demoHistory(symbol, from); }
   return api<History>('/api/prices/history', { symbol, from });
 }
+
+export interface Intraday { symbol: string; currency: string; prevClose?: number; points: [string, number][] }
+
+/** Dagens kurser hvert 5. minut (seneste handelsdag) – hentes kun til grafen og gemmes ikke. */
+export async function fetchIntraday(symbol: string, lastClose?: number): Promise<Intraday> {
+  if (DEMO) {
+    await new Promise((r) => setTimeout(r, 150));
+    // Fiktiv handelsdag 9–17 i dag (eller seneste hverdag) omkring den seneste lukkekurs.
+    const d = new Date();
+    // Før børsen åbner (eller i weekenden): seneste handelsdag – som hos kursleverandøren.
+    if (d.getHours() < 9) d.setDate(d.getDate() - 1);
+    while (d.getDay() % 6 === 0) d.setDate(d.getDate() - 1);
+    let seed = [...symbol, ...d.toDateString()].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 3);
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32 - 0.5; };
+    const base = lastClose ?? 10000;
+    const now = new Date();
+    const points: [string, number][] = [];
+    let v = base;
+    for (let m = 9 * 60; m <= 17 * 60; m += 5) {
+      const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(m / 60), m % 60);
+      if (d.toDateString() === now.toDateString() && t > now) break;
+      v *= 1 + rnd() * 0.004;
+      points.push([t.toISOString(), Math.round(v)]);
+    }
+    return { symbol, currency: 'DKK', prevClose: base, points };
+  }
+  return api<Intraday>(`/api/prices/intraday?symbol=${encodeURIComponent(symbol)}`);
+}

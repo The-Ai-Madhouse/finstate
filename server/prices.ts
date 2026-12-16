@@ -112,3 +112,41 @@ export async function fetchHistory(symbol: string, from: string, http: Fetch = f
   }
   return { symbol: c.meta.symbol || symbol, name: c.meta.longName || c.meta.shortName || symbol, currency: cur, exchange: c.meta.fullExchangeName, days };
 }
+
+export interface Intraday {
+  symbol: string;
+  currency: string;
+  /** Sidste lukkekurs før dagen (øre, DKK) – udgangspunktet for dagens ændring. */
+  prevClose?: number;
+  /** [ISO-tidspunkt, kurs i øre (DKK)] hvert 5. minut i seneste handelsdag. Gemmes ikke – kun til grafen. */
+  points: [string, number][];
+}
+
+/** Dagens kurser (seneste handelsdag) hvert 5. minut – til "1 dag" i grafen. */
+export async function fetchIntraday(symbol: string, http: Fetch = fetch): Promise<Intraday> {
+  if (!SYMBOL.test(symbol)) throw new PriceError('Ugyldigt papir.', 400);
+  const j = await getJson(http, `${BASE}/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m&includePrePost=false`) as
+    { chart?: { result?: (Chart & { meta: { chartPreviousClose?: number; previousClose?: number } })[] | null } };
+  const c = j.chart?.result?.[0];
+  if (!c) throw new PriceError('Ingen kurser i dag for papiret.', 404);
+  let cur = c.meta.currency ?? 'DKK', scale = 1;
+  if (cur === 'GBp' || cur === 'GBX') { cur = 'GBP'; scale = 0.01; }
+  if (cur === 'ZAc') { cur = 'ZAR'; scale = 0.01; }
+  let fx = 1;
+  if (cur !== 'DKK') {
+    if (!/^[A-Z]{3}$/.test(cur)) throw new PriceError(`Ukendt valuta: ${cur}`);
+    const r = await getJson(http, `${BASE}/v8/finance/chart/${encodeURIComponent(`${cur}DKK=X`)}?range=5d&interval=1d`) as { chart?: { result?: Chart[] | null } };
+    const rc = r.chart?.result?.[0];
+    const closesFx = (rc?.indicators.quote[0]?.close ?? []).filter((v): v is number => typeof v === 'number' && v > 0);
+    if (!closesFx.length) throw new PriceError(`Ingen valutakurs ${cur}/DKK.`);
+    fx = closesFx[closesFx.length - 1];
+  }
+  const close = c.indicators.quote[0]?.close ?? [];
+  const points: [string, number][] = [];
+  (c.timestamp ?? []).forEach((t, i) => {
+    const v = close[i];
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) points.push([new Date(t * 1000).toISOString(), Math.round(v * scale * fx * 100)]);
+  });
+  const prev = c.meta.chartPreviousClose ?? c.meta.previousClose;
+  return { symbol: c.meta.symbol || symbol, currency: cur, prevClose: prev ? Math.round(prev * scale * fx * 100) : undefined, points };
+}

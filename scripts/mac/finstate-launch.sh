@@ -6,6 +6,8 @@
 #   finstate-launch.sh stop    stop Finstate (når du vælger "Afslut" i Dock)
 #   finstate-launch.sh status  kører Finstate? (exit 0 = ja)
 #   finstate-launch.sh server  start kun serveren (efter en opdatering) – vinduet låses op fra Dock
+#   finstate-launch.sh unlock-url  (bruges af Finstate.app) start serveren om nødvendigt, godkend med Touch ID og udskriv
+#                                  en engangsadresse, der låser appens vindue op
 #
 # Finstate kører kun på din egen computer (127.0.0.1). Data ligger krypteret i ~/Documents/Finstate – samme mappe som
 # "npm start". Applås: Finstate åbnes kun efter Touch ID eller din Mac-adgangskode, og låses igen efter et kvarter uden
@@ -57,14 +59,29 @@ authenticate() {
   fail "Forkert adgangskode."
 }
 
-# Lås et nyt vindue op: serveren giver en engangskode (kun til den, der kender appens hemmelige token), og vinduet åbnes med den.
-unlock_open() {
+# Engangsadresse, der låser et vindue op: serveren giver en engangskode (kun til den, der kender appens hemmelige token).
+grant_url() {
   local code
   code="$(openssl rand -hex 32)"
   curl -fsS -m 3 -X POST "$URL/api/app/grant" -H "X-Finstate-Launcher: $(cat "$TOKENFILE" 2>/dev/null)" \
     -H 'Content-Type: application/json' -d "{\"code\":\"$code\"}" >/dev/null 2>&1 \
-    || fail "Finstate kunne ikke låses op. Afslut Finstate i Dock (højreklik → Afslut) og åbn den igen."
-  open_ui "$URL/api/app/unlock?code=$code"
+    || fail "Finstate kunne ikke låses op. Afslut Finstate (cmd+Q) og åbn den igen."
+  echo "$URL/api/app/unlock?code=$code"
+}
+
+# Lås et nyt vindue op og åbn det.
+unlock_open() {
+  local u
+  u="$(grant_url)" || exit 1
+  open_ui "$u"
+}
+
+# Til Finstate.app: start serveren om nødvendigt, godkend (Touch ID/adgangskode) og udskriv adressen, vinduet skal åbne.
+unlock_url() {
+  running || serve
+  if [ "$LOCK" = no ]; then echo "$URL"; return 0; fi
+  authenticate
+  grant_url
 }
 
 # Klik på ikonet, mens Finstate kører: allerede låst op → vis vinduet; ellers Touch ID først.
@@ -129,6 +146,8 @@ case "${1:-start}" in
   start) start ;;
   open) if running; then show; else start; fi ;;
   server) running || serve ;;
+  unlock-url) unlock_url ;;
+  url) echo "$URL" ;;
   stop) stop ;;
   status) running ;;
   *) fail "Brug: $0 start|open|stop|status" ;;
