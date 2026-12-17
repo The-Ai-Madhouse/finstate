@@ -9,6 +9,7 @@
  */
 import type { AppData, Category } from './types';
 import { newCategoryId } from './defaults';
+import { kommuneRates, LANDSGENNEMSNIT } from './kommuner';
 import type { Ledger } from './ledger';
 
 export interface TaxStep { name: string; rate: number; limit: number }
@@ -105,15 +106,30 @@ export interface TaxYear {
 }
 
 export interface TaxSettings {
-  /** Kommuneskat og kirkeskat i procent (fx 25,05 og 0,8). */
-  kommune: number;
-  kirke: number;
+  /** Din kommune – satserne slås op i kommuner.ts (pr. år). */
+  kommuneName?: string;
+  /** Egne satser i procent (fx 25,05 og 0,8) – bruges, når der ikke er valgt en kommune. */
+  kommune?: number;
+  kirke?: number;
   church: boolean;
   cats?: Record<string, TaxKind>;
   years: Record<string, TaxYear>;
 }
 
-export const defaultTaxSettings = (): TaxSettings => ({ kommune: 25.0, kirke: 0.7, church: true, years: {} });
+export const defaultTaxSettings = (): TaxSettings => ({ church: true, years: {} });
+
+/**
+ * Kommune- og kirkeskat for året: din kommunes satser → dine egne satser → landsgennemsnittet.
+ * Kirkeskatten er 0, hvis du ikke er medlem af folkekirken.
+ */
+export function localRates(s: Pick<TaxSettings, 'kommuneName' | 'kommune' | 'kirke' | 'church'>, year: number): { kommune: number; kirke: number; source: 'kommune' | 'own' | 'avg'; exact: boolean } {
+  const k = kommuneRates(s.kommuneName, year);
+  const avg = LANDSGENNEMSNIT[year] ?? LANDSGENNEMSNIT[Math.max(...Object.keys(LANDSGENNEMSNIT).map(Number))];
+  const r = k ? { kommune: k.kommune, kirke: k.kirke, source: 'kommune' as const, exact: k.exact }
+    : s.kommune !== undefined ? { kommune: s.kommune, kirke: s.kirke ?? avg[1], source: 'own' as const, exact: true }
+    : { kommune: avg[0], kirke: avg[1], source: 'avg' as const, exact: !!LANDSGENNEMSNIT[year] };
+  return { ...r, kirke: s.church ? r.kirke : 0 };
+}
 
 /** Skattetypen gættet ud fra navnet – undefined, hvis navnet ikke siger noget (så arves fra hovedkategorien). */
 export function guessTaxKindStrong(c: Pick<Category, 'name' | 'kind'>): TaxKind | undefined {
@@ -323,8 +339,8 @@ export function salaryIn(d: AppData, ledger: Ledger, s: TaxSettings, year: numbe
   if (netOnly > 0) {
     // Hele årets udbetalte løn regnes om samlet (så personfradraget kun bruges én gang).
     const { rates } = taxRatesFor(year);
-    const kirke = s.church ? s.kirke : 0;
-    const g = grossFromNet(netOnly, rates, s.kommune, kirke);
+    const lr = localRates(s, year);
+    const g = grossFromNet(netOnly, rates, lr.kommune, lr.kirke);
     out.netOnly.amount = netOnly;
     out.gross += g.gross; out.aSkat += g.tax; out.am += g.am;
     // Fordel skønnet på månederne i forhold til det udbetalte.
@@ -481,7 +497,7 @@ export function taxStatus(d: AppData, ledger: Ledger, s: TaxSettings, year: numb
   const udbytte = udbytteIn(d, ledger, s, year);
   const udbytteGross = Math.round(udbytte / (1 - rates.aktieLow));
   const aktie = udbytteGross + (yr.aktieGain ?? 0) + (extra?.aktie ?? 0);
-  const kirke = s.church ? s.kirke : 0;
+  const lr = localRates(s, year);
   const bIn = incomeOfKind(d, ledger, s, year, 'b');
   const bIncome = Math.max(0, bIn.total);
   const ov = incomeOfKind(d, ledger, s, year, 'overforsel');
@@ -489,7 +505,7 @@ export function taxStatus(d: AppData, ledger: Ledger, s: TaxSettings, year: numb
     amBase: p.amBase + extraAm + bGross,
     // AM-bidrag: det faktiske fra lønsedlerne + 8 % af honorarer og anden AM-pligtig indkomst (betales over årsopgørelsen).
     am: p.am + Math.round((extraAm + bGross) * rates.am),
-    pension: p.pension, otherPersonal: extraPlain + ovGross, kapital: kapital.net + (extra?.kapital ?? 0), aktie, deductions, kommune: s.kommune, kirke,
+    pension: p.pension, otherPersonal: extraPlain + ovGross, kapital: kapital.net + (extra?.kapital ?? 0), aktie, deductions, kommune: lr.kommune, kirke: lr.kirke,
   });
   // Overførsler (fx SU) står udbetalt i banken: find beløbet før skat, så skatten af dem er trukket korrekt oven i resten.
   let ovGross = 0;

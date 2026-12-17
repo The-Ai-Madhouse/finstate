@@ -1462,3 +1462,4 @@ li.bud-row { cursor: default; }
 @media (max-width: 720px) { .tax-rec { flex-direction: column; align-items: flex-start; } .tax-kind-seg { justify-content: flex-start; } .tax-cats td { display: block; } .tax-cats td.num { text-align: left; } }
 .depot-type { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .depot-type .seg { flex-wrap: wrap; }
+.kommune-combo { min-width: 240px; }

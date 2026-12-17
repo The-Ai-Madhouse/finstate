@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { demoData } from './demo';
 import { buildEngine } from './engine';
 import { befordring, deductionTotal, findDeductions, kmPerDay } from './fradrag';
+import { localRates } from './tax';
+import { KOMMUNE_NAVNE } from './kommuner';
 import { calcTax, defaultTaxSettings, missingRecommended, taxKindOf, withRecommendedCategories, grossFromNet, guessTaxKind, reopenDeadline, salaryIn, taxRatesFor, taxStatus, taxSteps, TAX_RATES } from './tax';
 
 const base = { pension: 0, otherPersonal: 0, kapital: 0, aktie: 0, deductions: 0, kommune: 25, kirke: 0.7 };
@@ -114,7 +116,11 @@ describe('årsopgørelse fra data', () => {
     const s = defaultTaxSettings();
     const a = taxStatus(d, e.ledger, s, 2025, '2026-01-10', 0);
     const b = taxStatus(d, e.ledger, s, 2025, '2026-01-10', 10_000_00);
-    expect(a.calc.total - b.calc.total).toBe(Math.round(0.257 * 10_000_00));
+    // Uden valgt kommune: landsgennemsnittet for 2025 (25,07 % + 0,87 %).
+    expect(a.calc.total - b.calc.total).toBe(Math.round(0.2594 * 10_000_00));
+    // Med en kommune: dens satser.
+    const k = { ...s, kommuneName: 'København' };
+    expect(taxStatus(d, e.ledger, k, 2025, '2026-01-10', 0).calc.total - taxStatus(d, e.ledger, k, 2025, '2026-01-10', 10_000_00).calc.total).toBe(Math.round(0.243 * 10_000_00));
   });
 });
 
@@ -208,5 +214,16 @@ describe('skattetyper', () => {
     expect(d2.tax?.cats?.[fp.id]).toBe('loen');
     const su = d2.categories.find((c) => c.name === 'SU');
     if (su) expect(taxKindOf(d2, d2.tax!, su.id)).toBe('overforsel');
+  });
+});
+
+describe('kommuner', () => {
+  it('kender alle 98 kommuner og slår satserne op pr. år', () => {
+    expect(KOMMUNE_NAVNE).toHaveLength(98);
+    expect(localRates({ kommuneName: 'København', church: true }, 2026)).toEqual({ kommune: 23.39, kirke: 0.8, source: 'kommune', exact: true });
+    expect(localRates({ kommuneName: 'København', church: false }, 2026).kirke).toBe(0);
+    expect(localRates({ kommuneName: 'København', church: true }, 2030).exact).toBe(false);
+    expect(localRates({ kommune: 24, kirke: 0.5, church: true }, 2026)).toMatchObject({ kommune: 24, kirke: 0.5, source: 'own' });
+    expect(localRates({ church: true }, 2026)).toMatchObject({ kommune: 25.05, kirke: 0.87, source: 'avg' });
   });
 });

@@ -8,15 +8,18 @@ import { dateDa, kr } from '../../domain/format';
 import { befordring, deductionTotal, findDeductions, kmPerDay, type DedInfo, type DedKey } from '../../domain/fradrag';
 import { suPaymentMonths } from '../../domain/su';
 import { DEPOT_LABEL, paperIncome, paperTaxYear, type DepotYear } from '../../domain/paperTax';
-import { defaultTaxSettings, reopenDeadline, TAX_KIND_HINT, TAX_KIND_LABEL, taxCategories, taxKindOf, taxKindSource, taxSteps, missingRecommended, withRecommendedCategories, taxStatus, type TaxExtra, type TaxKind, type TaxSettings, type TaxStatus, type TaxYear } from '../../domain/tax';
+import { defaultTaxSettings, reopenDeadline, TAX_KIND_HINT, TAX_KIND_LABEL, taxCategories, taxKindOf, taxKindSource, taxSteps, missingRecommended, localRates, withRecommendedCategories, taxStatus, type TaxExtra, type TaxKind, type TaxSettings, type TaxStatus, type TaxYear } from '../../domain/tax';
 import { uid } from '../../domain/util';
 import { useEngine, usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
-import { InfoBox } from '../components/common';
+import { InfoBox, SearchCombo } from '../components/common';
+import { KOMMUNE_NAVNE, kommuneRates } from '../../domain/kommuner';
 import { usePayslipRefresh } from '../payslipRefresh';
 
 type Tab = 'aar' | 'forskud' | 'fradrag';
 const TAB_KEY = 'finstate:ui:skatTab';
+const OWN = '__egne';
+const fmtPct = (v: number) => `${v.toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
 const KINDS: TaxKind[] = ['loen', 'b', 'overforsel', 'kapital', 'aktie', 'off'];
 const today = () => new Date().toISOString().slice(0, 10);
 const readTab = (): Tab => { try { const v = localStorage.getItem(TAB_KEY); return v === 'forskud' || v === 'fradrag' ? v : 'aar'; } catch { return 'aar'; } };
@@ -86,6 +89,8 @@ function DataNotes({ st, goFradrag }: { st: TaxStatus; goFradrag?: () => void })
   if (s.splitOnly) notes.push(<>{s.splitOnly} lønninger er opdelt uden lønseddel – AM-bidraget er sat til 8 % af lønnen, og resten af skatten regnes som A-skat.</>);
   if (su.total > 0 && !hasSuLine && !st.overforsel.count) notes.push(<>Der er SU i dine bankdata ({kr(su.total)} udbetalt), men den står ikke i en kategori med skattetypen <b>Overførsel</b>. SU er skattepligtig – sæt SU-kategoriens skattetype under Indstillinger nederst, så regner Finstate skatten af den.</>);
   if (!s.slips && !s.splitOnly && !s.netOnly.count) notes.push(<>Der er ingen løn i {st.year}. Har du løn, så tjek under Indstillinger nederst, at lønkategorien tæller som løn.</>);
+  const lr = localRates(data.tax ?? defaultTaxSettings(), st.year);
+  if (lr.source === 'avg') notes.push(<>Ingen kommune valgt – landsgennemsnittet for kommune- og kirkeskat er brugt. Vælg din kommune under Indstillinger nederst.</>);
   if (!st.exactRates) notes.push(<>Skattesatserne for {st.year} kendes ikke i Finstate – nærmeste kendte år er brugt.</>);
   if (goFradrag && st.deductions === 0) notes.push(<>Ingen fradrag er regnet med endnu. <button className="linkish" onClick={goFradrag}>Gennemgå glemte fradrag →</button></>);
   if (!notes.length) return null;
@@ -234,6 +239,7 @@ function TaxSettingsCard({ tax, year, setTax }: { tax: TaxSettings; year: number
   const cats = taxCategories(e.data, e.ledger, year);
   const missing = missingRecommended(e.data.categories);
   const pct = (s: string) => Number(s.replace(',', '.')) || 0;
+  const lr = localRates(tax, year);
   const setKind = (id: string, k: TaxKind | undefined) => setTax((s) => {
     const c = { ...s.cats };
     if (k) c[id] = k; else delete c[id];
@@ -260,15 +266,29 @@ function TaxSettingsCard({ tax, year, setTax }: { tax: TaxSettings; year: number
     <div className="card">
       <h2>Indstillinger</h2>
       <div className="row" style={{ gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label className="field">Kommuneskat (%)
-          <input className="sm" style={{ width: 90 }} inputMode="decimal" defaultValue={String(tax.kommune).replace('.', ',')} onChange={(ev) => setTax((s) => ({ ...s, kommune: pct(ev.target.value) }))} />
+        <label className="field">Din kommune
+          <SearchCombo className="sm kommune-combo" ariaLabel="Kommune" placeholder="Vælg kommune" searchPlaceholder="Søg kommune…" emptyText="Ingen kommune matcher"
+            value={tax.kommuneName ?? (tax.kommune !== undefined ? OWN : undefined)}
+            options={[...KOMMUNE_NAVNE.map((n) => { const r = kommuneRates(n, year)!; return { id: n, label: n, hint: `· ${fmtPct(r.kommune)} + ${fmtPct(r.kirke)}` }; }), { id: OWN, label: 'Andre satser – skriv selv' }]}
+            onChange={(v) => setTax((s) => (v === OWN ? { ...s, kommuneName: undefined, kommune: s.kommune ?? lr.kommune, kirke: s.kirke ?? lr.kirke } : { ...s, kommuneName: v || undefined }))} />
         </label>
-        <label className="field">Kirkeskat (%)
-          <input className="sm" style={{ width: 90 }} inputMode="decimal" disabled={!tax.church} defaultValue={String(tax.kirke).replace('.', ',')} onChange={(ev) => setTax((s) => ({ ...s, kirke: pct(ev.target.value) }))} />
-        </label>
+        {tax.kommuneName === undefined && tax.kommune !== undefined && (
+          <>
+            <label className="field">Kommuneskat (%)
+              <input className="sm" style={{ width: 90 }} inputMode="decimal" defaultValue={String(tax.kommune).replace('.', ',')} onChange={(ev) => setTax((s) => ({ ...s, kommune: pct(ev.target.value) }))} />
+            </label>
+            <label className="field">Kirkeskat (%)
+              <input className="sm" style={{ width: 90 }} inputMode="decimal" disabled={!tax.church} defaultValue={String(tax.kirke ?? '').replace('.', ',')} onChange={(ev) => setTax((s) => ({ ...s, kirke: pct(ev.target.value) }))} />
+            </label>
+          </>
+        )}
         <label className="row small" style={{ gap: 6, paddingBottom: 8 }}><input type="checkbox" checked={tax.church} onChange={(ev) => setTax((s) => ({ ...s, church: ev.target.checked }))} /> Medlem af folkekirken</label>
       </div>
-      <p className="small muted" style={{ marginTop: 6 }}>Din kommune- og kirkeskat står på din forskudsopgørelse og årsopgørelse. Standard er cirka landsgennemsnittet (25,0 % og 0,7 %).</p>
+      <p className="small muted" style={{ marginTop: 6 }}>
+        {lr.source === 'kommune' ? <>{tax.kommuneName} {year}: kommuneskat <b>{fmtPct(lr.kommune)}</b>{tax.church ? <>, kirkeskat <b>{fmtPct(lr.kirke)}</b></> : ' (ikke medlem af folkekirken – ingen kirkeskat)'}{lr.exact ? '' : ` – satserne for ${year} kendes ikke endnu, nærmeste år er brugt`}. Kilde: Danmarks Statistik.</>
+          : lr.source === 'own' ? <>Dine egne satser bruges. De står på din forskudsopgørelse og årsopgørelse.</>
+          : <>Ingen kommune valgt – landsgennemsnittet bruges ({fmtPct(lr.kommune)}{tax.church ? ` + ${fmtPct(lr.kirke)} kirkeskat` : ''}). Vælg din kommune for et præcist tal.</>}
+      </p>
 
       <h3 className="md-h" style={{ marginTop: 16 }}>Skattetype for dine indtægter</h3>
       <p className="small muted" style={{ marginTop: 2 }}>
