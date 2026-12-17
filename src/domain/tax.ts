@@ -139,7 +139,9 @@ export interface TaxYear {
   /** Antal børn, du betaler børnebidrag for. */
   bidragBoern?: number;
   /** Tal fra din forskudsopgørelse (øre). */
-  forskud?: { loen?: number; b?: number; fradrag?: number; kapital?: number };
+  forskud?: { loen?: number; b?: number; su?: number; fradrag?: number; kapital?: number };
+  /** Den importerede forskudsopgørelse (PDF) – det aflæste, og selve filen. */
+  forskudDoc?: { doc: import('./forskud').ForskudDoc; at: string; file: string; attachment?: import('./types').Attachment };
 }
 
 export interface TaxSettings {
@@ -149,6 +151,8 @@ export interface TaxSettings {
   kommune?: number;
   kirke?: number;
   church: boolean;
+  /** Dit link til forskudsopgørelsen på skat.dk. */
+  forskudUrl?: string;
   /** Under 15 år til folkepensionsalderen (giver 32 % ekstra pensionsfradrag i stedet for 12 %). */
   nearPension?: boolean;
   /** Kommuneskatter hentet fra Danmarks Statistik i appen. */

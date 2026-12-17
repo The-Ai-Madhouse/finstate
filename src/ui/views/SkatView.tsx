@@ -4,6 +4,11 @@
  * lønsedler, bankdata og det, du skriver ind – Finstate har ingen forbindelse til Skat og indberetter intet.
  */
 import { useMemo, useState } from 'react';
+import type { Attachment } from '../../domain/types';
+import { viewAttachment } from '../components/AttachmentViewer';
+import { deleteFile, previewAttachment, saveFile } from '../../store/attachments';
+import { pdfLines } from '../payslipPdf';
+import { forskudFigures, forskudFound, parseForskud, type ForskudDoc } from '../../domain/forskud';
 import { dateDa, kr } from '../../domain/format';
 import { befordring, broFradrag, deductionTotal, findDeductions, kmPerDay, privatePensionOf, type DedInfo, type DedKey } from '../../domain/fradrag';
 import { suPaymentMonths } from '../../domain/su';
@@ -482,13 +487,22 @@ function DepotTaxCard({ depots, year }: { depots: DepotYear[]; year: number }) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 function ForskudTab({ st, yr, deds, setYear }: { st: TaxStatus; yr: TaxYear; deds: DedInfo[]; setYear: (f: (y: TaxYear) => TaxYear) => void }) {
+  const tax = useStore((s) => s.data.tax) ?? defaultTaxSettings();
   const f = yr.forskud ?? {};
   const setF = (patch: Partial<NonNullable<TaxYear['forskud']>>) => setYear((y) => ({ ...y, forskud: { ...y.forskud, ...patch } }));
   // Finstates tal i samme form som forskudsopgørelsen.
-  const mine = { loen: st.projected.gross - st.salary.pensionOwn - st.salary.atp, b: st.b.income, fradrag: st.deductions, kapital: st.kapital.net };
-  const rows: { key: keyof typeof mine; label: string; hint: string; neg?: boolean }[] = [
-    { key: 'loen', label: 'Lønindkomst (før AM-bidrag)', hint: 'Personlig indkomst · lønindkomst – A-indkomst, hvoraf der betales AM-bidrag' },
+  const mine = { loen: st.projected.gross - st.salary.pensionOwn - st.salary.atp, b: st.b.income, su: st.overforsel.gross, fradrag: st.deductions, kapital: st.kapital.net };
+  const lr = localRates(tax, st.year);
+  const kk = (lr.kommune + lr.kirke) / 100;
+  // Ca. skat pr. ekstra krone (til "hvad betyder forskellen") – vejledende.
+  const rate: Record<keyof typeof mine, number> = {
+    loen: st.rates.am + (1 - st.rates.am) * (st.rates.bund + kk), b: st.rates.am + (1 - st.rates.am) * (st.rates.bund + kk),
+    su: st.rates.bund + kk, fradrag: kk, kapital: st.kapital.net < 0 ? kk + st.rates.negKapNedslag : kk + st.rates.bund,
+  };
+  const rows: { key: keyof typeof mine; label: string; hint: string; neg?: boolean; felt?: string }[] = [
+    { key: 'loen', label: 'Lønindkomst (før AM-bidrag)', hint: 'Personlig indkomst · lønindkomst – A-indkomst, hvoraf der betales AM-bidrag', felt: 'felt 201' },
     { key: 'b', label: 'Honorarer (B-indkomst)', hint: 'Personlig indkomst · honorarer, freelance m.v., hvor der ikke er trukket skat' },
+    { key: 'su', label: 'SU (før skat)', hint: 'Personlig indkomst · stipendier fra SU' },
     { key: 'fradrag', label: 'Fradrag (kørsel, fagforening, a-kasse, gaver, service)', hint: 'Ligningsmæssige fradrag – uden beskæftigelsesfradrag' },
     { key: 'kapital', label: 'Kapitalindkomst (renter ind − renter ud)', hint: 'Renteudgifter skrives med minus', neg: true },
   ];
@@ -500,7 +514,8 @@ function ForskudTab({ st, yr, deds, setYear }: { st: TaxStatus; yr: TaxYear; ded
       <ResultHero st={st} label={st.result > 0 ? `Trækkes der for lidt? Forventet restskat ${st.year}` : `Trækkes der for meget? Forventet tilbage ${st.year}`} />
       <div className="card">
         <h2>Tjek din forskudsopgørelse</h2>
-        <p className="small ink2" style={{ marginTop: 0 }}>Forskudsopgørelsen er Skats gæt på dit år – den bestemmer din trækprocent og dit fradrag. Skriv tallene fra din forskudsopgørelse (skat.dk → Forskudsopgørelse), så sammenligner Finstate med det, dine data viser{st.running ? ' for hele året' : ''}.</p>
+        <p className="small ink2" style={{ marginTop: 0 }}>Forskudsopgørelsen er Skats gæt på dit år – den bestemmer din trækprocent og dit fradrag. Importér PDF'en fra skat.dk (eller skriv tallene), så sammenligner Finstate med det, dine data viser{st.running ? ' for hele året' : ''}.</p>
+        <ForskudImport year={st.year} yr={yr} setYear={setYear} />
         <table className="tax-table forskud-table">
           <thead><tr><th /><th className="num">Forskudsopgørelsen</th><th className="num">Finstate</th><th className="num">Forskel</th></tr></thead>
           <tbody>
@@ -521,14 +536,26 @@ function ForskudTab({ st, yr, deds, setYear }: { st: TaxStatus; yr: TaxYear; ded
         {typed && (off.length ? (
           <div className="banner warn tax-advice" style={{ marginTop: 12 }}>
             <div>
-              <b>Din forskudsopgørelse afviger fra dine data:</b>
-              <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                {off.map((r) => <li key={r.key}>{r.label.split(' (')[0]}: skriv ca. <b>{kr(mine[r.key])}</b> i stedet for {kr(f[r.key] ?? 0)}.</li>)}
+              <b>Det bør du rette – og hvorfor:</b>
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }}>
+                {off.map((r) => {
+                  const diff = mine[r.key] - (f[r.key] ?? 0);
+                  // Mere indkomst (eller færre fradrag) end forskudsopgørelsen regner med → der trækkes for lidt.
+                  const more = r.key === 'fradrag' ? diff < 0 : diff > 0;
+                  const eff = Math.round(Math.abs(diff) * rate[r.key]);
+                  return (
+                    <li key={r.key}>
+                      <b>{r.label.split(' (')[0]}</b>: skriv ca. <b>{kr(mine[r.key])}</b> i stedet for {kr(f[r.key] ?? 0)}{r.felt ? ` (${r.felt})` : ''}.{' '}
+                      <span className="ink2">Dine data viser {kr(Math.abs(diff))} {diff > 0 ? 'mere' : 'mindre'} end forskudsopgørelsen regner med – så trækkes der ca. <b>{kr(eff)} for {more ? 'lidt' : 'meget'}</b> i skat ({more ? 'restskat' : 'penge tilbage'}), hvis du ikke retter det.</span>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
-            <a className="btn sm" href="https://skat.dk/borger/forskudsopgoerelse" target="_blank" rel="noreferrer noopener">Ret på skat.dk ↗</a>
+            <a className="btn sm" href={tax.forskudUrl ?? 'https://skat.dk/borger/forskudsopgoerelse'} target="_blank" rel="noreferrer noopener">Ret på skat.dk ↗</a>
           </div>
         ) : <div className="banner ok" style={{ marginTop: 12 }}>Din forskudsopgørelse passer med dine data (inden for 5 %). 👍</div>)}
+        {yr.forskudDoc && <ForskudExtraChecks doc={yr.forskudDoc.doc} st={st} />}
         {openDed.length > 0 && <p className="small" style={{ marginBottom: 0 }}>Husk også fradrag, du selv skal skrive ind: {openDed.map((d) => `${d.label.toLowerCase()} (${kr(d.amount)})`).join(', ')}.</p>}
       </div>
       <InfoBox label="Hvorfor betyder det noget?">
@@ -663,4 +690,88 @@ function DedCard({ d, yr, st, setDed, setYear }: { d: DedInfo; yr: TaxYear; st: 
       {d.more && <InfoBox label="Læs mere">{d.more}</InfoBox>}
     </div>
   );
+}
+
+/** Importér forskudsopgørelsen (PDF): link til skat.dk, forhåndsvisning (med PDF'en), og brug tallene først, når du siger til. */
+function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYear: (f: (y: TaxYear) => TaxYear) => void }) {
+  const update = useStore((s) => s.update);
+  const tax = useStore((s) => s.data.tax) ?? defaultTaxSettings();
+  const [st, setSt] = useState<{ file: File; doc?: ForskudDoc; error?: string; busy?: boolean }>();
+  const pick = async (file?: File) => {
+    if (!file) return;
+    setSt({ file, busy: true });
+    try {
+      const doc = parseForskud(await pdfLines(file, 6));
+      setSt(forskudFound(doc) ? { file, doc } : { file, error: 'Kunne ikke finde tal – er det forskudsopgørelsen (PDF fra skat.dk)?' });
+    } catch (e) { setSt({ file, error: `PDF'en kunne ikke læses: ${(e as Error).message}` }); }
+  };
+  const use = async () => {
+    if (!st?.doc) return;
+    const doc = st.doc, file = st.file;
+    const fig = forskudFigures(doc);
+    const old = yr.forskudDoc?.attachment;
+    let attachment: Attachment | undefined;
+    try { attachment = await saveFile(file, `Forskudsopgørelse ${doc.year ?? year}`); } catch { /* vises uden fil */ }
+    setYear((y) => ({ ...y, forskud: { ...y.forskud, ...Object.fromEntries(Object.entries(fig).filter(([, v]) => v !== undefined)) }, forskudDoc: { doc, at: new Date().toISOString(), file: file.name, attachment } }));
+    if (old) void deleteFile(old);
+    setSt(undefined);
+  };
+  const d = st?.doc;
+  const fig = d ? forskudFigures(d) : undefined;
+  return (
+    <div className="forskud-import">
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label className="field" style={{ flex: '1 1 300px' }}>Link til din forskudsopgørelse
+          <input className="sm" type="url" placeholder="fx https://skat.dk/…" defaultValue={tax.forskudUrl ?? ''} key={tax.forskudUrl ?? ''} aria-label="Link til forskudsopgørelsen"
+            onBlur={(ev) => { const v = ev.target.value.trim(); if (v !== (tax.forskudUrl ?? '')) update((x) => ({ ...x, tax: { ...(x.tax ?? defaultTaxSettings()), forskudUrl: v ? (/^https?:\/\//i.test(v) ? v : `https://${v}`) : undefined } })); }} />
+        </label>
+        <a className="btn sm" href={tax.forskudUrl ?? 'https://skat.dk/borger/forskudsopgoerelse'} target="_blank" rel="noreferrer noopener">{tax.forskudUrl ? 'Åbn siden ↗' : 'Forskudsopgørelsen på skat.dk ↗'}</a>
+        <label className="btn sm">{st?.busy ? 'Læser …' : '📄 Importér forskudsopgørelse (PDF)'}<input type="file" accept="application/pdf,.pdf" hidden onChange={(ev) => void pick(ev.target.files?.[0])} /></label>
+        {yr.forskudDoc?.attachment && <button className="btn sm ghost" onClick={() => viewAttachment(yr.forskudDoc!.attachment!)}>📄 Vis importeret ({yr.forskudDoc.doc.year ?? year})</button>}
+      </div>
+      {yr.forskudDoc && !st && <p className="small muted" style={{ margin: '6px 0 0' }}>Importeret {dateDa(yr.forskudDoc.at.slice(0, 10))} fra {yr.forskudDoc.file}{yr.forskudDoc.doc.card ? ` · ${yr.forskudDoc.doc.card.kind} med trækprocent ${yr.forskudDoc.doc.card.traekprocent ?? '?'} og ${kr(yr.forskudDoc.doc.card.perMonth ?? 0)} i fradrag pr. måned` : ''}. <button className="linkish" onClick={() => { const a = yr.forskudDoc?.attachment; setYear((y) => ({ ...y, forskudDoc: undefined })); if (a) void deleteFile(a); }}>Fjern</button></p>}
+      {st?.error && <div className="banner error small" style={{ marginTop: 8 }}>{st.error}</div>}
+      {d && fig && (
+        <div className="stmt-preview">
+          <div className="row small" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span><b>{st!.file.name}</b> · forskudsopgørelse {d.year ?? '?'}{d.kommune ? ` · ${d.kommune} kommune` : ''}</span>
+            <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st!.file, st!.file.name))}>📄 Vis PDF</button>
+          </div>
+          {d.year && d.year !== year && <div className="banner warn small" style={{ marginTop: 8 }}>Forskudsopgørelsen er for {d.year}, men du har {year} åben. Tallene bliver sammenlignet med dine data for {year}.</div>}
+          <table className="small stmt-table" style={{ marginTop: 6 }}><tbody>
+            {[
+              ['Lønindkomst før AM-bidrag', fig.loen], ['Honorarer', fig.b], ['SU før skat', fig.su], ['Kapitalindkomst', fig.kapital], ['Fradrag (uden beskæftigelsesfradrag)', fig.fradrag],
+              ['Skattepligtig indkomst', d.skattepligtig], ['Samlet forskudsskat inkl. AM-bidrag', d.samletSkat],
+            ].filter(([, v]) => v !== undefined).map(([l, v]) => <tr key={l as string}><td>{l}</td><td className="num">{kr(v as number)}</td></tr>)}
+            {d.kommunePct !== undefined && <tr><td>Kommuneskat / kirkeskat</td><td className="num">{d.kommunePct.toLocaleString('da-DK')} %{d.kirkePct !== undefined ? ` / ${d.kirkePct.toLocaleString('da-DK')} %` : ''}</td></tr>}
+            {d.card && <tr><td>{d.card.kind === 'frikort' ? 'Frikort' : d.card.kind === 'bikort' ? 'Bikort' : 'Hovedkort'}</td><td className="num">trækprocent {d.card.traekprocent ?? '?'} · {kr(d.card.perMonth ?? 0)} pr. måned</td></tr>}
+          </tbody></table>
+          <div className="row" style={{ gap: 8, marginTop: 8 }}>
+            <button className="btn sm primary" onClick={() => void use()}>Brug tallene i sammenligningen</button>
+            <button className="btn sm ghost" onClick={() => setSt(undefined)}>Annullér</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Ekstra tjek fra den importerede forskudsopgørelse: kommuneskat og samlet skat. */
+function ForskudExtraChecks({ doc, st }: { doc: ForskudDoc; st: TaxStatus }) {
+  const update = useStore((s) => s.update);
+  const tax = useStore((s) => s.data.tax) ?? defaultTaxSettings();
+  const lr = localRates(tax, st.year);
+  const out: React.ReactNode[] = [];
+  if (doc.kommunePct !== undefined && Math.abs(doc.kommunePct - lr.kommune) > 0.005) {
+    const name = doc.kommune && KOMMUNE_NAVNE.find((n) => n.toLowerCase() === doc.kommune!.toLowerCase().replace(/s$/, '') || n.toLowerCase() === doc.kommune!.toLowerCase());
+    out.push(<li key="k">Forskudsopgørelsen bruger kommuneskat <b>{doc.kommunePct.toLocaleString('da-DK')} %</b>{doc.kommune ? ` (${doc.kommune})` : ''}, Finstate bruger {lr.kommune.toLocaleString('da-DK')} %.{' '}
+      {name && <button className="linkish" onClick={() => update((x) => ({ ...x, tax: { ...(x.tax ?? defaultTaxSettings()), kommuneName: name } }))}>Brug {name} i Finstate</button>}</li>);
+  }
+  if (doc.samletSkat !== undefined) {
+    const diff = st.calc.total - doc.samletSkat;
+    if (Math.abs(diff) > 1000_00) out.push(<li key="s">Forskudsopgørelsen regner med <b>{kr(doc.samletSkat)}</b> i skat i alt (inkl. AM-bidrag) – dine data giver ca. <b>{kr(st.calc.total)}</b>. Forskellen på {kr(Math.abs(diff))} er det, der ender som {diff > 0 ? 'restskat' : 'penge tilbage'}, hvis forskudsopgørelsen ikke rettes.</li>);
+  }
+  if (doc.card?.kind === 'bikort') out.push(<li key="c">Kortet på forskudsopgørelsen er et <b>bikort</b> (ingen fradrag): det er normalt, hvis du har dit hovedkort et andet sted – fx hos SU eller din arbejdsgiver. Tjek på skat.dk, hvem der har hentet hvilket kort.</li>);
+  if (!out.length) return null;
+  return <div className="banner info small" style={{ marginTop: 10 }}><ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>{out}</ul></div>;
 }
