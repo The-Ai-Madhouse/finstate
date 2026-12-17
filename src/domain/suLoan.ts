@@ -17,6 +17,8 @@ export interface SuLoanSettings {
   interestCategoryId?: string;
   /** Kategorien til SU (indtægt). Uden: findes ud fra navnet (eller oprettes). */
   suCategoryId?: string;
+  /** Dit link til siden, hvor du henter kontoudtoget (fx selvbetjening.studielaan.dk). */
+  statementUrl?: string;
   /** Importerede kontoudtog for studiegæld. */
   statements?: import('./studyDebt').StatementRecord[];
   /** Alle SU-betalinger indeholder lån (så kan beløbene ikke skelnes – brug lånet direkte). */
@@ -143,7 +145,8 @@ export function withLoanAccountMoved(d: AppData, from: string, to: string): AppD
   const re = <T extends { type: string; targetAccountId?: string }>(c: T): T => (c.type === 'internal' && c.targetAccountId === from ? { ...c, targetAccountId: to } : c);
   return {
     ...d,
-    txs: d.txs.map((t) => (t.manual?.targetAccountId === from || t.splits?.some((x) => x.targetAccountId === from)
+    txs: d.txs.map((t) => (t.origin === 'kontoudtog' && t.accountId === from ? { ...t, accountId: to }
+      : t.manual?.targetAccountId === from || t.splits?.some((x) => x.targetAccountId === from)
       ? { ...t, manual: t.manual ? re(t.manual) : t.manual, splits: t.splits?.map(re) } : t)),
     valuations: d.valuations.filter((v) => !(v.accountId === from && v.auto)).map((v) => (v.accountId === from && /kontoudtog/i.test(v.note ?? '') ? { ...v, accountId: to } : v)),
     su: d.su?.loan ? { ...d.su, loan: { ...d.su.loan, accountId: to } } : d.su,
@@ -173,6 +176,7 @@ export function withLoanInterestCategory(d: AppData, categoryId: string): AppDat
   if (!loan) return d;
   return {
     ...d,
+    txs: d.txs.map((t) => (t.origin === 'kontoudtog' && t.accountId === loan.accountId ? { ...t, manual: { type: 'expense' as const, categoryId } } : t)),
     valuations: d.valuations.map((v) => (v.accountId === loan.accountId && v.adjustments.some((x) => /kontoudtog/i.test(x.note ?? ''))
       ? { ...v, adjustments: v.adjustments.map((x) => (/kontoudtog/i.test(x.note ?? '') ? { ...x, categoryId } : x)) } : v)),
     su: { ...d.su!, loan: { ...loan, interestCategoryId: categoryId } },

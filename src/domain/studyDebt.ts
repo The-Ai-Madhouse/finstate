@@ -148,13 +148,10 @@ export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatem
   const sum = summarizeStudyDebt(s);
   const dates = new Set(sum.anchors.map((a) => a.date));
   const note = `Kontoudtog studiegæld (${fileName})`;
-  // Renten bogføres KUN med udtogets egne rentetilskrivninger (på deres dato). Resten af en ændring, der ikke er forklaret
-  // af flytninger i banken, får ingen kategori – så skal du selv tage stilling til den.
-  const interestOn = (date: string) => s.loans.flatMap((l) => l.entries).filter((e) => e.kind === 'interest' && e.date === date).reduce((a, e) => a + e.amount, 0);
-  const added = sum.anchors.map((a) => {
-    const i = interestOn(a.date);
-    return { id: uid('val'), accountId, date: a.date, value: a.value, adjustments: i && interestCategoryId ? [{ id: uid('adj'), categoryId: interestCategoryId, amount: -i, note: 'Rentetilskrivning (kontoudtog)' }] : [], note };
-  });
+  // Renter bogføres ikke her: de tilføjes som transaktioner, når du har godkendt dem (se interestTxs). Indtil da står en
+  // ændring, der ikke er forklaret af flytninger, uden kategori – så du selv tager stilling.
+  void interestCategoryId;
+  const added = sum.anchors.map((a) => ({ id: uid('val'), accountId, date: a.date, value: a.value, adjustments: [], note }));
   const valuations = [...d.valuations.filter((v) => !(v.accountId === accountId && (dates.has(v.date) || v.auto))), ...added];
   const matched = matchPayouts(d, sum.payouts);
   const splitBy = new Map(matched.filter((m) => m.tx).map((m) => [m.tx!.id, m.amount]));
@@ -171,6 +168,7 @@ export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatem
     loans: s.loans.map((l) => l.name), interest: sum.interest, interestDeductible: s.totals?.interestDeductible, payouts: sum.payouts.reduce((a, p) => a + p.amount, 0), lastPayout: sum.payouts[sum.payouts.length - 1]?.amount,
     split: splitBy.size, unmatched: unmatched.length, lastBalance: sum.last ? -sum.last.value : undefined, checks: checkStudyDebt(s), totals: s.totals,
     valuationIds: added.map((v) => v.id),
+    interestLines: interestLines(s, accountId),
     txBefore: d.txs.filter((t) => splitBy.has(t.id)).map((t) => ({ txId: t.id, manual: t.manual, splits: t.splits })),
   };
   return { data: { ...d, valuations, txs }, anchors: sum.anchors.length, split: splitBy.size, unmatched, record };
@@ -235,13 +233,19 @@ export interface StatementRecord {
   checks: DebtCheck[];
   totals?: DebtTotals;
   valuationIds: string[];
+  /** Udtogets rentetilskrivninger (til at vise og godkende). */
+  interestLines?: InterestLine[];
+  /** Rentetilskrivninger, du har godkendt og fået tilføjet som transaktioner. */
+  interestTxIds?: string[];
   /** Betalingernes kategorisering før importen. */
   txBefore: { txId: string; manual?: import('./types').Classification; splits?: import('./types').Split[] }[];
 }
 
 /** Fjern en import: dens facit-værdier fjernes, og betalinger, den delte op (og som ikke er rettet siden), sættes tilbage. */
-export function removeStatement(d: AppData, accountId: string, rec: Pick<StatementRecord, 'valuationIds' | 'txBefore'>): AppData {
+export function removeStatement(d: AppData, accountId: string, rec: Pick<StatementRecord, 'valuationIds' | 'txBefore' | 'interestTxIds'>): AppData {
   const vids = new Set(rec.valuationIds);
+  const iids = new Set(rec.interestTxIds ?? []);
+  if (iids.size) d = { ...d, txs: d.txs.filter((t) => !iids.has(t.id)) };
   const before = new Map(rec.txBefore.map((x) => [x.txId, x]));
   return {
     ...d,
@@ -253,4 +257,29 @@ export function removeStatement(d: AppData, accountId: string, rec: Pick<Stateme
       return ours ? { ...t, manual: b.manual, splits: b.splits } : t;
     }),
   };
+}
+
+export interface InterestLine { date: string; loan: string; amount: number; id: string }
+
+/** Kontoudtogets rentetilskrivninger – til at vise og godkende. id er fast, så samme rente ikke kommer med to gange. */
+export function interestLines(s: StudyDebtStatement, accountId: string): InterestLine[] {
+  return s.loans.flatMap((l) => l.entries.filter((e) => e.kind === 'interest').map((e, i) => ({
+    date: e.date, loan: l.name, amount: e.amount,
+    id: `rente-${accountId}-${e.date}-${l.name.toLowerCase().replace(/[^a-z0-9]+/g, '')}-${i}`,
+  }))).sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+/**
+ * Tilføj de godkendte rentetilskrivninger som transaktioner på lånet (udgift i rentekategorien). Så kan du se hver
+ * rentetilskrivning, og de giver renteudgiften i regnskabet og under Skat.
+ */
+export function withInterestTxs(d: AppData, accountId: string, lines: InterestLine[], categoryId: string | undefined, now = new Date().toISOString()): { data: AppData; ids: string[] } {
+  const have = new Set(d.txs.map((t) => t.id));
+  const fresh = lines.filter((l) => !have.has(l.id));
+  const seq = d.txs.reduce((m, t) => Math.max(m, t.seq ?? 0), 0);
+  const txs = fresh.map((l, i) => ({
+    id: l.id, accountId, date: l.date, text: `Rentetilskrivning ${l.loan}`, amount: -l.amount, seq: seq + i + 1, importedAt: now,
+    origin: 'kontoudtog' as const, manual: { type: 'expense' as const, categoryId },
+  }));
+  return { data: { ...d, txs: [...d.txs, ...txs] }, ids: lines.map((l) => l.id) };
 }

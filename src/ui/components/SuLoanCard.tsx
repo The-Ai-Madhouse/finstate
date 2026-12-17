@@ -13,7 +13,7 @@ import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { CategoryCombo, InfoBox, SearchCombo } from './common';
 import { defaultTaxSettings, kapitalIn, taxKindOf, taxKindSource } from '../../domain/tax';
-import { applyStudyDebt, checkStudyDebt, matchPayouts, parseStudyDebt, removeStatement, summarizeStudyDebt, type StatementRecord, type StudyDebtStatement } from '../../domain/studyDebt';
+import { applyStudyDebt, checkStudyDebt, matchPayouts, parseStudyDebt, removeStatement, summarizeStudyDebt, withInterestTxs, type StatementRecord, type StudyDebtStatement } from '../../domain/studyDebt';
 import { ensureSuCategory } from '../../domain/suAuto';
 import { pdfLines } from '../payslipPdf';
 
@@ -103,7 +103,7 @@ export function SuLoanCard({ year }: { year: number }) {
       </div>
       {unexplained !== 0 && (
         <div className="banner warn small tax-advice" style={{ marginTop: 10 }}>
-          <div><b>{kr(Math.abs(unexplained))} på SU-lånet i {year} kan ikke forklares</b> af kontoudtogets renter og flytningerne i banken – typisk udbetalinger, der mangler i dine bankdata. Det står uden kategori, til du selv afgør det (importér banken for perioden, eller vælg hvad det er under Aktiver &amp; passiver).</div>
+          <div><b>{kr(Math.abs(unexplained))} på SU-lånet i {year} kan ikke forklares</b> af kontoudtogets renter og flytningerne i banken – typisk udbetalinger, der mangler i dine bankdata{loan.statements?.some((r) => r.interestLines?.length && !r.interestTxIds?.length) ? ', eller kontoudtogets renter, som du ikke har tilføjet endnu (se oversigten nedenfor)' : ''}. Det står uden kategori, til du selv afgør det (importér banken for perioden, eller vælg hvad det er under Aktiver &amp; passiver).</div>
           <button className="btn sm" onClick={() => useStore.getState().goTo({ view: 'balance', key: `post:${loan.accountId}:category`, ctx: { open: loan.accountId } })}>Se posten →</button>
         </div>
       )}
@@ -190,6 +190,15 @@ export function SuLoanCard({ year }: { year: number }) {
 
       <h3 className="md-h" style={{ marginTop: 16 }}>Kontoudtog fra studiegæld</h3>
       <p className="small muted" style={{ marginTop: 2 }}>Det præcise: hent kontoudtoget på borger.dk (Din studiegæld → Kontoudtog) og gem det som PDF. Finstate læser det her på din computer og bruger restgælden ved hver rentetilskrivning og de præcise lånebeløb.</p>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 8 }}>
+        <label className="field" style={{ flex: '1 1 320px' }}>Link til siden, hvor du henter kontoudtoget
+          <input className="sm" type="url" placeholder="fx https://selvbetjening.studielaan.dk/…" defaultValue={loan.statementUrl ?? ''} key={loan.statementUrl ?? ''}
+            onBlur={(ev) => { const v = ev.target.value.trim(); if (v !== (loan.statementUrl ?? '')) set({ statementUrl: /^https?:\/\//i.test(v) ? v : v ? `https://${v}` : undefined }); }} aria-label="Link til kontoudtog" />
+        </label>
+        <a className="btn sm" href={loan.statementUrl ?? 'https://www.borger.dk/oekonomi-skat-su/SU-og-oekonomi-under-uddannelse/Studiegaeld-oversigt'} target="_blank" rel="noreferrer noopener">
+          {loan.statementUrl ? 'Åbn siden ↗' : 'Studiegæld på borger.dk ↗'}
+        </a>
+      </div>
       <StatementImport />
       {loan.statements?.length ? <StatementList loan={loan} /> : null}
 
@@ -207,7 +216,7 @@ export function SuLoanCard({ year }: { year: number }) {
 function StatementImport() {
   const update = useStore((s) => s.update);
   const data = useStore((s) => s.data);
-  const [st, setSt] = useState<{ name: string; parsed?: StudyDebtStatement; error?: string; busy?: boolean; done?: string }>();
+  const [st, setSt] = useState<{ name: string; parsed?: StudyDebtStatement; error?: string; busy?: boolean; done?: string; recId?: string }>();
   const pick = async (f?: File) => {
     if (!f) return;
     setSt({ name: f.name, busy: true });
@@ -238,13 +247,14 @@ function StatementImport() {
       const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts } } };
       return withSuAuto(next, today()).data;
     });
-    if (res) setSt({ name: st.name, done: `Kontoudtoget er brugt: ${res.anchors} restgælder som facit, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – de står uden kategori (ikke som renter), til du importerer banken for perioden eller selv afgør dem.` : ''}` });
+    if (res) setSt({ name: st.name, recId: res.record.id, done: `Kontoudtoget er brugt: ${res.anchors} restgælder som facit, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – de står uden kategori (ikke som renter), til du importerer banken for perioden eller selv afgør dem.` : ''}` });
   };
   return (
     <div className="stmt-import">
       <label className="btn sm">{st?.busy ? 'Læser …' : '📄 Vælg kontoudtog (PDF)'}<input type="file" accept="application/pdf,.pdf" hidden onChange={(ev) => void pick(ev.target.files?.[0])} /></label>
       {st?.error && <div className="banner error small" style={{ marginTop: 8 }}>{st.error}</div>}
       {st?.done && <div className="banner ok small" style={{ marginTop: 8 }}>{st.done}</div>}
+      {st?.recId && <InterestConfirm recId={st.recId} />}
       {sum && st?.parsed && !st.done && (
         <div className="stmt-preview">
           <div className="small"><b>{st.name}</b> · kontoudtog {st.parsed.year} · {st.parsed.loans.map((l) => `${l.name} (${l.entries.length} posteringer)`).join(', ')}</div>
@@ -311,14 +321,52 @@ function StatementList({ loan }: { loan: SuLoanSettings }) {
                 <td>{r.from && r.to ? `${dateDa(r.from)} – ${dateDa(r.to)}` : '–'}{r.loans?.length ? <div className="muted">{r.loans.join(', ')}</div> : null}</td>
                 <td className="num">{r.interest !== undefined ? kr(r.interest) : '–'}{r.interestDeductible !== undefined && <div className="muted">fradrag {kr(r.interestDeductible)}</div>}</td>
                 <td>{r.valuationIds ? <>{r.valuationIds.length} restgælder som facit · {r.split} SU-betalinger delt op{r.unmatched ? <span className="neg"> · {r.unmatched} udbetalinger ikke i banken</span> : ''}</> : <span className="muted">ældre import</span>}</td>
-                <td>{r.checks ? (r.checks.every((c) => c.ok) ? <span className="pos">✓ Ja</span> : <button className="linkish neg" onClick={() => setOpen(open === r.id ? undefined : r.id)}>⚠ Nej – se hvorfor</button>) : '–'}</td>
+                <td>{r.checks ? (r.checks.every((c) => c.ok) ? <span className="pos">✓ Ja</span> : <button className="linkish neg" onClick={() => setOpen(open === r.id ? undefined : r.id)}>⚠ Nej – se hvorfor</button>) : '–'}
+                  <div>{r.interestTxIds?.length ? <span className="muted">{r.interestTxIds.length} renter tilføjet</span> : r.interestLines?.length ? <button className="linkish" onClick={() => setOpen(open === `i-${r.id}` ? undefined : `i-${r.id}`)}>Tilføj renter ({r.interestLines.length})</button> : null}</div></td>
                 <td className="num"><button className="btn sm ghost" onClick={() => remove(r)}>Fjern</button></td>
               </tr>
               {open === r.id && r.checks && <tr><td colSpan={6}><CheckList checks={r.checks} /></td></tr>}
+              {open === `i-${r.id}` && <tr><td colSpan={6}><InterestConfirm recId={r.id} /></td></tr>}
             </Fragment>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/**
+ * Efter importen: vis kontoudtogets rentetilskrivninger og spørg, om det ser rigtigt ud. Først når du godkender, bliver
+ * de til transaktioner på lånet (og dermed renteudgift i regnskabet og under Skat).
+ */
+function InterestConfirm({ recId }: { recId: string }) {
+  const update = useStore((s) => s.update);
+  const loan = useStore((s) => s.data.su?.loan);
+  const rec = loan?.statements?.find((x) => x.id === recId);
+  if (!loan || !rec?.interestLines?.length) return null;
+  const lines = rec.interestLines;
+  const total = lines.reduce((a, l) => a + l.amount, 0);
+  const matches = rec.totals?.interest === undefined ? undefined : Math.abs(rec.totals.interest - total) <= 1;
+  if (rec.interestTxIds?.length) return <div className="banner ok small" style={{ marginTop: 8 }}>{rec.interestTxIds.length} rentetilskrivninger ({kr(total)}) er tilføjet som transaktioner på SU-lånet.</div>;
+  const add = () => update((x) => {
+    const l = x.su!.loan!;
+    const r = withInterestTxs(x, l.accountId, lines, l.interestCategoryId);
+    return { ...r.data, su: { ...r.data.su!, loan: { ...l, statements: (l.statements ?? []).map((s) => (s.id === recId ? { ...s, interestTxIds: r.ids } : s)) } } };
+  });
+  return (
+    <div className="stmt-preview interest-confirm">
+      <div className="small"><b>Rentetilskrivninger i kontoudtoget {rec.year}</b> – ser det rigtigt ud?</div>
+      <table className="small stmt-table" style={{ marginTop: 6 }}>
+        <tbody>
+          {lines.map((l) => <tr key={l.id}><td>{dateDa(l.date)}</td><td>Rentetilskrivning {l.loan}</td><td className="num">{kr(l.amount)}</td></tr>)}
+          <tr className="sum"><td colSpan={2}>I alt{matches === true ? <span className="pos"> · stemmer med "Tilskrevne renter i alt"</span> : matches === false ? <span className="neg"> · stemmer IKKE med opsummeringen ({kr(rec.totals!.interest!)})</span> : ''}</td><td className="num">{kr(total)}</td></tr>
+        </tbody>
+      </table>
+      <p className="small muted" style={{ margin: '6px 0' }}>Tilføjer du dem, bliver hver rentetilskrivning en transaktion på SU-lånet i rentekategorien – så kan du se dem i Kategorisér og under posten, og de tæller som renteudgift under Skat. Fjernes kontoudtoget, fjernes de igen.</p>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn sm primary" onClick={add}>Ja, tilføj {lines.length} rentetilskrivninger</button>
+        <span className="small muted">eller lad være – så står renterne uden kategori, til du afgør dem.</span>
+      </div>
     </div>
   );
 }

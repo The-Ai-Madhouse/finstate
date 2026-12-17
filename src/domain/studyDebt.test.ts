@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { demoData } from './demo';
 import { buildEngine } from './engine';
-import { applyStudyDebt, checkStudyDebt, entryKind, parseStudyDebt, removeStatement, summarizeStudyDebt } from './studyDebt';
+import { applyStudyDebt, checkStudyDebt, entryKind, interestLines, parseStudyDebt, removeStatement, summarizeStudyDebt, withInterestTxs } from './studyDebt';
 import { defaultTaxSettings, kapitalIn } from './tax';
 
 // Linjer som i borger.dk's kontoudtog (gemt som PDF i browseren).
@@ -50,7 +50,7 @@ describe('kontoudtog for studiegæld', () => {
 
   it('bruges som facit: præcis rente i regnskabet og præcis opdeling af SU + lån', () => {
     const d = demoData();
-    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [], defaultCategoryId: 'ex-renter-su' });
+    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [] });
     d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' }, { id: 'in-su', name: 'SU', kind: 'income' });
     d.periods = d.periods.map((p) => (p.accountIds ? { ...p, accountIds: [...p.accountIds, 'acc-su'] } : p));
     const t0 = d.txs[0];
@@ -63,8 +63,12 @@ describe('kontoudtog for studiegæld', () => {
       { type: 'income', categoryId: 'in-su', amount: 5_474_00, note: 'SU' },
       { type: 'internal', targetAccountId: 'acc-su', amount: 3_626_00, note: 'SU-lån (kontoudtog)' },
     ]);
-    // Renteudgiften i 2026 er præcis kontoudtogets rentetilskrivninger (begge lån).
-    const kap = kapitalIn(r.data, buildEngine(r.data).ledger, defaultTaxSettings(), 2026);
+    // Før du godkender: ingen renter.
+    expect(kapitalIn(r.data, buildEngine(r.data).ledger, defaultTaxSettings(), 2026).items.find((x) => x.accountId === 'acc-su')).toBeUndefined();
+    // Godkendt: renteudgiften i 2026 er præcis kontoudtogets rentetilskrivninger (begge lån) – som transaktioner.
+    const withI = withInterestTxs(r.data, 'acc-su', r.record.interestLines!, 'ex-renter-su').data;
+    expect(withI.txs.filter((t) => t.origin === 'kontoudtog')).toHaveLength(4);
+    const kap = kapitalIn(withI, buildEngine(withI).ledger, defaultTaxSettings(), 2026);
     expect(-(kap.items.find((x) => x.accountId === 'acc-su')!.amount)).toBe(133_33 + 141_20 + 150_10 + 33_33);
   });
 });
@@ -91,7 +95,9 @@ describe('kontrol og fjern', () => {
     const r = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), 'in-su', 'k.pdf');
     expect(r.record.valuationIds.length).toBe(r.anchors);
     expect(r.record.checks.every((x) => x.ok)).toBe(true);
-    const back = removeStatement(r.data, 'acc-su', r.record);
+    const added = withInterestTxs(r.data, 'acc-su', r.record.interestLines!, 'ex-renter-su');
+    const back = removeStatement(added.data, 'acc-su', { ...r.record, interestTxIds: added.ids });
+    expect(back.txs.some((t) => t.origin === 'kontoudtog')).toBe(false);
     expect(back.valuations.filter((v) => v.accountId === 'acc-su')).toEqual([]);
     expect(back.txs.find((t) => t.id === 'b1')).toMatchObject({ manual: { type: 'income', categoryId: 'in-su' }, splits: undefined });
   });
@@ -103,8 +109,11 @@ describe('renter kun fra kontoudtoget', () => {
     d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [] });
     d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' });
     d.periods = d.periods.map((p) => (p.accountIds ? { ...p, accountIds: [...p.accountIds, 'acc-su'] } : p));
-    const r = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), undefined, 'k.pdf', 'ex-renter-su');
-    expect(r.unmatched).toHaveLength(2);
+    const r0 = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), undefined, 'k.pdf', 'ex-renter-su');
+    expect(r0.unmatched).toHaveLength(2);
+    const r = { ...r0, data: withInterestTxs(r0.data, 'acc-su', interestLines(parseStudyDebt(LINES), 'acc-su'), 'ex-renter-su').data };
+    // Samme renter to gange tilføjes ikke dobbelt.
+    expect(withInterestTxs(r.data, 'acc-su', interestLines(parseStudyDebt(LINES), 'acc-su'), 'ex-renter-su').data.txs.length).toBe(r.data.txs.length);
     const e = buildEngine(r.data);
     const kap = kapitalIn(r.data, e.ledger, defaultTaxSettings(), 2026);
     expect(-(kap.items.find((x) => x.accountId === 'acc-su')!.amount)).toBe(133_33 + 141_20 + 150_10 + 33_33);

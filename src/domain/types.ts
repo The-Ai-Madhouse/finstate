@@ -115,6 +115,8 @@ export interface Tx {
   link?: string;
   /** Køb/salg af værdipapirer med kurtage (fundet ved import). Ændrer intet af sig selv – bruges til at foreslå en opdeling. */
   trade?: TradeInfo;
+  /** Hvor transaktionen kommer fra, når det ikke er banken: "kontoudtog" = en rentetilskrivning fra kontoudtoget for studiegæld, du har godkendt. */
+  origin?: 'kontoudtog';
   /** Vedhæftede filer (fx lønsedlen). Selve filerne ligger krypteret i datamappen (attachments/<id>.json). */
   attachments?: Attachment[];
 }

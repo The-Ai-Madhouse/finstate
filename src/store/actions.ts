@@ -265,7 +265,7 @@ export function deleteImpact(d: AppData, accountId: string) {
  */
 export function deleteAccount(accountId: string) {
   update((d) => {
-    if (d.txs.some((t) => t.accountId === accountId)) return d;
+    if (d.txs.some((t) => t.accountId === accountId && !t.origin)) return d;
     const usesTarget = (c?: { targetAccountId?: string }) => c?.targetAccountId === accountId;
     return {
       ...d,
@@ -275,7 +275,8 @@ export function deleteAccount(accountId: string) {
       openItems: d.openItems.filter((o) => o.accountId !== accountId),
       matches: (d.matches ?? []).filter((m) => m.accountId !== accountId),
       periods: d.periods.map((p) => (p.settle?.includes(accountId) ? { ...p, settle: p.settle.filter((id) => id !== accountId) } : p)),
-      txs: d.txs.map((t) => (usesTarget(t.manual) || t.splits?.some(usesTarget) ? { ...t, manual: undefined, splits: undefined } : t)),
+      // Godkendte rentetilskrivninger på posten slettes med den; andre transaktioner til posten nulstilles.
+      txs: d.txs.filter((t) => !(t.accountId === accountId && t.origin)).map((t) => (usesTarget(t.manual) || t.splits?.some(usesTarget) ? { ...t, manual: undefined, splits: undefined } : t)),
       rules: d.rules.filter((r) => !usesTarget(r.then) && !r.splits?.some((s) => usesTarget(s.cls))),
     };
   });

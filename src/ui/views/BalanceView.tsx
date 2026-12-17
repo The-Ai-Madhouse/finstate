@@ -229,7 +229,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
     : 0;
   const residual = prev && vUltimo ? vUltimo.value - prev.value - moved : undefined;
   const adjSum = vUltimo?.adjustments.reduce((s, a) => s + a.amount, 0) ?? 0;
-  const hasTx = data.txs.some((t) => t.accountId === acc.id);
+  const hasTx = data.txs.some((t) => t.accountId === acc.id && !t.origin);
   const row = e.statement(period).rows.find((r) => r.ref === `acc:${acc.id}`);
   const isZero = !row?.open && !row?.close;
   const note = noteFor(acc, period.id) ?? '';

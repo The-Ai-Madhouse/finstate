@@ -451,13 +451,15 @@ export function kapitalIn(d: AppData, ledger: Ledger, s: TaxSettings, year: numb
   const kind = kindCache(d, s);
   let income = 0, expense = 0;
   const items = new Map<string, KapitalItem>();
+  // Transaktioner på selve lånet (fx godkendte rentetilskrivninger fra kontoudtoget) hører til lånet.
+  const txAcc = new Map(d.txs.filter((t) => liab.has(t.accountId)).map((t) => [t.id, t.accountId]));
   for (const p of ledger.postings) {
     if (!p.ref.startsWith('cat:') || p.date.slice(0, 4) !== y) continue;
     const catId = p.ref.slice(4);
-    const loanId = p.valuationId ? valAcc.get(p.valuationId) : undefined;
+    const loanId = p.valuationId ? valAcc.get(p.valuationId) : p.txId ? txAcc.get(p.txId) : undefined;
     const loan = loanId ? liab.get(loanId) : undefined;
     if (!p.txId && !loan) continue;
-    if (loan) {
+    if (loan && !p.txId) {
       // Lån: tæller, medmindre du selv har valgt en anden skattetype for kategorien.
       if (kind(catId) !== 'kapital' && taxKindSource(d, s, catId) === 'own') continue;
     } else if (kind(catId) !== 'kapital') continue;
