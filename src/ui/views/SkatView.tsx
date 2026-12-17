@@ -7,8 +7,8 @@ import { useMemo, useState } from 'react';
 import type { Attachment } from '../../domain/types';
 import { viewAttachment } from '../components/AttachmentViewer';
 import { deleteFile, previewAttachment, saveFile } from '../../store/attachments';
-import { pdfLines } from '../payslipPdf';
-import { forskudFigures, forskudFound, parseForskud, type ForskudDoc } from '../../domain/forskud';
+import { pdfLineVariants } from '../payslipPdf';
+import { forskudFigures, forskudFound, parseForskudBest, type ForskudDoc } from '../../domain/forskud';
 import { dateDa, kr } from '../../domain/format';
 import { befordring, broFradrag, deductionTotal, findDeductions, kmPerDay, privatePensionOf, type DedInfo, type DedKey } from '../../domain/fradrag';
 import { suPaymentMonths } from '../../domain/su';
@@ -696,13 +696,15 @@ function DedCard({ d, yr, st, setDed, setYear }: { d: DedInfo; yr: TaxYear; st: 
 function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYear: (f: (y: TaxYear) => TaxYear) => void }) {
   const update = useStore((s) => s.update);
   const tax = useStore((s) => s.data.tax) ?? defaultTaxSettings();
-  const [st, setSt] = useState<{ file: File; doc?: ForskudDoc; error?: string; busy?: boolean }>();
+  const [st, setSt] = useState<{ file: File; doc?: ForskudDoc; error?: string; busy?: boolean; lines?: string[] }>();
   const pick = async (file?: File) => {
     if (!file) return;
     setSt({ file, busy: true });
     try {
-      const doc = parseForskud(await pdfLines(file, 6));
-      setSt(forskudFound(doc) ? { file, doc } : { file, error: 'Kunne ikke finde tal – er det forskudsopgørelsen (PDF fra skat.dk)?' });
+      const { variants, items } = await pdfLineVariants(file, 6);
+      if (!items) { setSt({ file, error: 'PDF\'en indeholder ingen tekst – den er sandsynligvis et billede (fx scannet eller "udskrevet som billede"). Hent forskudsopgørelsen som PDF direkte fra skat.dk.' }); return; }
+      const best = parseForskudBest(variants);
+      setSt(forskudFound(best.doc) ? { file, doc: best.doc, lines: best.lines } : { file, lines: best.lines, error: 'Finstate kunne ikke genkende tallene i PDF\'en. Se nedenfor, hvad der blev læst.' });
     } catch (e) { setSt({ file, error: `PDF'en kunne ikke læses: ${(e as Error).message}` }); }
   };
   const use = async () => {
@@ -731,6 +733,14 @@ function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYe
       </div>
       {yr.forskudDoc && !st && <p className="small muted" style={{ margin: '6px 0 0' }}>Importeret {dateDa(yr.forskudDoc.at.slice(0, 10))} fra {yr.forskudDoc.file}{yr.forskudDoc.doc.card ? ` · ${yr.forskudDoc.doc.card.kind} med trækprocent ${yr.forskudDoc.doc.card.traekprocent ?? '?'} og ${kr(yr.forskudDoc.doc.card.perMonth ?? 0)} i fradrag pr. måned` : ''}. <button className="linkish" onClick={() => { const a = yr.forskudDoc?.attachment; setYear((y) => ({ ...y, forskudDoc: undefined })); if (a) void deleteFile(a); }}>Fjern</button></p>}
       {st?.error && <div className="banner error small" style={{ marginTop: 8 }}>{st.error}</div>}
+      {st?.lines && (st.error || st.doc) && (
+        <details className="small forskud-raw" style={{ marginTop: 8 }} open={!!st.error}>
+          <summary>Vis teksten, Finstate læste ({st.lines.length} linjer)</summary>
+          <p className="muted" style={{ margin: '4px 0' }}>Bliver tallene ikke fundet, så send mig nogle af linjerne – fx dem med "Lønindkomst", "Skatteprocent" og "Hovedkort" – med dine beløb og dit cpr-nummer sløret. Så kan aflæsningen rettes til din PDF. Teksten bliver kun vist her på din computer.</p>
+          <pre className="forskud-raw-pre">{st.lines.slice(0, 80).join('\n')}</pre>
+          {st.file && <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st.file, st.file.name))}>📄 Vis PDF</button>}
+        </details>
+      )}
       {d && fig && (
         <div className="stmt-preview">
           <div className="row small" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

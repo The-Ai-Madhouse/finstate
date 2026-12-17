@@ -60,3 +60,20 @@ describe('ombrudte linjer', () => {
     expect(d.samletSkat).toBe(98_208_00);
   });
 });
+
+describe('robust aflæsning', () => {
+  it('klarer prikkede linjer, værdier på samme linje og manglende overskrifter', () => {
+    const d = parseForskud([
+      'Forskudsopgørelse 2026',
+      'Skatteprocent 36,20 Kommune 23,39 Kirke 0,80',
+      'Personfradrag 54.100',
+      'Lønindkomst, fri telefon og fri bil mv. ....... 300.000 24.000 276.000',
+      'Renteudg. af gæld til pengeinstitutter ......... 2.000',
+      'Befordringsfradrag ....... 6.000',
+    ]);
+    expect([d.kommunePct, d.kirkePct, d.personfradrag]).toEqual([23.39, 0.8, 54_100_00]);
+    expect(d.loen?.before).toBe(300_000_00);
+    expect(d.kapital[0].after).toBe(-2_000_00);
+    expect(d.fradrag[0]).toMatchObject({ label: 'Befordringsfradrag', after: 6_000_00 });
+  });
+});

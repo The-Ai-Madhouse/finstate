@@ -37,7 +37,7 @@ const pctOf = (s: string) => Number(s.replace('%', '').replace(',', '.'));
 
 /** Tekst og beløb på en linje (procenter og datoer springes over). */
 function split(line: string): { label: string; nums: number[] } {
-  const clean = line.replace(/\d{2}\.\d{2}\.\d{4}/g, ' ').replace(/-?\d+(?:,\d+)?\s*%/g, ' ');
+  const clean = line.replace(/[._·…]{2,}/g, ' ').replace(/\d{2}\.\d{2}\.\d{4}/g, ' ').replace(/-?\d+(?:,\d+)?\s*%/g, ' ');
   const nums = [...clean.matchAll(NUM)].map((m) => toOre(m[0]));
   const label = clean.replace(NUM, ' ').replace(/[_.]{3,}/g, ' ').replace(/\s+/g, ' ').trim().replace(/[:.]$/, '');
   return { label, nums };
@@ -82,11 +82,13 @@ export function parseForskud(input: string[]): ForskudDoc {
     const next = (lines[i + 1] ?? '').replace(/\s+/g, ' ').trim();
     if (/^skattekommune$/i.test(raw) && next && !/\d/.test(next)) { doc.kommune = next.replace(/\s*kommune$/i, '').trim(); continue; }
     if (/skatteprocent/i.test(raw) && /kommune/i.test(raw) && /kirke/i.test(raw)) {
-      const p = [...next.matchAll(/\d{1,2},\d{1,2}/g)].map((m) => pctOf(m[0]));
+      // Værdierne på samme linje som overskrifterne – eller på næste linje.
+      const inline = [...raw.matchAll(/\d{1,2},\d{1,2}/g)].map((m) => pctOf(m[0]));
+      const p = inline.length >= 2 ? inline : [...next.matchAll(/\d{1,2},\d{1,2}/g)].map((m) => pctOf(m[0]));
       if (p.length >= 2) { doc.skatteprocent = p[0]; doc.kommunePct = p[1]; doc.kirkePct = p[2]; }
       continue;
     }
-    if (/^personfradrag\b/i.test(raw) && !/\d/.test(raw)) { const n = split(next).nums[0]; if (n) doc.personfradrag = n; continue; }
+    if (/^personfradrag\b/i.test(raw)) { const n = /\d/.test(raw) ? split(raw).nums[0] : split(next).nums[0]; if (n) doc.personfradrag = n; continue; }
     if (/^(hovedkort|bikort|frikort|hovedkort\/bikort)/i.test(raw) && /\d/.test(raw)) {
       const date = raw.match(/(\d{2})\.(\d{2})\.(\d{4})/);
       const after = date ? raw.slice(raw.indexOf(date[0]) + date[0].length) : '';
@@ -115,6 +117,12 @@ export function parseForskud(input: string[]): ForskudDoc {
     if (/^skattepligtig indkomst/i.test(low)) { doc.skattepligtig = nums[nums.length - 1]; continue; }
     if (/^samlet forskudsskat, inkl/i.test(low)) { doc.samletSkat = nums[nums.length - 1]; continue; }
     if (/^samlet arbejdsmarkedsbidrag/i.test(low)) { doc.amTotal = nums[nums.length - 1]; continue; }
+    // Kendte linjer genkendes på teksten – også hvis afsnittets overskrift ikke blev fundet.
+    const known: Section | undefined = /^l[øo]nindkomst|^honorar|stipendi|^dagpenge|^pension|^kontanthj/i.test(label) ? 'personlig'
+      : /^rente(indt|udg|indt[æa]gt|udgift)|^renter af|^udbytte af obligationer/i.test(label) ? 'kapital'
+      : /befordring|k[øo]rselsfradrag|kontingent|a-kasse|fagforening|fagligt|^gaver|servicefradrag|besk[æa]ftigelsesfradrag|jobfradrag|pensionsfradrag|l[øo]nmodtagerudgift|underholdsbidrag|b[øo]rnebidrag/i.test(label) ? 'fradrag'
+      : undefined;
+    if (known) section = known;
     if (section === 'personlig') {
       const l = lineOf(label, nums);
       if (/^l[øo]nindkomst/i.test(label)) doc.loen = l;
@@ -149,3 +157,19 @@ export function forskudFigures(doc: ForskudDoc): { loen?: number; b?: number; su
 
 /** Har forskudsopgørelsen fundet noget brugbart? */
 export const forskudFound = (d: ForskudDoc) => !!(d.loen || d.honorar || d.su || d.kapital.length || d.fradrag.length || d.card || d.kommunePct);
+
+/** Hvor meget blev fundet (til at vælge den bedste måde at læse PDF'en på). */
+export function forskudScore(d: ForskudDoc): number {
+  return [d.loen, d.honorar, d.su, d.kommunePct, d.personfradrag, d.card, d.skattepligtig, d.samletSkat, d.year].filter((x) => x !== undefined).length
+    + d.kapital.length + d.fradrag.length + d.otherPersonal.length;
+}
+
+/** Læs den bedste af flere måder at samle PDF'ens linjer på. */
+export function parseForskudBest(variants: string[][]): { doc: ForskudDoc; lines: string[] } {
+  let best = { doc: parseForskud(variants[0] ?? []), lines: variants[0] ?? [] };
+  for (const v of variants.slice(1)) {
+    const doc = parseForskud(v);
+    if (forskudScore(doc) > forskudScore(best.doc)) best = { doc, lines: v };
+  }
+  return best;
+}

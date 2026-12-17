@@ -13,14 +13,14 @@ import type { Account, Category, Classification, Tx } from './types';
 export interface TextItem { str: string; transform: number[]; width?: number }
 
 /** Tekstelementer → linjer (samme højde = samme linje), læst fra venstre mod højre, oppefra og ned. */
-export function linesFromItems(items: TextItem[]): string[] {
+export function linesFromItems(items: TextItem[], tol = 2.5): string[] {
   const rows: { y: number; parts: { x: number; c: number; s: string }[] }[] = [];
   for (const it of items) {
     const s = it.str.replace(/\s+/g, ' ').trim();
     if (!s) continue;
     const x = it.transform[4], y = it.transform[5];
     const part = { x, c: x + (it.width ?? 0) / 2, s };
-    const row = rows.find((r) => Math.abs(r.y - y) <= 2.5);
+    const row = rows.find((r) => Math.abs(r.y - y) <= tol);
     if (row) row.parts.push(part);
     else rows.push({ y, parts: [part] });
   }

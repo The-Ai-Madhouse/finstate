@@ -20,6 +20,24 @@ export async function pdfLines(file: File, maxPages = 4): Promise<string[]> {
 }
 
 /**
+ * Teksten i en PDF samlet til linjer på flere måder (tekst og tal, der står lidt forskudt i højden, kommer kun på samme
+ * linje med en større tolerance). Bruges, hvor opsætningen varierer – fx forskudsopgørelsen. items = antal tekststykker.
+ */
+export async function pdfLineVariants(file: File, maxPages = 6, tols = [2.5, 4.5, 7]): Promise<{ variants: string[][]; items: number }> {
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), verbosity: 0, disableFontFace: true });
+  const doc = await task.promise;
+  const pages: TextItem[][] = [];
+  for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
+    const tc = await (await doc.getPage(i)).getTextContent();
+    pages.push(tc.items.filter((it): it is TextItem & typeof it => 'str' in it) as TextItem[]);
+  }
+  await task.destroy();
+  return { variants: tols.map((t) => pages.flatMap((p) => linesFromItems(p, t))), items: pages.reduce((a, p) => a + p.filter((x) => x.str.trim()).length, 0) };
+}
+
+/**
  * Tegn PDF'en (højst 3 sider) som billeder i containeren – lokalt med pdf.js, så den kan ses ved siden af opdelingen.
  * Returnerer en funktion, der rydder op.
  */

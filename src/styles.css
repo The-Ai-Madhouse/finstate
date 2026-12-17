@@ -1484,3 +1484,5 @@ li.bud-row { cursor: default; }
 .nav-arrow:hover:not(:disabled) { background: var(--surface-2); }
 .nav-arrow:disabled { opacity: .35; cursor: default; }
 .su-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; }
+.forskud-raw summary { cursor: pointer; color: var(--ink-2); }
+.forskud-raw-pre { max-height: 280px; overflow: auto; padding: 10px; border-radius: 12px; background: var(--surface-2); color: var(--ink); font-size: 11.5px; white-space: pre-wrap; }
