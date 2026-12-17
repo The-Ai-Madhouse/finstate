@@ -1,6 +1,7 @@
 import { GoalsView } from './views/GoalsView';
 import { PayslipsView } from './views/PayslipsView';
 import { SecuritiesView } from './views/SecuritiesView';
+import { SuView } from './views/SuView';
 import { AttachmentViewer } from './components/AttachmentViewer';
 import { OtherYearsGuard } from './components/OtherYearsGuard';
 import { UndoLayer } from './components/Undo';
@@ -112,6 +113,7 @@ export function App() {
         ))}
 
         <div className="nav-tools">
+          <NavItem id="su" label="SU" icon={<span className="step">◈</span>} />
           <NavItem id="securities" label="Værdipapirer" icon={<span className="step">↗</span>} />
           <NavItem id="payslips" label="Lønsedler" icon={<span className="step">▤</span>} />
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
@@ -124,7 +126,7 @@ export function App() {
       <div className="main">
         <TopBar />
         <div className="content" data-view={view} key={view}>
-          {view !== 'overview' && view !== 'budget' && view !== 'goals' && view !== 'payslips' && view !== 'securities' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
+          {view !== 'overview' && view !== 'budget' && view !== 'goals' && view !== 'payslips' && view !== 'securities' && view !== 'su' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
           {view === 'overview' && <OverviewView />}
           {view === 'import' && <ImportView />}
           {view === 'ledger' && <LedgerView />}
@@ -138,6 +140,7 @@ export function App() {
           {view === 'goals' && <GoalsView />}
           {view === 'payslips' && <PayslipsView />}
           {view === 'securities' && <SecuritiesView />}
+          {view === 'su' && <SuView />}
         </div>
       </div>
     </div>
@@ -168,6 +171,8 @@ function TopBar() {
       <div className="topbar">
         {view === 'budget'
           ? <span className="crumb">Dagligt budget · <b>Abonnementer & regninger</b> <span className="muted">(adskilt fra financial statementet)</span></span>
+          : view === 'su'
+          ? <span className="crumb">Formue · <b>SU og fribeløb</b> <span className="muted">(vejledende – SU's indkomstkontrol bygger på Skats tal)</span></span>
           : view === 'securities'
           ? <span className="crumb">Formue · <b>Værdipapirer</b> <span className="muted">(kurser er vejledende – dine egne værdier tæller)</span></span>
           : view === 'payslips'

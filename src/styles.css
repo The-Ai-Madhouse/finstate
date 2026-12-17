@@ -1367,3 +1367,30 @@ li.bud-row { cursor: default; }
 .transit-steps .transit-date { width: 64px; flex: none; }
 .transit-steps .grow { min-width: 160px; }
 .transit-fix { min-width: 200px; }
+
+/* SU og fribeløb */
+.su-meter { position: relative; height: 12px; margin-top: 14px; border-radius: 999px; background: color-mix(in srgb, var(--brand-ink) 16%, transparent); overflow: hidden; max-width: 520px; }
+.su-meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; }
+.su-meter i.now { background: var(--brand-glow); }
+.su-meter i.proj { background: color-mix(in srgb, var(--brand-glow) 40%, transparent); }
+.su-hero.over .su-meter i.now { background: var(--brand-down); }
+.su-advice { align-items: flex-start; gap: 12px; }
+.su-advice > div { flex: 1; }
+.su-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; align-items: end; }
+.su-month { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+.su-bar { position: relative; width: 100%; max-width: 44px; height: 130px; border-radius: 10px; background: var(--surface-2); overflow: hidden; }
+.su-bar i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 8px 8px 0 0; background: var(--type-income); }
+.su-bar i.over { background: var(--type-expense); }
+.su-bar i.future { opacity: .45; }
+.su-bar em { position: absolute; left: -2px; right: -2px; height: 2px; background: var(--ink); opacity: .55; }
+.su-v { font-variant-numeric: tabular-nums; font-size: 11px; white-space: nowrap; }
+.su-status { font: inherit; font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.su-status.su { background: var(--mint); color: var(--pastel-ink); border-color: transparent; }
+.su-status.fravalgt { background: var(--butter); color: var(--pastel-ink); border-color: transparent; }
+.su-cats td { padding: 8px 4px; vertical-align: middle; }
+@media (max-width: 720px) {
+  .su-months { grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 14px; }
+  .su-bar { height: 90px; }
+  .su-cats .seg { flex-wrap: wrap; }
+}
+@media (max-width: 720px) { .su-advice { flex-direction: column; } }

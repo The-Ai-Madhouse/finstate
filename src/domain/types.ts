@@ -389,6 +389,8 @@ export interface AppData {
   prices?: Record<string, PriceSeries>;
   /** Beholdninger i depoter. Mangler i ældre data. */
   holdings?: Holding[];
+  /** SU: fribeløb-indstillinger (måneder med SU, børn, hvilke indtægter der tæller). Mangler, til SU er sat op. */
+  su?: import('./su').SuSettings;
 }
 
 export type GoalKind = 'travel' | 'holiday' | 'buffer' | 'car' | 'home' | 'gift' | 'education' | 'other';

@@ -1,3 +1,4 @@
+import { suStatus } from '../../domain/su';
 import { tracksPrices, valueSource } from '../../domain/prices';
 import { NoPeriod } from '../components/PeriodPrompt';
 import { showcaseData } from '../../domain/showcase';
@@ -73,6 +74,7 @@ export function OverviewView() {
         </div>
         {hasData && <span className={`hero-pill ${k.netWorthDelta < 0 ? 'down' : ''}`}>{k.netWorthDelta >= 0 ? '↑' : '↓'} {signedKr(k.netWorthDelta)} i perioden</span>}
       </section>
+      <SuWarning />
       {!allDone && <GuideCard />}
       {hasData && (<>
       <div className="tiles">
@@ -95,6 +97,29 @@ export function OverviewView() {
         </div>
       </div>
       </>)}
+    </div>
+  );
+}
+
+/** På Overblik: advar, når prognosen for SU-fribeløbet nærmer sig eller overskrider grænsen (kun et år, der er i gang). */
+function SuWarning() {
+  const e = useEngine();
+  const period = usePeriod();
+  const su = e.data.su;
+  if (!su || !period) return null;
+  const t = new Date().toISOString().slice(0, 10);
+  const year = Number(period.start.slice(0, 4));
+  if (year !== Number(t.slice(0, 4))) return null;
+  const st = suStatus(e.data, e.ledger, su, year, t);
+  if (st.projected < st.fribeloeb * 0.9) return null;
+  const over = st.margin > 0;
+  return (
+    <div className={`banner ${over ? 'warn' : 'info'}`}>
+      <span>{over
+        ? <><b>SU:</b> med dit tempo ender du ca. {kr(st.margin)} over fribeløbet – det kan koste ca. {kr(st.repay)} i tilbagebetaling.</>
+        : <><b>SU:</b> du nærmer dig fribeløbet – prognosen er {kr(st.projected)} af {kr(st.fribeloeb)}.</>}</span>
+      <span className="spacer" />
+      <button className="btn sm" onClick={() => useStore.getState().setView('su')}>Se SU →</button>
     </div>
   );
 }
