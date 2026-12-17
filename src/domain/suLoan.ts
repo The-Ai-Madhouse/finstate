@@ -21,7 +21,7 @@ export interface SuLoanSettings {
   /** Dit faste lån pr. måned (øre) – så kan SU-betalinger med lån deles op automatisk. */
   monthlyLoan?: number;
   /** Importerede kontoudtog for studiegæld. */
-  statements?: { year: number; at: string; file: string }[];
+  statements?: { year: number; at: string; file: string; totals?: import('./studyDebt').DebtTotals }[];
   /** Alle SU-betalinger indeholder lån (så kan beløbene ikke skelnes – brug lånet direkte). */
   alwaysBoth?: boolean;
 }

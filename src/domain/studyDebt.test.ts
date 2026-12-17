@@ -18,6 +18,12 @@ const LINES = [
   '01.03.26  Udbetaling SU-lån  3.626,00  47.526,53',
   '15.03.26  Rentetilskrivning  150,10  47.676,63',
   '1 af 2  17/12/2026, 15.04',
+  'Kr.  Kr.',
+  'Tilskrevne renter i alt  458,00  Betalte renter i alt  0,00',
+  'Heraf fradragsberettigede  458,00  Heraf fradragsberettigede  0,00',
+  'Nyt lån / krav  7.252,00  Betalte afdrag  0,00',
+  'Gebyrer', 'Gebyrer tilskrevet i perioden  0,00', 'Betalte gebyrer i perioden  0,00', 'Gebyrsaldo efter perioden  0,00',
+  '2 af 2  17/12/2026, 15.04',
   'Slutlån 01',
   '01.01.26  Videreført  10.000,00  10.000,00',
   '15.01.26  Rentetilskrivning  33,33  10.033,33',
@@ -28,6 +34,7 @@ describe('kontoudtog for studiegæld', () => {
     const s = parseStudyDebt(LINES);
     expect(s.year).toBe(2026);
     expect(s.loans.map((l) => l.name)).toEqual(['SU-lån 06', 'Slutlån 01']);
+    expect(s.totals).toEqual({ interest: 458_00, paidInterest: 0, interestDeductible: 458_00, paidInterestDeductible: 0, newLoan: 7_252_00, paidAfdrag: 0, fees: 0, paidFees: 0, feeBalance: 0 });
     expect(s.loans[0].entries[0]).toEqual({ date: '2026-01-01', text: 'Videreført', kind: 'opening', amount: 40_000_00, balance: 40_000_00 });
     expect(s.loans[0].entries.filter((e) => e.kind === 'payout')).toHaveLength(3);
     expect(entryKind('Indbetaling')).toBe('payment');

@@ -202,6 +202,9 @@ function ExpensesCard({ st, deds, goFradrag }: { st: TaxStatus; deds: DedInfo[];
   const tax = e.data.tax ?? defaultTaxSettings();
   const missed = uncountedInterest(e.data, e.ledger, tax, st.year);
   const loans = st.kapital.items.filter((x) => x.amount < 0);
+  const suLoanId = e.data.su?.loan?.accountId;
+  const suLoanItem = suLoanId ? st.kapital.items.find((x) => x.accountId === suLoanId) : undefined;
+  const stmt = e.data.su?.loan?.statements?.find((x) => x.year === st.year);
   const kk = st.calc.deductionValue;
   const negVal = kk + st.rates.negKapNedslag;
   const used = deds.filter((d) => !d.info && d.amount > 0);
@@ -215,6 +218,12 @@ function ExpensesCard({ st, deds, goFradrag }: { st: TaxStatus; deds: DedInfo[];
           {loans.length ? loans.map((x) => (
             <tr key={x.key}><td>{x.label}<span className="muted"> · {x.kind === 'loan' ? 'lån på din balance' : 'kategori'}</span></td><td className="num">{kr(-x.amount)}</td><td className="num muted">≈ {kr(Math.round(-x.amount * negVal))}</td></tr>
           )) : <tr><td colSpan={3} className="muted">Ingen renteudgifter fundet i {st.year}.</td></tr>}
+          {stmt?.totals?.interestDeductible !== undefined && (
+            <tr><td colSpan={3} className="small">
+              <b>Kontoudtog for studiegæld {st.year}:</b> fradragsberettigede renter {kr(stmt.totals.interestDeductible)}{stmt.totals.interest !== undefined ? ` (af ${kr(stmt.totals.interest)} tilskrevet)` : ''} – Udbetaling Danmark indberetter dem selv til Skat.
+              {suLoanItem && Math.abs(-suLoanItem.amount - stmt.totals.interestDeductible) > 100 && <span className="muted"> Finstate har {kr(-suLoanItem.amount)} på SU-lånet; forskellen er typisk renter, der ikke giver fradrag, eller betalinger, der mangler i bankdata.</span>}
+            </td></tr>
+          )}
           <tr className="sub-h"><td colSpan={3}>Andre fradrag (fra Glemte fradrag)</td></tr>
           {used.length ? used.map((d) => (
             <tr key={d.key}><td>{d.label}{d.auto ? <span className="muted"> · indberettes automatisk</span> : <span className="muted"> · du skal selv indberette</span>}</td><td className="num">{kr(d.amount)}</td><td className="num muted">≈ {kr(Math.round(d.amount * (d.personal ? kk + st.rates.bund : kk)))}</td></tr>

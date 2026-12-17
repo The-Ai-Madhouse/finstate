@@ -14,7 +14,14 @@ import type { AppData, Tx } from './types';
 export type DebtEntryKind = 'opening' | 'interest' | 'payout' | 'payment' | 'other';
 export interface DebtEntry { date: string; text: string; kind: DebtEntryKind; amount: number; balance?: number }
 export interface DebtLoan { name: string; entries: DebtEntry[] }
-export interface StudyDebtStatement { year?: number; loans: DebtLoan[] }
+/** Opsummeringen nederst i kontoudtoget (øre). */
+export interface DebtTotals {
+  interest?: number; interestDeductible?: number;
+  paidInterest?: number; paidInterestDeductible?: number;
+  newLoan?: number; paidAfdrag?: number;
+  fees?: number; paidFees?: number; feeBalance?: number;
+}
+export interface StudyDebtStatement { year?: number; loans: DebtLoan[]; totals?: DebtTotals }
 
 const AMOUNT = /-?\d{1,3}(?:\.\d{3})*,\d{2}/g;
 const toOre = (s: string) => Math.round(Number(s.replace(/\./g, '').replace(',', '.')) * 100);
@@ -34,8 +41,10 @@ export function entryKind(text: string): DebtEntryKind {
 export function parseStudyDebt(lines: string[]): StudyDebtStatement {
   const out: StudyDebtStatement = { loans: [] };
   let cur: DebtLoan | undefined;
+  const totals: DebtTotals = {};
   for (const raw of lines) {
     const line = raw.replace(/\s+/g, ' ').trim();
+    if (readTotals(line, totals)) continue;
     const y = line.match(/kontoudtog\s*-\s*(\d{4})/i);
     if (y && !out.year) out.year = Number(y[1]);
     if (LOAN_HEAD.test(line)) { cur = out.loans.find((l) => l.name === line) ?? (out.loans.push({ name: line, entries: [] }), out.loans[out.loans.length - 1]); continue; }
@@ -53,10 +62,34 @@ export function parseStudyDebt(lines: string[]): StudyDebtStatement {
     const balance = amounts.length > 1 ? Math.abs(amounts[amounts.length - 1]) : kind === 'opening' ? amount : undefined;
     cur.entries.push({ date, text, kind, amount, balance });
   }
+  if (Object.keys(totals).length) out.totals = totals;
   out.loans = out.loans.filter((l) => l.entries.length);
   for (const l of out.loans) l.entries.sort((a, b) => (a.date < b.date ? -1 : 1));
   if (!out.year && out.loans[0]?.entries[0]) out.year = Number(out.loans[0].entries[0].date.slice(0, 4));
   return out;
+}
+
+/**
+ * Opsummeringen ("Tilskrevne renter i alt … Betalte renter i alt …", "Heraf fradragsberettigede …", "Nyt lån / krav …
+ * Betalte afdrag …", gebyrer) – to kolonner på samme linje: venstre er tilskrevet, højre er betalt.
+ */
+function readTotals(line: string, t: DebtTotals): boolean {
+  if (ROW.test(line)) return false;
+  const pairs = [...line.matchAll(/([A-Za-zÆØÅæøå/ ]+?)\s+(-?\d{1,3}(?:\.\d{3})*,\d{2})/g)].map((m) => ({ label: m[1].trim().toLowerCase(), v: Math.abs(toOre(m[2])) }));
+  if (!pairs.length) return false;
+  let hit = false;
+  pairs.forEach((p, i) => {
+    const l = p.label;
+    if (/tilskrevne renter i alt/.test(l)) { t.interest = p.v; hit = true; }
+    else if (/betalte renter i alt/.test(l)) { t.paidInterest = p.v; hit = true; }
+    else if (/heraf fradragsberettigede/.test(l)) { if (i === 0) t.interestDeductible = p.v; else t.paidInterestDeductible = p.v; hit = true; }
+    else if (/nyt l[åa]n|krav/.test(l)) { t.newLoan = p.v; hit = true; }
+    else if (/betalte afdrag/.test(l)) { t.paidAfdrag = p.v; hit = true; }
+    else if (/gebyrer tilskrevet/.test(l)) { t.fees = p.v; hit = true; }
+    else if (/betalte gebyrer/.test(l)) { t.paidFees = p.v; hit = true; }
+    else if (/gebyrsaldo/.test(l)) { t.feeBalance = p.v; hit = true; }
+  });
+  return hit;
 }
 
 export interface StudyDebtSummary {

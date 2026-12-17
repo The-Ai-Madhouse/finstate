@@ -179,7 +179,7 @@ function StatementImport() {
       d = c.data;
       const loan = d.su!.loan!;
       res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name);
-      const stmts = [...(loan.statements ?? []).filter((s) => s.year !== st.parsed!.year), { year: st.parsed!.year ?? 0, at: new Date().toISOString(), file: st.name }];
+      const stmts = [...(loan.statements ?? []).filter((s) => s.year !== st.parsed!.year), { year: st.parsed!.year ?? 0, at: new Date().toISOString(), file: st.name, totals: st.parsed!.totals }];
       // Lånebeløbet pr. måned (til betalinger efter kontoudtoget): det seneste fra udtoget.
       const lastPayout = summarizeStudyDebt(st.parsed!).payouts.slice(-1)[0];
       const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts, monthlyLoan: lastPayout?.amount ?? loan.monthlyLoan } } };
@@ -196,10 +196,13 @@ function StatementImport() {
         <div className="stmt-preview">
           <div className="small"><b>{st.name}</b> · kontoudtog {st.parsed.year} · {st.parsed.loans.map((l) => `${l.name} (${l.entries.length} posteringer)`).join(', ')}</div>
           <div className="viz-tiles" style={{ marginTop: 8 }}>
-            <div className="viz-tile"><div className="small ink2">Renter tilskrevet</div><div className="viz-tile-v">{kr(sum.interest)}</div><div className="small muted">{st.parsed.loans.flatMap((l) => l.entries).filter((e) => e.kind === 'interest').length} rentetilskrivninger</div></div>
+            <div className="viz-tile"><div className="small ink2">Renter tilskrevet</div><div className="viz-tile-v">{kr(sum.interest)}</div><div className="small muted">{st.parsed.loans.flatMap((l) => l.entries).filter((e) => e.kind === 'interest').length} rentetilskrivninger{st.parsed.totals?.interestDeductible !== undefined ? ` · heraf fradragsberettiget ${kr(st.parsed.totals.interestDeductible)}` : ''}</div></div>
             <div className="viz-tile"><div className="small ink2">Udbetalt lån</div><div className="viz-tile-v">{kr(sum.payouts.reduce((a, p) => a + p.amount, 0))}</div><div className="small muted">{matched.filter((m) => m.tx).length} af {matched.length} fundet i banken</div></div>
             <div className="viz-tile"><div className="small ink2">Restgæld</div><div className="viz-tile-v neg">{kr(Math.abs(sum.last?.value ?? 0))}</div><div className="small muted">{sum.last ? `pr. ${dateDa(sum.last.date)}` : ''}</div></div>
           </div>
+          {st.parsed.totals?.interest !== undefined && Math.abs(st.parsed.totals.interest - sum.interest) > 100 && (
+            <div className="banner warn small" style={{ marginTop: 8 }}>Opsummeringen siger {kr(st.parsed.totals.interest)} i renter, men Finstate fandt {kr(sum.interest)} i posteringerne – mangler der en side af PDF'en?</div>
+          )}
           {matched.some((m) => !m.tx) && (
             <div className="banner warn small" style={{ marginTop: 8 }}>
               {matched.filter((m) => !m.tx).length} udbetalinger af lån ({matched.filter((m) => !m.tx).map((m) => dateDa(m.date)).join(', ')}) findes ikke i dine bankdata. Importér banken for perioden først –
