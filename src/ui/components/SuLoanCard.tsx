@@ -1,12 +1,12 @@
 /**
- * SU-lån på SU-siden: gælden som post på balancen, den tilskrevne rente (regnet af Finstate) og automatisk opdeling af
- * SU-betalinger, der indeholder både SU og lån. Ingen login – alt kommer fra dine bankdata og det, du skriver.
+ * SU-lån på SU-siden: gælden som post på balancen og opdeling af SU-betalinger, der indeholder både SU og lån.
+ * Finstate regner ALDRIG renter selv – renten kommer kun fra dine kontoudtog og de restgælder, du skriver.
  */
 import { Fragment, useMemo, useState } from 'react';
 import { addAccountType, switchKind } from '../../domain/accountTypes';
 import { dateDa, kr } from '../../domain/format';
 import { ensureInterestCategory, withSuAuto } from '../../domain/suAuto';
-import { AFTER_RATE_DEFAULT, guessMonthlyLoan, loanPoints, loanStale, rateOn, STUDY_RATE, suPayPlan, switchDateOf, withLoanAccountMoved, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
+import { guessMonthlyLoan, knownDebt, withLoanInterestSetup, suPayPlan, withLoanAccountMoved, withLoanInterestCategory, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
 import type { AppData } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useEngine } from '../../store/actions';
@@ -26,11 +26,11 @@ const krIn = (v?: number) => (v ? (v / 100).toLocaleString('da-DK', { maximumFra
 function useExistingLoan(d: AppData, accountId: string): AppData {
   const c = ensureInterestCategory(d);
   const acc = c.data.accounts.find((a) => a.id === accountId);
-  // Renten findes ud fra lånets værdier – så posten skal tastes selv (Finstate lægger værdierne ind).
+  // Renten findes ud fra dine restgælder (kontoudtog) – så posten skal tastes selv.
   const sw = acc?.kind === 'tracked' ? switchKind(c.data, accountId, 'valuation') : c.data;
-  const next: AppData = { ...sw, accounts: sw.accounts.map((a) => (a.id === accountId ? { ...a, kindByPeriod: undefined, defaultCategoryId: a.defaultCategoryId ?? c.id } : a)) };
+  const next: AppData = { ...sw, accounts: sw.accounts.map((a) => (a.id === accountId ? { ...a, kindByPeriod: undefined, defaultCategoryId: undefined } : a)) };
   const su = next.su ?? { level: 'videregaaende' as const, children: 0, years: {} };
-  return acc ? { ...next, su: { ...su, loan: { accountId, monthlyLoan: guessMonthlyLoan(next) } } } : d;
+  return acc ? { ...next, su: { ...su, loan: { accountId, interestCategoryId: acc.defaultCategoryId ?? c.id } } } : d;
 }
 
 /** Opret SU-lånet som gældspost (med rentekategori) og slå det til. */
@@ -40,11 +40,11 @@ function withLoanAccount(d: AppData): AppData {
   const id = uid('acc');
   const next: AppData = {
     ...c.data,
-    accounts: [...c.data.accounts, { id, name: 'SU-lån', kind: 'valuation', side: 'liability', typeId: t.id, aliases: ['SU-lån'], defaultCategoryId: c.id }],
+    accounts: [...c.data.accounts, { id, name: 'SU-lån', kind: 'valuation', side: 'liability', typeId: t.id, aliases: ['SU-lån'] }],
     periods: c.data.periods.map((p) => (p.accountIds && !p.accountIds.includes(id) ? { ...p, accountIds: [...p.accountIds, id] } : p)),
   };
   const su = next.su ?? { level: 'videregaaende' as const, children: 0, years: {} };
-  return { ...next, su: { ...su, loan: { accountId: id, monthlyLoan: guessMonthlyLoan(next) } } };
+  return { ...next, su: { ...su, loan: { accountId: id, interestCategoryId: c.id } } };
 }
 
 export function SuLoanCard({ year }: { year: number }) {
@@ -62,8 +62,8 @@ export function SuLoanCard({ year }: { year: number }) {
     return (
       <div className="card">
         <h2>SU-lån</h2>
-        <p className="small ink2" style={{ marginTop: 0 }}>Har du SU-lån, kan Finstate holde styr på gælden: udbetalinger af lån (også når de kommer i samme betaling som SU) bliver til gæld på din balance,
-          og renten (4 % om året, mens du læser) regnes ud og lægges til hver måned. Renten tæller som renteudgift under Skat.{guess ? ` I dine SU-betalinger ser det ud til, at du låner ca. ${kr(guess)} om måneden.` : ''}</p>
+        <p className="small ink2" style={{ marginTop: 0 }}>Har du SU-lån, kan Finstate holde styr på gælden: udbetalinger af lån (også når de kommer i samme betaling som SU) bliver til gæld på din balance.
+          Renterne kommer fra dit kontoudtog for studiegæld (eller den restgæld, du selv skriver) – Finstate regner aldrig renter selv. Renten tæller som renteudgift under Skat.</p>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button className="btn primary" onClick={() => update((x) => withSuAuto(withLoanAccount(x), today()).data)}>Opret SU-lån på balancen</button>
           {liabilities.length > 0 && (
@@ -78,50 +78,60 @@ export function SuLoanCard({ year }: { year: number }) {
   }
 
   const loanAcc = d.accounts.find((a) => a.id === loan.accountId);
+  const interestCat = loan.interestCategoryId ?? loanAcc?.defaultCategoryId;
+  // Forskelle, Finstate ikke kan forklare med kontoudtogets renter og bankens flytninger: står uden kategori, til du afgør dem.
+  const unexplained = e.ledger.postings.filter((p) => p.ref.startsWith('uncat:') && p.valuationId && d.valuations.some((v) => v.id === p.valuationId && v.accountId === loan.accountId) && p.date.startsWith(String(year))).reduce((a, p) => a + p.amount, 0);
   const set = (patch: Partial<SuLoanSettings>) => update((x) => withSuAuto({ ...x, su: { ...x.su!, loan: { ...x.su!.loan!, ...patch } } }, today()).data);
-  const points = loanPoints(d, e.ledger, loan, today());
-  const now = points[points.length - 1];
-  const stale = loanStale(d, e.ledger, loan, today());
+  const known = knownDebt(d, e.ledger, loan.accountId);
   const plan = suPayPlan(d, loan);
   const todo = plan.filter((p) => !p.done && !p.own);
   const ownDiff = plan.filter((p) => p.own);
   const yearPays = plan.filter((p) => p.tx.date.startsWith(String(year)));
   const loanYear = yearPays.reduce((a, p) => a + p.loanPart, 0);
-  const sw = switchDateOf(loan);
   const anchors = d.valuations.filter((v) => v.accountId === loan.accountId && !v.auto).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const interestYear = -(kapitalIn(d, e.ledger, d.tax ?? defaultTaxSettings(), year).items.find((x) => x.accountId === loan.accountId)?.amount ?? 0);
+  const lastStmtPayout = loan.statements?.length ? loan.statements[loan.statements.length - 1].lastPayout : undefined;
 
   return (
     <div className="card su-loan">
-      <div className="card-head"><h2>SU-lån</h2><span className="chip">≈ beregnet af Finstate</span></div>
+      <div className="card-head"><h2>SU-lån</h2><span className="chip">Kun dine egne tal – ingen beregnede renter</span></div>
       <div className="viz-tiles">
-        <div className="viz-tile"><div className="small ink2">Gæld {now ? `pr. ${dateDa(now.date)}` : ''}</div><div className="viz-tile-v neg">{kr(Math.abs(now?.value ?? 0))}</div><div className="small muted">{anchors.length ? `regnet videre fra din værdi pr. ${dateDa(anchors[anchors.length - 1].date)}` : 'ud fra udbetalinger og renter'}</div></div>
-        <div className="viz-tile"><div className="small ink2">Renter i {year}</div><div className="viz-tile-v">{kr(-(kapitalIn(d, e.ledger, d.tax ?? defaultTaxSettings(), year).items.find((x) => x.accountId === loan.accountId)?.amount ?? 0))}</div><div className="small muted">{rateOn(loan, today()).toLocaleString('da-DK')} % om året nu · tæller som renteudgift</div></div>
+        <div className="viz-tile"><div className="small ink2">Restgæld{known.last ? ` pr. ${dateDa(known.last.date)}` : ''}</div><div className="viz-tile-v neg">{known.last ? kr(Math.abs(known.last.value)) : '–'}</div>
+          <div className="small muted">{known.last ? (/kontoudtog/i.test(known.last.note ?? '') ? 'fra dit kontoudtog' : 'skrevet af dig') : 'indlæs et kontoudtog eller skriv restgælden'}{known.movedSince ? ` · ${known.movedSince < 0 ? `${kr(-known.movedSince)} udbetalt` : `${kr(known.movedSince)} afdraget`} siden` : ''}</div></div>
+        <div className="viz-tile"><div className="small ink2">Renter i {year}</div><div className="viz-tile-v">{kr(interestYear)}</div><div className="small muted">fra dine kontoudtog/restgælder · tæller som renteudgift</div></div>
         <div className="viz-tile"><div className="small ink2">Lånt i {year}</div><div className="viz-tile-v">{kr(loanYear)}</div><div className="small muted">{yearPays.filter((p) => p.loanPart).length} udbetalinger med lån</div></div>
       </div>
+      {unexplained !== 0 && (
+        <div className="banner warn small tax-advice" style={{ marginTop: 10 }}>
+          <div><b>{kr(Math.abs(unexplained))} på SU-lånet i {year} kan ikke forklares</b> af kontoudtogets renter og flytningerne i banken – typisk udbetalinger, der mangler i dine bankdata. Det står uden kategori, til du selv afgør det (importér banken for perioden, eller vælg hvad det er under Aktiver &amp; passiver).</div>
+          <button className="btn sm" onClick={() => useStore.getState().goTo({ view: 'balance', key: `post:${loan.accountId}:category`, ctx: { open: loan.accountId } })}>Se posten →</button>
+        </div>
+      )}
+      {known.last && known.movedSince !== 0 && (
+        <div className="banner warn small" style={{ marginTop: 10 }}>
+          Renterne efter {dateDa(known.last.date)} kendes ikke endnu – Finstate regner dem ikke selv. Indlæs det næste kontoudtog (eller skriv restgælden), så kommer de med.
+        </div>
+      )}
+      {!known.last && (
+        <div className="banner info small" style={{ marginTop: 10 }}>Ingen renter endnu: indlæs dit kontoudtog for studiegæld nedenfor, eller skriv restgælden. Finstate regner aldrig renter selv.</div>
+      )}
 
-      {(stale || todo.length > 0) && (
+      {todo.length > 0 && loan.monthlyLoan && (
         <div className="banner info small tax-advice" style={{ marginTop: 10 }}>
-          <div>{todo.length > 0 && <><b>{todo.length} SU-betalinger er ikke delt op endnu.</b> </>}{stale && <>Renterne er ikke regnet til og med {now ? dateDa(now.date) : 'i dag'}. </>}Nye betalinger deles op automatisk, når du importerer.</div>
-          <button className="btn sm" onClick={() => update((x) => withSuAuto(x, today()).data)}>{todo.length ? `Del ${todo.length} op og regn renterne` : 'Regn renterne'}</button>
+          <div><b>{todo.length} SU-betalinger er ikke delt op endnu</b> efter dit lånebeløb ({kr(loan.monthlyLoan)}). Nye betalinger deles op ved import.</div>
+          <button className="btn sm" onClick={() => update((x) => withSuAuto(x, today()).data)}>Del {todo.length} op</button>
         </div>
       )}
 
       <div className="row" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 12 }}>
         <label className="field">Du låner pr. måned (kr.)
-          <input className="sm num-in" inputMode="decimal" defaultValue={krIn(loan.monthlyLoan)} placeholder={guess ? krIn(guess) : 'fx 3.500'} onBlur={(ev) => set({ monthlyLoan: parseKr(ev.target.value) || undefined })} aria-label="Lån pr. måned" />
+          <input className="sm num-in" inputMode="decimal" defaultValue={krIn(loan.monthlyLoan)} key={loan.monthlyLoan ?? 0} placeholder="fx 3.500" onBlur={(ev) => set({ monthlyLoan: parseKr(ev.target.value) || undefined })} aria-label="Lån pr. måned" />
         </label>
-        {guess && guess !== loan.monthlyLoan && <button className="btn sm ghost" onClick={() => set({ monthlyLoan: guess })}>Brug forslaget: {kr(guess)}</button>}
+        {lastStmtPayout && lastStmtPayout !== loan.monthlyLoan && <button className="btn sm ghost" onClick={() => set({ monthlyLoan: lastStmtPayout })}>Brug beløbet fra kontoudtoget: {kr(lastStmtPayout)}</button>}
+        {!lastStmtPayout && guess && guess !== loan.monthlyLoan && <button className="btn sm ghost" title="Et forslag ud fra forskellen mellem dine SU-betalinger – Finstate bruger det ikke, før du vælger det" onClick={() => set({ monthlyLoan: guess })}>Forslag ud fra dine betalinger: {kr(guess)} – brug det?</button>}
         <label className="row small" style={{ gap: 6, paddingBottom: 8 }}><input type="checkbox" checked={!!loan.alwaysBoth} onChange={(ev) => set({ alwaysBoth: ev.target.checked || undefined })} /> Alle mine SU-betalinger indeholder lån</label>
-        <label className="field">Sidste måned på uddannelsen
-          <input type="month" className="sm" value={loan.studyEnd ?? ''} onChange={(ev) => set({ studyEnd: ev.target.value || undefined })} />
-        </label>
-        <label className="field">Rente efter uddannelsen (%)
-          <input className="sm" style={{ width: 90 }} inputMode="decimal" defaultValue={String(loan.afterRate ?? AFTER_RATE_DEFAULT).replace('.', ',')} onBlur={(ev) => set({ afterRate: Number(ev.target.value.replace(',', '.')) || undefined })} />
-        </label>
       </div>
-      <p className="small muted" style={{ marginBottom: 0 }}>
-        Renten er {STUDY_RATE} % om året, mens du læser{sw ? `, og ${(loan.afterRate ?? AFTER_RATE_DEFAULT).toLocaleString('da-DK')} % fra ${dateDa(sw)}` : ''}. Den løber dag for dag og lægges til gælden hver måned (rente af renten).
-      </p>
+      <p className="small muted" style={{ marginBottom: 0 }}>{loan.monthlyLoan ? 'SU-betalinger deles op efter dit lånebeløb – du kan rette hver enkelt under "Vis SU-betalinger".' : 'Intet deles op, før du har valgt dit lånebeløb (eller indlæst et kontoudtog med de præcise beløb).'}</p>
 
       <div style={{ marginTop: 10 }}>
         <button className="linkish small" onClick={() => setShowPays(!showPays)}>{showPays ? 'Skjul' : 'Vis'} SU-betalinger ({plan.length}){ownDiff.length ? ` · ${ownDiff.length} har du selv kategoriseret` : ''}</button>
@@ -157,16 +167,16 @@ export function SuLoanCard({ year }: { year: number }) {
             onChange={(id) => id && id !== loan.accountId && confirm('Flyt SU-lånet til den valgte post? Udbetalinger, afdrag og restgælder fra kontoudtog flyttes med.') && update((x) => withSuAuto(withLoanAccountMoved(x, loan.accountId, id), today()).data)} />
         </label>
         <label className="field">Renter på SU-lån (udgift)
-          <CategoryCombo className="sm" primaryKind="expense" ariaLabel="Kategori til renter på SU-lån" value={loanAcc?.defaultCategoryId}
-            onChange={(id) => id && update((x) => ({ ...x, accounts: x.accounts.map((a) => (a.id === loan.accountId ? { ...a, defaultCategoryId: id } : a)) }))} />
+          <CategoryCombo className="sm" primaryKind="expense" ariaLabel="Kategori til renter på SU-lån" value={interestCat}
+            onChange={(id) => id && update((x) => withLoanInterestCategory(x, id))} />
         </label>
       </div>
-      {loanAcc?.defaultCategoryId && taxKindOf(d, d.tax ?? defaultTaxSettings(), loanAcc.defaultCategoryId) !== 'kapital' && taxKindSource(d, d.tax ?? defaultTaxSettings(), loanAcc.defaultCategoryId) === 'own' && (
+      {interestCat && taxKindOf(d, d.tax ?? defaultTaxSettings(), interestCat) !== 'kapital' && taxKindSource(d, d.tax ?? defaultTaxSettings(), interestCat) === 'own' && (
         <p className="small neg" style={{ margin: '6px 0 0' }}>Rentekategorien har en anden skattetype end Renter – så giver renten ikke fradrag under Skat.</p>
       )}
 
       <h3 className="md-h" style={{ marginTop: 16 }}>Restgæld fra årsopgørelsen (facit)</h3>
-      <p className="small muted" style={{ marginTop: 2 }}>Skriv restgælden fra din årsopgørelse for studiegæld (borger.dk) – så regner Finstate videre fra den, og forskellen til skønnet forsvinder.</p>
+      <p className="small muted" style={{ marginTop: 2 }}>Skriv restgælden fra din årsopgørelse for studiegæld (borger.dk). Forskellen mellem dine restgælder (ud over udbetalinger og afdrag) står uden kategori, til du selv vælger, hvad den er – kontoudtoget giver renterne præcist.</p>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <label className="field">Dato<input type="date" className="sm" value={anchor.date} onChange={(ev) => setAnchor({ ...anchor, date: ev.target.value })} /></label>
         <label className="field">Restgæld (kr.)<input className="sm num-in" inputMode="decimal" value={anchor.value} placeholder="fx 48.210" onChange={(ev) => setAnchor({ ...anchor, value: ev.target.value })} /></label>
@@ -184,10 +194,10 @@ export function SuLoanCard({ year }: { year: number }) {
       {loan.statements?.length ? <StatementList loan={loan} /> : null}
 
       <InfoBox label="Læs mere om SU-lånet">
-        Finstate kan ikke hente data fra minSU eller Udbetaling Danmark (der er ingen adgang uden dit MitID), så lånet bygges op af dine bankdata: hver SU-betaling deles i SU (indtægt) og lån (gæld) ud fra det faste beløb, du låner pr. måned –
-        betalinger, der ligner "SU + lån", får lånedelen trukket fra; betalinger på lånebeløbet alene er kun lån. Afdrag til Udbetaling Danmark trækkes fra gælden.
-        Renten regnes dag for dag og tilskrives hver måned: {STUDY_RATE} % om året under uddannelsen, og efter uddannelsen diskontoen + højst 1 % (i dag {AFTER_RATE_DEFAULT.toLocaleString('da-DK')} %) – fra 1. januar året efter, du er færdig.
-        Renten er en renteudgift (negativ kapitalindkomst) og giver fradrag under Skat. Udbetaling Danmarks årsopgørelse er facit – skriv restgælden her, så retter Finstate sig efter den.
+        Finstate kan ikke hente data fra minSU eller Udbetaling Danmark (der er ingen adgang uden dit MitID), så lånet bygges op af dine bankdata og dine kontoudtog.
+        Hver SU-betaling deles i SU (indtægt) og lån (gæld) ud fra det lånebeløb, du har valgt – eller de præcise beløb fra kontoudtoget. Afdrag til Udbetaling Danmark trækkes fra gælden.
+        <b>Finstate regner aldrig renter selv.</b> Renten bogføres kun med kontoudtogets egne rentetilskrivninger. En ændring, der ikke kan forklares af dem og flytningerne i banken (fx udbetalinger, der mangler i bankdata, eller en restgæld, du selv har skrevet), står uden kategori, til du afgør den.
+        Efter den seneste restgæld står der ingen renter, før du indlæser mere. Renten er en renteudgift (negativ kapitalindkomst) og giver fradrag under Skat.
       </InfoBox>
     </div>
   );
@@ -220,14 +230,15 @@ function StatementImport() {
       // Samme år importeret før: fjern den gamle import først (så erstattes den).
       const old = (loan.statements ?? []).filter((x) => x.year === st.parsed!.year && x.valuationIds);
       for (const o of old) d = removeStatement(d, loan.accountId, o);
-      res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name);
+      const ic = withLoanInterestSetup(d);
+      d = ic;
+      res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name, d.su!.loan!.interestCategoryId);
       const stmts = [...(loan.statements ?? []).filter((x) => x.year !== st.parsed!.year), res.record].sort((a, b) => a.year - b.year);
-      // Lånebeløbet pr. måned (til betalinger efter kontoudtoget): det seneste fra udtoget.
-      const lastPayout = summarizeStudyDebt(st.parsed!).payouts.slice(-1)[0];
-      const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts, monthlyLoan: lastPayout?.amount ?? loan.monthlyLoan } } };
+      // Lånebeløbet til nye betalinger vælger du selv (kontoudtogets seneste beløb vises som forslag).
+      const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts } } };
       return withSuAuto(next, today()).data;
     });
-    if (res) setSt({ name: st.name, done: `Kontoudtoget er brugt: ${res.anchors} restgælder som facit, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – importér banken for perioden, så stemmer renten.` : ''}` });
+    if (res) setSt({ name: st.name, done: `Kontoudtoget er brugt: ${res.anchors} restgælder som facit, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – de står uden kategori (ikke som renter), til du importerer banken for perioden eller selv afgør dem.` : ''}` });
   };
   return (
     <div className="stmt-import">

@@ -1,25 +1,20 @@
 /**
- * SU-lån som gæld på balancen – med den tilskrevne rente regnet ud af Finstate.
+ * SU-lån som gæld på balancen. Finstate regner ALDRIG renter selv: renten i regnskabet kommer kun fra dine egne tal –
+ * restgælden i kontoudtoget for studiegæld (eller som du selv skriver den). Mellem to restgælder er renten forskellen,
+ * når udbetalinger og afdrag er trukket fra. Efter den seneste restgæld kendes renten ikke, før du indlæser mere.
  *
- * Udbetalinger af SU-lån og afdrag findes i bankdata og bogføres som flytninger til/fra lånet. Renten tilskrives hver
- * måned (rente af renten): 4 % om året, mens du læser, og diskontoen + højst 1 % efter (fra 1. januar året efter, du er
- * færdig – kan rettes). Restgælden, du selv skriver (fx fra årsopgørelsen for studiegæld pr. 31.12.), er facit: Finstate
- * regner videre fra den. Kilde: su.dk ("Renter på dit SU-lån"). Vejledende – Udbetaling Danmarks opgørelse er facit.
+ * SU-betalinger, der indeholder både SU og lån, deles op ud fra det lånebeløb, DU har valgt (eller de præcise beløb
+ * fra kontoudtoget). Finstate kan foreslå beløbet ud fra dine betalinger, men bruger det aldrig af sig selv.
  */
-import { addDays, uid } from './util';
 import type { Ledger } from './ledger';
 import type { AppData, Tx } from './types';
 
 export interface SuLoanSettings {
   accountId: string;
-  /** Sidste måned på uddannelsen (YYYY-MM). Uden: du læser stadig. */
-  studyEnd?: string;
-  /** Hvornår renten skifter til satsen efter uddannelsen (YYYY-MM-DD). Standard: 1. januar året efter studyEnd. */
-  switchDate?: string;
-  /** Rente efter uddannelsen i procent (diskonto + tillæg). */
-  afterRate?: number;
   /** Dit faste lån pr. måned (øre) – så kan SU-betalinger med lån deles op automatisk. */
   monthlyLoan?: number;
+  /** Kategorien til renterne (fra kontoudtogets rentetilskrivninger). */
+  interestCategoryId?: string;
   /** Kategorien til SU (indtægt). Uden: findes ud fra navnet (eller oprettes). */
   suCategoryId?: string;
   /** Importerede kontoudtog for studiegæld. */
@@ -28,21 +23,8 @@ export interface SuLoanSettings {
   alwaysBoth?: boolean;
 }
 
-export const STUDY_RATE = 4;
-/** Diskontoen (2,10 %) + 1,0 % – gældende fra oktober 2026 (su.dk). */
-export const AFTER_RATE_DEFAULT = 3.1;
-
 export const PAYOUT = /\bsu-?l[åa]n\b|\bslutl[åa]n\b|\bsu l[åa]n\b|studiel[åa]n|uddannelsesst.*l[åa]n/i;
 export const REPAY = /studieg[æa]ld|\bsu-?g[æa]ld|su-?l[åa]n|udbetaling danmark.*l[åa]n|tilbagebetaling.*su/i;
-
-export const switchDateOf = (s: SuLoanSettings): string | undefined =>
-  s.switchDate ?? (s.studyEnd ? `${Number(s.studyEnd.slice(0, 4)) + 1}-01-01` : undefined);
-
-/** Årlig rente (procent) på datoen. */
-export function rateOn(s: SuLoanSettings, date: string): number {
-  const sw = switchDateOf(s);
-  return sw && date >= sw ? s.afterRate ?? AFTER_RATE_DEFAULT : STUDY_RATE;
-}
 
 /** Bank-transaktioner, der ligner udbetaling af SU-lån eller afdrag – og om de allerede er bogført på lånet. */
 export function loanTxs(d: AppData, accountId: string): { tx: Tx; kind: 'payout' | 'repay'; booked: boolean }[] {
@@ -62,89 +44,20 @@ export function withLoanTxsBooked(d: AppData, accountId: string, txIds: string[]
   return { ...d, txs: d.txs.map((t) => (ids.has(t.id) ? { ...t, manual: { type: 'internal', targetAccountId: accountId } } : t)) };
 }
 
-const monthEnd = (ym: string) => addDays(`${addMonthYm(ym, 1)}-01`, -1);
-const addMonthYm = (ym: string, n: number) => {
-  const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1 + n;
-  return `${y + Math.floor(m / 12)}-${String(((m % 12) + 12) % 12 + 1).padStart(2, '0')}`;
-};
-const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
-
-export interface LoanPoint { date: string; value: number; interest: number }
-
-/**
- * Gælden måned for måned (negativ = gæld), med renten tilskrevet ved hver måneds udgang. Flytninger til/fra lånet
- * kommer fra regnskabet; dine egne værdier nulstiller beregningen på deres dato. Kun hele måneder til og med i dag.
- */
-export function loanPoints(d: AppData, ledger: Ledger, s: SuLoanSettings, today: string): LoanPoint[] {
-  const ref = `acc:${s.accountId}`;
-  const flows = ledger.postings.filter((p) => p.ref === ref && p.txId).map((p) => ({ date: p.date, amount: p.amount }));
-  const anchors = d.valuations.filter((v) => v.accountId === s.accountId && !v.auto).map((v) => ({ date: v.date, value: v.value }));
-  const events = [...flows.map((f) => ({ ...f, kind: 'flow' as const })), ...anchors.map((a) => ({ date: a.date, amount: a.value, kind: 'anchor' as const }))]
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.kind === 'anchor' ? 1 : -1));
-  if (!events.length) return [];
-  const out: LoanPoint[] = [];
-  // Ingen gæld før første udbetaling (og ingen værdi fra dig før): gælden er 0 ved bogføringsstart.
-  if (events[0].kind === 'flow' && d.settings.bookStart < events[0].date) out.push({ date: d.settings.bookStart, value: 0, interest: 0 });
-  let bal = 0, accrued = 0, last = events[0].date, i = 0;
-  const accrue = (to: string) => {
-    // Renten løber dag for dag på gælden (også på tilskrevne renter) – skifter satsen midt i perioden, deles den.
-    let from = last;
-    while (from < to) {
-      const sw = switchDateOf(s);
-      const seg = sw && from < sw && sw < to ? sw : to;
-      accrued += -bal * (rateOn(s, from) / 100) * (days(from, seg) / 365);
-      from = seg;
-    }
-    last = to;
-  };
-  let ym = events[0].date.slice(0, 7);
-  const lastYm = addDays(today, 1).slice(0, 7) === today.slice(0, 7) ? addMonthYm(today.slice(0, 7), -1) : today.slice(0, 7);
-  while (ym <= lastYm) {
-    const end = monthEnd(ym);
-    for (; i < events.length && events[i].date <= end; i++) {
-      const e = events[i];
-      accrue(e.date);
-      if (e.kind === 'anchor') { bal = e.amount; accrued = 0; } else bal += e.amount;
-    }
-    accrue(end);
-    const interest = Math.round(accrued);
-    bal -= interest;   // tilskrevet: gælden vokser
-    accrued -= interest;
-    out.push({ date: end, value: Math.round(bal), interest });
-    ym = addMonthYm(ym, 1);
-  }
-  // Mellem dine egne værdier (fx restgælden ved hver rentetilskrivning fra kontoudtoget) er de facit – ingen skøn dér.
-  if (anchors.length > 1) {
-    const first = anchors.reduce((m, x) => (x.date < m ? x.date : m), anchors[0].date);
-    const last = anchors.reduce((m, x) => (x.date > m ? x.date : m), anchors[0].date);
-    return out.filter((p) => p.date <= first || p.date >= last);
-  }
-  return out;
+export interface KnownDebt {
+  /** Seneste restgæld, du har (fra kontoudtog eller skrevet af dig) – negativ = gæld. */
+  last?: { date: string; value: number; note?: string };
+  /** Udbetalt (negativ) og afdraget (positiv) siden – kendte beløb fra banken. */
+  movedSince: number;
 }
 
-/** Lægger de beregnede månedsværdier ind på lånet (erstatter tidligere beregnede). Dine egne værdier bliver stående. */
-export function withSuLoanValues(d: AppData, ledger: Ledger, s: SuLoanSettings, today: string): { data: AppData; written: number } {
-  const manualDates = new Set(d.valuations.filter((v) => v.accountId === s.accountId && !v.auto).map((v) => v.date));
-  const old = new Map(d.valuations.filter((v) => v.accountId === s.accountId && v.auto).map((v) => [v.date, v]));
-  const add = loanPoints(d, ledger, s, today).filter((p) => !manualDates.has(p.date)).map((p) => {
-    const ex = old.get(p.date);
-    return { id: ex?.id ?? uid('val'), accountId: s.accountId, date: p.date, value: p.value, adjustments: ex?.adjustments ?? [], note: ex?.note, auto: 'suloan' as const };
-  });
-  const keep = d.valuations.filter((v) => v.accountId !== s.accountId || !v.auto);
-  return { data: { ...d, valuations: [...keep, ...add] }, written: add.length };
+/** Det, der vides om gælden: seneste restgæld og flytninger siden. Ingen renter regnes. */
+export function knownDebt(d: AppData, ledger: Ledger, accountId: string): KnownDebt {
+  const vals = d.valuations.filter((v) => v.accountId === accountId && !v.auto).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const last = vals[vals.length - 1];
+  const movedSince = ledger.postings.filter((p) => p.ref === `acc:${accountId}` && p.txId && (!last || p.date > last.date)).reduce((a, p) => a + p.amount, 0);
+  return { last: last ? { date: last.date, value: last.value, note: last.note } : undefined, movedSince };
 }
-
-/** Er de gemte beregnede værdier forældede (nye måneder, udbetalinger eller ændrede indstillinger)? */
-export function loanStale(d: AppData, ledger: Ledger, s: SuLoanSettings, today: string): boolean {
-  const want = loanPoints(d, ledger, s, today).filter((p) => !d.valuations.some((v) => v.accountId === s.accountId && !v.auto && v.date === p.date));
-  const have = d.valuations.filter((v) => v.accountId === s.accountId && v.auto === 'suloan');
-  if (want.length !== have.length) return true;
-  const m = new Map(have.map((v) => [v.date, v.value]));
-  return want.some((p) => m.get(p.date) !== p.value);
-}
-
-/** Renter tilskrevet i året (øre, positivt). */
-export const interestInYear = (points: LoanPoint[], year: number) => points.filter((p) => p.date.startsWith(String(year))).reduce((a, p) => a + p.interest, 0);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // SU og SU-lån i samme betaling: opdel automatisk
@@ -234,5 +147,34 @@ export function withLoanAccountMoved(d: AppData, from: string, to: string): AppD
       ? { ...t, manual: t.manual ? re(t.manual) : t.manual, splits: t.splits?.map(re) } : t)),
     valuations: d.valuations.filter((v) => !(v.accountId === from && v.auto)).map((v) => (v.accountId === from && /kontoudtog/i.test(v.note ?? '') ? { ...v, accountId: to } : v)),
     su: d.su?.loan ? { ...d.su, loan: { ...d.su.loan, accountId: to } } : d.su,
+  };
+}
+
+/**
+ * Renter må kun komme fra kontoudtoget: lånets post har ingen kategori for "uforklaret ændring" (så en forskel, Finstate
+ * ikke kan forklare, står uden kategori, til du tager stilling). Ældre opsætning (rentekategori på posten) flyttes over.
+ */
+export function withLoanInterestSetup(d: AppData): AppData {
+  const loan = d.su?.loan;
+  const acc = loan && d.accounts.find((a) => a.id === loan.accountId);
+  if (!loan || !acc) return d;
+  const interestCategoryId = loan.interestCategoryId ?? acc.defaultCategoryId;
+  if (interestCategoryId === loan.interestCategoryId && !acc.defaultCategoryId) return d;
+  return {
+    ...d,
+    accounts: d.accounts.map((a) => (a.id === acc.id ? { ...a, defaultCategoryId: undefined } : a)),
+    su: { ...d.su!, loan: { ...loan, interestCategoryId } },
+  };
+}
+
+/** Skift rentekategori: også de renter, der allerede er bogført fra kontoudtog. */
+export function withLoanInterestCategory(d: AppData, categoryId: string): AppData {
+  const loan = d.su?.loan;
+  if (!loan) return d;
+  return {
+    ...d,
+    valuations: d.valuations.map((v) => (v.accountId === loan.accountId && v.adjustments.some((x) => /kontoudtog/i.test(x.note ?? ''))
+      ? { ...v, adjustments: v.adjustments.map((x) => (/kontoudtog/i.test(x.note ?? '') ? { ...x, categoryId } : x)) } : v)),
+    su: { ...d.su!, loan: { ...loan, interestCategoryId: categoryId } },
   };
 }

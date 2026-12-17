@@ -144,11 +144,17 @@ export interface StudyDebtApply { data: AppData; anchors: number; split: number;
  * Brug kontoudtoget: restgælden på ankerdatoerne bliver dine egne værdier på lånet (facit), og hver bank-betaling med
  * lån deles op med det præcise lånebeløb (resten er SU). Tidligere værdier fra kontoudtog på samme datoer erstattes.
  */
-export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatement, suCategoryId: string | undefined, fileName: string): StudyDebtApply {
+export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatement, suCategoryId: string | undefined, fileName: string, interestCategoryId?: string): StudyDebtApply {
   const sum = summarizeStudyDebt(s);
   const dates = new Set(sum.anchors.map((a) => a.date));
   const note = `Kontoudtog studiegæld (${fileName})`;
-  const added = sum.anchors.map((a) => ({ id: uid('val'), accountId, date: a.date, value: a.value, adjustments: [], note }));
+  // Renten bogføres KUN med udtogets egne rentetilskrivninger (på deres dato). Resten af en ændring, der ikke er forklaret
+  // af flytninger i banken, får ingen kategori – så skal du selv tage stilling til den.
+  const interestOn = (date: string) => s.loans.flatMap((l) => l.entries).filter((e) => e.kind === 'interest' && e.date === date).reduce((a, e) => a + e.amount, 0);
+  const added = sum.anchors.map((a) => {
+    const i = interestOn(a.date);
+    return { id: uid('val'), accountId, date: a.date, value: a.value, adjustments: i && interestCategoryId ? [{ id: uid('adj'), categoryId: interestCategoryId, amount: -i, note: 'Rentetilskrivning (kontoudtog)' }] : [], note };
+  });
   const valuations = [...d.valuations.filter((v) => !(v.accountId === accountId && (dates.has(v.date) || v.auto))), ...added];
   const matched = matchPayouts(d, sum.payouts);
   const splitBy = new Map(matched.filter((m) => m.tx).map((m) => [m.tx!.id, m.amount]));
@@ -162,7 +168,7 @@ export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatem
   const all = s.loans.flatMap((l) => l.entries).map((e) => e.date).sort();
   const record: StatementRecord = {
     id: uid('stmt'), year: s.year ?? Number(all[0]?.slice(0, 4)), at: new Date().toISOString(), file: fileName, from: all[0], to: all[all.length - 1],
-    loans: s.loans.map((l) => l.name), interest: sum.interest, interestDeductible: s.totals?.interestDeductible, payouts: sum.payouts.reduce((a, p) => a + p.amount, 0),
+    loans: s.loans.map((l) => l.name), interest: sum.interest, interestDeductible: s.totals?.interestDeductible, payouts: sum.payouts.reduce((a, p) => a + p.amount, 0), lastPayout: sum.payouts[sum.payouts.length - 1]?.amount,
     split: splitBy.size, unmatched: unmatched.length, lastBalance: sum.last ? -sum.last.value : undefined, checks: checkStudyDebt(s), totals: s.totals,
     valuationIds: added.map((v) => v.id),
     txBefore: d.txs.filter((t) => splitBy.has(t.id)).map((t) => ({ txId: t.id, manual: t.manual, splits: t.splits })),
@@ -221,6 +227,8 @@ export interface StatementRecord {
   interest: number;
   interestDeductible?: number;
   payouts: number;
+  /** Seneste lånebeløb i udtoget (forslag til nye betalinger – bruges kun, hvis du vælger det). */
+  lastPayout?: number;
   split: number;
   unmatched: number;
   lastBalance?: number;

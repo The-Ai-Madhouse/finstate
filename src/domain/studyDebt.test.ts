@@ -56,7 +56,7 @@ describe('kontoudtog for studiegæld', () => {
     const t0 = d.txs[0];
     d.txs.push({ ...t0, id: 'b1', date: '2026-01-30', text: 'SU+LÅN UDDANNELSES- OG FORSKNINGSSTYRELSEN', amount: 9_100_00, manual: undefined, splits: undefined });
     d.txs.push({ ...t0, id: 'b2', date: '2026-02-27', text: 'SU+LÅN UDDANNELSES- OG FORSKNINGSSTYRELSEN', amount: 9_100_00, manual: undefined, splits: undefined });
-    const r = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), 'in-su', 'kontoudtog.pdf');
+    const r = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), 'in-su', 'kontoudtog.pdf', 'ex-renter-su');
     expect(r.split).toBe(2);
     expect(r.unmatched).toEqual([]);
     expect(r.data.txs.find((t) => t.id === 'b1')!.splits).toEqual([
@@ -94,5 +94,21 @@ describe('kontrol og fjern', () => {
     const back = removeStatement(r.data, 'acc-su', r.record);
     expect(back.valuations.filter((v) => v.accountId === 'acc-su')).toEqual([]);
     expect(back.txs.find((t) => t.id === 'b1')).toMatchObject({ manual: { type: 'income', categoryId: 'in-su' }, splits: undefined });
+  });
+});
+
+describe('renter kun fra kontoudtoget', () => {
+  it('udbetalinger, der mangler i banken, bliver ikke til renter – de står uden kategori', () => {
+    const d = demoData();
+    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [] });
+    d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' });
+    d.periods = d.periods.map((p) => (p.accountIds ? { ...p, accountIds: [...p.accountIds, 'acc-su'] } : p));
+    const r = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), undefined, 'k.pdf', 'ex-renter-su');
+    expect(r.unmatched).toHaveLength(2);
+    const e = buildEngine(r.data);
+    const kap = kapitalIn(r.data, e.ledger, defaultTaxSettings(), 2026);
+    expect(-(kap.items.find((x) => x.accountId === 'acc-su')!.amount)).toBe(133_33 + 141_20 + 150_10 + 33_33);
+    const uncat = e.ledger.postings.filter((p) => p.ref.startsWith('uncat:') && p.date.startsWith('2026') && r.record.valuationIds.includes(p.valuationId ?? '')).reduce((a, p) => a + p.amount, 0);
+    expect(uncat).toBe(-7_252_00);
   });
 });

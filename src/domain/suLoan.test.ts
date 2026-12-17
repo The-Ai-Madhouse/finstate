@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { demoData } from './demo';
 import { buildEngine } from './engine';
 import { withSuAuto } from './suAuto';
-import { guessMonthlyLoan, interestInYear, loanPoints, suPayKind, suPayPlan } from './suLoan';
+import { guessMonthlyLoan, knownDebt, suPayKind, suPayPlan } from './suLoan';
 import { defaultTaxSettings, kapitalIn } from './tax';
 import type { AppData } from './types';
 
@@ -28,43 +28,51 @@ describe('SU-lån', () => {
     expect(suPayKind(8_900_00, [8_900_00, 8_910_00], 3_500_00, true)).toBe('both');
   });
 
-  it('opretter gæld, deler betalinger op og tilskriver 4 % rente hver måned (rente af renten)', () => {
+  it('deler betalinger op efter dit lånebeløb – men regner ALDRIG renter selv', () => {
+    let d = withSu(demoData(), 12);
+    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [], defaultCategoryId: 'ex-renter-su' });
+    d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' });
+    d.periods = d.periods.map((p) => (p.accountIds ? { ...p, accountIds: [...p.accountIds, 'acc-su'] } : p));
+    d.su = { level: 'videregaaende', children: 0, years: {}, loan: { accountId: 'acc-su', monthlyLoan: 3_500_00 } };
+    // Gamle beregnede værdier (fra før) fjernes.
+    d.valuations.push({ id: 'gammel', accountId: 'acc-su', date: '2025-05-31', value: -7_020_00, adjustments: [], auto: 'suloan' });
+    d = withSuAuto(d, '2026-01-15').data;
+    expect(suPayPlan(d, d.su!.loan!).every((p) => p.done)).toBe(true);
+    expect(d.txs.find((t) => t.id === 'su2')!.splits?.find((x) => x.type === 'internal')?.amount).toBe(3_500_00);
+    expect(d.valuations.filter((v) => v.accountId === 'acc-su')).toEqual([]);
+    const e = buildEngine(d);
+    // Ingen renter – kun dine egne restgælder kan give renter.
+    expect(kapitalIn(d, e.ledger, defaultTaxSettings(), 2025).items.find((x) => x.accountId === 'acc-su')).toBeUndefined();
+    const k = knownDebt(d, e.ledger, 'acc-su');
+    expect(k.last).toBeUndefined();
+    expect(k.movedSince).toBe(-21_000_00);
+  });
+
+  it('uden dit lånebeløb deles intet op – forslaget bruges aldrig af sig selv', () => {
+    let d = withSu(demoData(), 8);
+    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [] });
+    d.su = { level: 'videregaaende', children: 0, years: {}, loan: { accountId: 'acc-su' } };
+    const before = JSON.stringify(d.txs);
+    d = withSuAuto(d, '2026-01-15').data;
+    expect(JSON.stringify(d.txs)).toBe(before);
+  });
+
+  it('en restgæld, du selv skriver, giver ingen renter af sig selv – forskellen står uden kategori, til du afgør den', () => {
     let d = withSu(demoData(), 12);
     d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [], defaultCategoryId: 'ex-renter-su' });
     d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' });
     d.periods = d.periods.map((p) => (p.accountIds ? { ...p, accountIds: [...p.accountIds, 'acc-su'] } : p));
     d.su = { level: 'videregaaende', children: 0, years: {}, loan: { accountId: 'acc-su', monthlyLoan: 3_500_00 } };
     d = withSuAuto(d, '2026-01-15').data;
-    const plan = suPayPlan(d, d.su!.loan!);
-    expect(plan.every((p) => p.done)).toBe(true);
-    const both = d.txs.find((t) => t.id === 'su2')!;
-    expect(both.splits?.find((x) => x.type === 'internal')?.amount).toBe(3_500_00);
-    // Gælden: 6 lån à 3.500 kr. + renter.
+    // Ældre opsætning (rentekategori på posten) er flyttet over – posten har ingen kategori for uforklaret ændring.
+    expect(d.su!.loan!.interestCategoryId).toBe('ex-renter-su');
+    expect(d.accounts.find((a) => a.id === 'acc-su')!.defaultCategoryId).toBeUndefined();
+    d.valuations.push({ id: 'a0', accountId: 'acc-su', date: '2024-12-31', value: 0, adjustments: [] }, { id: 'a1', accountId: 'acc-su', date: '2025-12-31', value: -21_300_00, adjustments: [] });
     const e = buildEngine(d);
-    const pts = loanPoints(d, e.ledger, d.su!.loan!, '2026-01-15');
-    const dec = pts.find((p) => p.date === '2025-12-31')!;
-    expect(dec.value).toBeLessThan(-21_000_00);
-    const interest = interestInYear(pts, 2025);
-    expect(interest).toBeGreaterThan(200_00);
-    expect(interest).toBeLessThan(500_00);    // 4 % af en gæld, der vokser fra 0 til 21.000 kr.
-    expect(-dec.value).toBe(21_000_00 + interest);
-    // Renten er en renteudgift i skatten (lån på balancen).
-    const kap = kapitalIn(d, e.ledger, defaultTaxSettings(), 2025);
-    expect(kap.items.find((x) => x.accountId === 'acc-su')?.amount).toBe(-interest);
-  });
-
-  it('din restgæld fra årsopgørelsen er facit – der regnes videre fra den', () => {
-    let d = withSu(demoData(), 12);
-    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [], defaultCategoryId: 'ex-renter-su' });
-    d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' });
-    d.su = { level: 'videregaaende', children: 0, years: {}, loan: { accountId: 'acc-su', monthlyLoan: 3_500_00 } };
-    d.valuations.push({ id: 'anchor', accountId: 'acc-su', date: '2025-06-30', value: -50_000_00, adjustments: [] });
-    d = withSuAuto(d, '2026-01-15').data;
-    const pts = loanPoints(d, buildEngine(d).ledger, d.su!.loan!, '2026-01-15');
-    const jul = pts.find((p) => p.date === '2025-07-31')!;
-    // Juli: 50.000 kr. + én måneds rente (4 %/år) – lån i juli? (måned 7 er ulige: ingen lån)
-    expect(-jul.value).toBe(50_000_00 + jul.interest);
-    expect(jul.interest).toBe(Math.round(50_000_00 * 0.04 * 31 / 365));
+    expect(kapitalIn(d, e.ledger, defaultTaxSettings(), 2025).items.find((x) => x.accountId === 'acc-su')).toBeUndefined();
+    const uncat = e.ledger.postings.filter((p) => p.ref.startsWith('uncat:') && p.valuationId === 'a1').reduce((a, p) => a + p.amount, 0);
+    expect(uncat).toBe(-300_00);
+    expect(knownDebt(d, e.ledger, 'acc-su')).toEqual({ last: { date: '2025-12-31', value: -21_300_00, note: undefined }, movedSince: 0 });
   });
 });
 

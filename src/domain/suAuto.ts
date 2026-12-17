@@ -2,10 +2,9 @@
  * Efter import (og når du retter SU-lånet): opdel nye SU-betalinger i SU og lån, og regn lånets renter igen.
  * Rører ikke betalinger, du selv har kategoriseret eller opdelt anderledes.
  */
-import { buildEngine } from './engine';
 import { newCategoryId } from './defaults';
 import { taxKindOf } from './tax';
-import { loanTxs, withLoanTxsBooked, withSuLoanValues, withSuSplits } from './suLoan';
+import { loanTxs, withLoanInterestSetup, withLoanTxsBooked, withSuSplits } from './suLoan';
 import type { AppData } from './types';
 
 /** Kategorien til SU (findes den ikke, oprettes "SU" som overførsel). */
@@ -30,10 +29,14 @@ export function ensureInterestCategory(d: AppData): { data: AppData; id: string 
   return { data: { ...d, categories: [...d.categories, { id, name: 'Renter på SU-lån', kind: 'expense' }] }, id };
 }
 
-export function withSuAuto(d: AppData, today: string, only?: Set<string>): { data: AppData; split: number } {
+/** Tidligere beregnede (gættede) renteværdier på SU-lånet – fjernes; kun dine egne tal tæller. */
+export const withoutSuLoanEstimates = (d: AppData): AppData =>
+  d.valuations.some((v) => v.auto === 'suloan') ? { ...d, valuations: d.valuations.filter((v) => v.auto !== 'suloan') } : d;
+
+export function withSuAuto(d: AppData, _today: string, only?: Set<string>): { data: AppData; split: number } {
   const loan = d.su?.loan;
   if (!loan || !d.accounts.some((a) => a.id === loan.accountId)) return { data: d, split: 0 };
-  let out = d, split = 0;
+  let out = withLoanInterestSetup(d), split = 0;
   if (loan.monthlyLoan || only) {
     const c = ensureSuCategory(out);
     const r = withSuSplits(c.data, loan, c.id, only);
@@ -43,6 +46,7 @@ export function withSuAuto(d: AppData, today: string, only?: Set<string>): { dat
   // Afdrag til Udbetaling Danmark (ikke kategoriseret af dig) trækkes fra gælden.
   const repay = loanTxs(out, loan.accountId).filter((x) => x.kind === 'repay' && !x.booked && !x.tx.manual && !x.tx.splits?.length).map((x) => x.tx.id);
   if (repay.length) out = withLoanTxsBooked(out, loan.accountId, repay);
-  const v = withSuLoanValues(out, buildEngine(out).ledger, loan, today);
-  return { data: v.data, split };
+  // Finstate regner ingen renter: tidligere beregnede værdier på lånet fjernes.
+  out = withoutSuLoanEstimates(out);
+  return { data: out, split };
 }
