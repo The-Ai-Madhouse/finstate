@@ -6,7 +6,7 @@ import { kr } from '../../domain/format';
 import type { Category, Classification, Split, Tx } from '../../domain/types';
 import { saveSplitRule, setManual, setSplits } from '../../store/actions';
 import { kr2f } from '../../domain/format';
-import { mergePayslipParts, payslipIssues, payslipParts, type Payslip } from '../../domain/payslip';
+import { mergePayslipParts, payslipIssues, payslipMeta, payslipParts, type Payslip } from '../../domain/payslip';
 import { readPayslip, renderPdf } from '../payslipPdf';
 import { attachToTx, attachmentBlob, removeAttachment } from '../../store/attachments';
 import { viewAttachment } from './AttachmentViewer';
@@ -160,8 +160,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
     // Lønsedlen gemmes (krypteret) og knyttes til transaktionen, så den kan findes igen.
     if (slip?.file && slip.p) {
       const period = slip.p.periodFrom ? ` ${slip.p.periodFrom.slice(5, 7)}/${slip.p.periodFrom.slice(0, 4)}` : '';
-      const { periodFrom, periodTo, payDate, gross, net, provider } = slip.p;
-      void attachToTx(tx.id, slip.file, `Lønseddel${period}`, { periodFrom, periodTo, payDate, gross, net, provider }).catch((e) => alert(`Lønsedlen kunne ikke gemmes: ${(e as Error).message}`));
+      void attachToTx(tx.id, slip.file, `Lønseddel${period}`, payslipMeta(slip.p)).catch((e) => alert(`Lønsedlen kunne ikke gemmes: ${(e as Error).message}`));
     }
     onSaved?.();
     onClose();

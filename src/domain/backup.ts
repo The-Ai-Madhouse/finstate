@@ -80,5 +80,6 @@ export function applyBackup(cur: AppData, b: BackupFile, mode: 'replace' | 'merg
     prices: d.prices ? { ...cur.prices, ...d.prices } : cur.prices,
     holdings: d.holdings ? mergeById(cur.holdings ?? [], d.holdings) : cur.holdings,
     su: d.su ?? cur.su,
+    tax: d.tax ?? cur.tax,
   };
 }

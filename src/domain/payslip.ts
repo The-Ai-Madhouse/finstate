@@ -370,3 +370,9 @@ export function mergePayslipParts(existing: MergePart[], expected: PayslipPart[]
   }
   return out;
 }
+
+/** Det, der gemmes om en lønseddel på vedhæftningen (til oversigten og skatteberegningen). */
+export function payslipMeta(p: Payslip): NonNullable<import('./types').Attachment['payslip']> {
+  const { periodFrom, periodTo, payDate, gross, net, provider, aSkat, amBidrag, atp, pensionOwn, pensionEmployer } = p;
+  return { periodFrom, periodTo, payDate, gross, net, provider, aSkat, amBidrag, atp, pensionOwn, pensionEmployer, v: 2 };
+}

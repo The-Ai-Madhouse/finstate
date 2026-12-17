@@ -122,7 +122,11 @@ export interface Attachment {
   /** Hvad det er – vises i stedet for filnavnet, fx "Lønseddel". */
   label?: string;
   /** En lønseddel: det vigtigste fra aflæsningen (til oversigten over lønsedler). Beløb i øre. */
-  payslip?: { periodFrom?: string; periodTo?: string; payDate?: string; gross?: number; net?: number; provider?: string };
+  payslip?: {
+    periodFrom?: string; periodTo?: string; payDate?: string; gross?: number; net?: number; provider?: string;
+    /** Trækkene (til skatteberegningen). v = 2: aflæst med trækkene. */
+    aSkat?: number; amBidrag?: number; atp?: number; pensionOwn?: number; pensionEmployer?: number; v?: 2;
+  };
 }
 
 /** Kurtage på en handel (alle beløb i øre, uden fortegn). Køb: i alt = pris + kurtage. Salg: i alt = pris − kurtage. */
@@ -391,6 +395,7 @@ export interface AppData {
   holdings?: Holding[];
   /** SU: fribeløb-indstillinger (måneder med SU, børn, hvilke indtægter der tæller). Mangler, til SU er sat op. */
   su?: import('./su').SuSettings;
+  tax?: import('./tax').TaxSettings;
 }
 
 export type GoalKind = 'travel' | 'holiday' | 'buffer' | 'car' | 'home' | 'gift' | 'education' | 'other';

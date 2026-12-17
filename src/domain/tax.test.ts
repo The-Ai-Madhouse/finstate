@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { demoData } from './demo';
+import { buildEngine } from './engine';
+import { befordring, deductionTotal, findDeductions, kmPerDay } from './fradrag';
+import { calcTax, defaultTaxSettings, grossFromNet, guessTaxKind, reopenDeadline, salaryIn, taxRatesFor, taxStatus, taxSteps, TAX_RATES } from './tax';
+
+const base = { pension: 0, otherPersonal: 0, kapital: 0, aktie: 0, deductions: 0, kommune: 25, kirke: 0.7 };
+
+describe('skatteberegning', () => {
+  it('regner en almindelig løn (2026) – AM, kommune, bund, beskæftigelses- og jobfradrag', () => {
+    const c = calcTax({ ...base, amBase: 400_000_00 }, TAX_RATES[2026]);
+    expect(c.lines.find((l) => l.key === 'am')!.amount).toBe(32_000_00);
+    expect(c.besk).toBe(51_000_00);           // 12,75 % af 400.000
+    expect(c.job).toBe(3_100_00);             // loftet
+    expect(c.personlig).toBe(368_000_00);
+    // Kommune + kirke: 25,7 % af (368.000 − 51.000 − 3.100 − 54.100).
+    expect(c.lines.find((l) => l.key === 'kommune')!.amount).toBe(Math.round(0.257 * 259_800_00));
+    expect(c.lines.find((l) => l.key === 'bund')!.amount).toBe(Math.round(0.1201 * 313_900_00));
+    expect(c.lines.some((l) => l.key.startsWith('step'))).toBe(false);
+  });
+
+  it('lægger mellem-, top- og toptopskat på over grænserne og bruger skatteloftet', () => {
+    const c = calcTax({ ...base, amBase: 1_000_000_00 }, TAX_RATES[2026]);
+    const p = 920_000_00;
+    expect(c.lines.find((l) => l.key === 'step0')!.amount).toBe(Math.round(0.075 * (p - 641_200_00)));
+    expect(c.lines.find((l) => l.key === 'step1')!.amount).toBe(Math.round(0.075 * (p - 777_900_00)));
+    expect(c.lines.find((l) => l.key === 'step2')).toBeUndefined();
+    // Høj kommuneskat: mellemskatten nedsættes, så kommune + bund + mellem ≤ 44,57 %.
+    const hi = calcTax({ ...base, amBase: 1_000_000_00, kommune: 26 }, TAX_RATES[2026]);
+    const s0 = hi.lines.find((l) => l.key === 'step0')!;
+    expect(s0.note).toBe('nedsat af skatteloftet');
+    expect(s0.amount).toBe(Math.round((0.4457 - 0.1201 - 0.26) * (p - 641_200_00)));
+    // 2025: én topskat på 15 %.
+    const old = calcTax({ ...base, amBase: 1_000_000_00 }, TAX_RATES[2025]);
+    expect(old.lines.find((l) => l.key === 'step0')!.label).toMatch(/^Topskat/);
+  });
+
+  it('giver nedslag for renteudgifter og regner aktieskat i to trin', () => {
+    const c = calcTax({ ...base, amBase: 300_000_00, kapital: -60_000_00, aktie: 100_000_00 }, TAX_RATES[2026]);
+    expect(c.lines.find((l) => l.key === 'nedslag')!.amount).toBe(-4_000_00);   // 8 % af 50.000
+    expect(c.lines.find((l) => l.key === 'aktie')!.amount).toBe(Math.round(79_400_00 * 0.27 + 20_600_00 * 0.42));
+  });
+
+  it('regner løn før skat ud fra det udbetalte (og skatten går op)', () => {
+    const r = TAX_RATES[2026];
+    const g = grossFromNet(300_000_00, r, 25, 0.7);
+    const c = calcTax({ ...base, amBase: g.gross }, r);
+    expect(Math.abs(g.gross - c.total - 300_000_00)).toBeLessThan(200);
+    expect(g.am).toBe(Math.round(g.gross * 0.08));
+  });
+
+  it('kender satserne for kendte år og bruger nærmeste for ukendte', () => {
+    expect(taxRatesFor(2026).exact).toBe(true);
+    expect(taxRatesFor(2030)).toEqual({ rates: TAX_RATES[2027], exact: false });
+    expect(reopenDeadline(2023)).toBe('2027-05-01');
+  });
+
+  it('gætter kategoriernes skattetype', () => {
+    expect(guessTaxKind({ name: 'Løn', kind: 'income' })).toBe('loen');
+    expect(guessTaxKind({ name: 'Renter & afkast', kind: 'both' })).toBe('kapital');
+    expect(guessTaxKind({ name: 'Udbytte', kind: 'income' })).toBe('aktie');
+    expect(guessTaxKind({ name: 'SU', kind: 'income' })).toBe('off');
+    expect(guessTaxKind({ name: 'Dagligvarer', kind: 'expense' })).toBe('off');
+  });
+});
+
+describe('årsopgørelse fra data', () => {
+  it('bruger lønsedlernes tal, når de findes, og ellers det udbetalte', () => {
+    const d = demoData();
+    const s = defaultTaxSettings();
+    const e0 = buildEngine(d);
+    const before = salaryIn(d, e0.ledger, s, 2025);
+    expect(before.slips).toBe(0);
+    expect(before.netOnly.count).toBeGreaterThan(0);
+    // Uden lønsedler går skatten af lønnen op (antaget korrekt trukket).
+    const st0 = taxStatus(d, e0.ledger, { ...s, cats: { 'bo-renter-afkast': 'off' } }, 2025, '2026-12-17', 0);
+    expect(Math.abs(st0.result)).toBeLessThan(100_00);
+
+    // Én løn med lønseddel: tallene kommer fra lønsedlen.
+    const t = d.txs.find((x) => x.date.startsWith('2025-03') && /Løn Nordlys/.test(x.text))!;
+    t.attachments = [{ id: 'a1', name: 'l.pdf', size: 1, type: 'application/pdf', addedAt: '2025-03-01', label: 'Lønseddel', payslip: { gross: 36_000_00, net: t.amount, aSkat: 8_000_00, amBidrag: 2_640_00, atp: 99_00, pensionOwn: 0, pensionEmployer: 2_000_00, payDate: t.date, v: 2 } }];
+    const e1 = buildEngine(d);
+    const after = salaryIn(d, e1.ledger, s, 2025);
+    expect(after.slips).toBe(1);
+    expect(after.netOnly.count).toBe(before.netOnly.count - 1);
+    expect(after.byMonth[2].aSkat).toBe(8_000_00);
+    expect(after.byMonth[2].pension).toBe(2_000_00);
+  });
+
+  it('projicerer resten af et igangværende år ud fra de seneste lønmåneder', () => {
+    const d = demoData();
+    const e = buildEngine(d);
+    const s = defaultTaxSettings();
+    const full = taxStatus(d, e.ledger, s, 2025, '2026-01-10', 0);
+    expect(full.running).toBe(false);
+    expect(full.projected.monthsAdded).toBe(0);
+    // Kun data til og med juni: resten af året lægges til.
+    const d2 = demoData();
+    d2.txs = d2.txs.filter((t) => t.date < '2025-07-01');
+    const e2 = buildEngine(d2);
+    const mid = taxStatus(d2, e2.ledger, s, 2025, '2025-07-03', 0);
+    expect(mid.running).toBe(true);
+    expect(mid.projected.monthsAdded).toBe(6);
+    expect(mid.projected.gross).toBeGreaterThan(mid.salary.gross * 1.9);
+    expect(taxSteps(mid)[0].reached).toBe(true);
+  });
+
+  it('fradrag sænker skatten', () => {
+    const d = demoData();
+    const e = buildEngine(d);
+    const s = defaultTaxSettings();
+    const a = taxStatus(d, e.ledger, s, 2025, '2026-01-10', 0);
+    const b = taxStatus(d, e.ledger, s, 2025, '2026-01-10', 10_000_00);
+    expect(a.calc.total - b.calc.total).toBe(Math.round(0.257 * 10_000_00));
+  });
+});
+
+describe('glemte fradrag', () => {
+  it('regner kørselsfradrag (over 24 km om dagen)', () => {
+    const r = TAX_RATES[2026];
+    expect(kmPerDay(10, r)).toBe(0);
+    expect(kmPerDay(30, r)).toBeCloseTo(36 * 3.17);
+    expect(kmPerDay(70, r)).toBeCloseTo(96 * 3.17 + 20 * 1.59);
+    expect(befordring({ km: 30, days: 200 }, r)).toBe(Math.round(36 * 3.17 * 200 * 100));
+  });
+
+  it('finder fagforening, a-kasse, gaver og håndværkere i bankdata – med lofter og egne beløb', () => {
+    const d = demoData();
+    const t0 = d.txs[0];
+    const tx = (id: string, text: string, amount: number) => ({ ...t0, id, text, amount, date: '2025-04-02', splits: undefined, manual: undefined });
+    d.txs.push(tx('f1', 'HK Kontingent', -6_000_00), tx('f2', 'HK Kontingent', -6_000_00), tx('a1', 'Akademikernes A-kasse', -500_00),
+      tx('g1', 'Røde Kors donation', -300_00), tx('s1', 'VVS Hansen ApS', -12_000_00), tx('x1', 'Netto', -300_00));
+    const e = buildEngine(d);
+    const s = defaultTaxSettings();
+    const list = findDeductions(d, e.ledger, s, 2025);
+    const by = (k: string) => list.find((x) => x.key === k)!;
+    expect(by('fagforening').found).toBe(12_000_00);
+    expect(by('fagforening').amount).toBe(7_000_00);   // loftet
+    expect(by('akasse').amount).toBe(500_00);
+    expect(by('gaver').amount).toBe(300_00);
+    expect(by('service').found).toBe(12_000_00);
+    expect(by('service').amount).toBe(0);              // kun arbejdslønnen – du skriver den selv
+    expect(deductionTotal(list)).toBe(7_800_00);
+    // Egne beløb og "ikke relevant".
+    s.years['2025'] = { ded: { service: { amount: 8_000_00 }, gaver: { state: 'no' } }, km: 30, days: 200 };
+    const l2 = findDeductions(d, e.ledger, s, 2025);
+    expect(l2.find((x) => x.key === 'service')!.amount).toBe(8_000_00);
+    expect(l2.find((x) => x.key === 'gaver')!.amount).toBe(0);
+    expect(l2.find((x) => x.key === 'befordring')!.amount).toBe(Math.round(36 * 2.23 * 200 * 100));
+  });
+});

@@ -1,0 +1,433 @@
+/**
+ * Skat: et vejledende skøn over årsopgørelsen – hvor meget skat du skal betale af året, hvor meget der er trukket, og
+ * om du ender med restskat eller penge tilbage. Plus skattetrin (bund-, mellem-, top- og toptopskat).
+ *
+ * Alt regnes lokalt ud fra dine data i Finstate: lønsedler (løn før skat, A-skat, AM-bidrag, pension), renter fra banken
+ * og dine lån, og det, du selv skriver ind (fx SU før skat og fradrag). Finstate har ingen forbindelse til Skat.
+ * Satser: Skatteministeriets beløbsgrænser (2026/2027) og skat.dk. Forenklet: én person, fuldt skattepligtig hele året,
+ * ingen ægtefælle, ingen virksomhed – Skats årsopgørelse er facit.
+ */
+import type { AppData, Category } from './types';
+import type { Ledger } from './ledger';
+
+export interface TaxStep { name: string; rate: number; limit: number }
+
+export interface TaxRates {
+  am: number;
+  personfradrag: number;
+  bund: number;
+  /** Mellem-/top-/toptopskat (2025: kun topskat) – grundlag: personlig indkomst + pensionsindbetalinger + positiv kapitalindkomst over bundfradraget. */
+  steps: TaxStep[];
+  /** Skatteloft for kommuneskat + bundskat + første trin (kirkeskat tæller ikke med). */
+  loft: number;
+  beskRate: number; beskMax: number;
+  jobRate: number; jobMax: number; jobLimit: number;
+  /** Bundfradrag for positiv nettokapitalindkomst i grundlaget for mellem-/topskat. */
+  kapBund: number;
+  /** Negativ nettokapitalindkomst: ekstra nedslag (procentpoint) for op til grænsen. */
+  negKapLimit: number; negKapNedslag: number;
+  aktieLimit: number; aktieLow: number; aktieHigh: number;
+  /** Kørselsfradrag pr. km: 25–120 km og over 120 km (tur/retur pr. dag). */
+  km: [number, number];
+  fagforening: number;
+  gaver: number;
+  service: number;
+}
+
+const common = { am: 0.08, bund: 0.1201, jobRate: 0.045, negKapLimit: 50_000, negKapNedslag: 0.08, aktieLow: 0.27, aktieHigh: 0.42 };
+
+/** Kroner (ikke øre). Kilder: Skatteministeriets "Beløbsgrænser i skattelovgivningen" 2026–2027, skat.dk, Skatterådet (kørsel). */
+export const TAX_RATES: Record<number, TaxRates> = {
+  2025: {
+    ...common, personfradrag: 51_600, steps: [{ name: 'Topskat', rate: 0.15, limit: 611_800 }], loft: 0.5207,
+    beskRate: 0.123, beskMax: 55_600, jobMax: 2_900, jobLimit: 224_500, kapBund: 52_400, aktieLimit: 67_500,
+    km: [2.23, 1.12], fagforening: 7_000, gaver: 19_000, service: 17_600,
+  },
+  2026: {
+    ...common, personfradrag: 54_100,
+    steps: [{ name: 'Mellemskat', rate: 0.075, limit: 641_200 }, { name: 'Topskat', rate: 0.075, limit: 777_900 }, { name: 'Toptopskat', rate: 0.05, limit: 2_592_700 }],
+    loft: 0.4457, beskRate: 0.1275, beskMax: 63_300, jobMax: 3_100, jobLimit: 235_200, kapBund: 55_000, aktieLimit: 79_400,
+    // Midlertidigt forhøjet for 2026 (vedtaget juni 2026, gælder hele året).
+    km: [3.17, 1.59], fagforening: 7_000, gaver: 20_000, service: 18_300,
+  },
+  2027: {
+    ...common, personfradrag: 55_700,
+    steps: [{ name: 'Mellemskat', rate: 0.075, limit: 659_900 }, { name: 'Topskat', rate: 0.075, limit: 800_500 }, { name: 'Toptopskat', rate: 0.05, limit: 2_668_200 }],
+    loft: 0.4457, beskRate: 0.1275, beskMax: 65_200, jobMax: 3_200, jobLimit: 242_100, kapBund: 56_600, aktieLimit: 89_600,
+    km: [2.44, 1.22], fagforening: 7_000, gaver: 20_500, service: 18_800,
+  },
+};
+
+/** Satserne for året – ukendte år bruger nærmeste kendte (og siges at være et skøn). */
+export function taxRatesFor(year: number): { rates: TaxRates; exact: boolean } {
+  if (TAX_RATES[year]) return { rates: TAX_RATES[year], exact: true };
+  const known = Object.keys(TAX_RATES).map(Number).sort((a, b) => a - b);
+  const near = year < known[0] ? known[0] : known[known.length - 1];
+  return { rates: TAX_RATES[near], exact: false };
+}
+
+/** loen: løn (AM-pligtig) · kapital: renter (+/−) · aktie: udbytte (efter 27 % udbytteskat) · off: tæller ikke. */
+export type TaxKind = 'loen' | 'kapital' | 'aktie' | 'off';
+
+/** En indtægt, hvor skatten allerede er trukket, og som ikke står i Finstate før skat (fx SU, dagpenge, B-indkomst). */
+export interface TaxExtra { id: string; label: string; /** Før skat (øre). */ gross: number; /** Trukket A-skat (øre). */ tax: number; /** AM-pligtig (fx B-indkomst, honorar). */ am?: boolean }
+
+export type DedState = 'no' | 'done';
+
+export interface TaxYear {
+  extras?: TaxExtra[];
+  /** Gevinst/tab ved salg af aktier i året (øre) – fx fra din bank/Nordnets skatterapport. */
+  aktieGain?: number;
+  /** Glemte fradrag: dit eget beløb (øre) og status pr. fradrag. */
+  ded?: Record<string, { amount?: number; state?: DedState }>;
+  /** Kørsel: km hver vej og antal arbejdsdage. */
+  km?: number;
+  days?: number;
+  /** Tal fra din forskudsopgørelse (øre). */
+  forskud?: { loen?: number; fradrag?: number; kapital?: number };
+}
+
+export interface TaxSettings {
+  /** Kommuneskat og kirkeskat i procent (fx 25,05 og 0,8). */
+  kommune: number;
+  kirke: number;
+  church: boolean;
+  cats?: Record<string, TaxKind>;
+  years: Record<string, TaxYear>;
+}
+
+export const defaultTaxSettings = (): TaxSettings => ({ kommune: 25.0, kirke: 0.7, church: true, years: {} });
+
+/** Hvordan en hovedkategori tæller i skatten, gættet ud fra navnet. */
+export function guessTaxKind(c: Pick<Category, 'name' | 'kind'>): TaxKind {
+  const n = c.name.toLowerCase();
+  if (/udbytte/.test(n)) return 'aktie';
+  if (/rente/.test(n)) return 'kapital';
+  if (c.kind === 'expense') return 'off';
+  if (/\bsu\b|stipendi|gave|arv|refusion|tilbagebetal|skat|dagpenge|kontanthjælp/.test(n)) return 'off';
+  if (/løn|freelance|honorar|feriepenge|bonus|b-indkomst|overarbejde/.test(n)) return 'loen';
+  return 'off';
+}
+
+export function taxKindOf(d: Pick<AppData, 'categories'>, s: Pick<TaxSettings, 'cats'>, catId: string): TaxKind {
+  const c = d.categories.find((x) => x.id === catId);
+  return s.cats?.[catId] ?? (c ? guessTaxKind(c) : 'off');
+}
+
+export const rootCat = (cats: Category[], id: string) => {
+  let c = cats.find((x) => x.id === id);
+  while (c?.parentId) c = cats.find((x) => x.id === c!.parentId);
+  return c?.id ?? id;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Selve beregningen (kroner → øre: alt herunder er øre)
+
+export interface TaxInput {
+  /** AM-grundlag: løn før skat minus egen pension og ATP (øre). */
+  amBase: number;
+  /** Faktisk AM-bidrag (fra lønsedler); ellers 8 % af grundlaget. */
+  am?: number;
+  /** Pensionsindbetalinger via arbejdsgiver (egen + arbejdsgivers) – lægges til grundlaget for mellem-/topskat. */
+  pension: number;
+  /** Anden personlig indkomst uden AM-bidrag (fx SU, dagpenge), før skat. */
+  otherPersonal: number;
+  /** Nettokapitalindkomst (renteindtægter − renteudgifter). */
+  kapital: number;
+  /** Aktieindkomst (udbytte før udbytteskat + gevinst/tab). */
+  aktie: number;
+  /** Ligningsmæssige fradrag ud over beskæftigelses- og jobfradrag (kørsel, fagforening, a-kasse, gaver, service …). */
+  deductions: number;
+  kommune: number;
+  kirke: number;
+}
+
+export interface TaxLine { key: string; label: string; amount: number; note?: string }
+
+export interface TaxCalc {
+  personlig: number;
+  skattepligtig: number;
+  besk: number;
+  job: number;
+  /** Grundlaget for mellem-/top-/toptopskat (til skattetrin). */
+  stepBase: number;
+  lines: TaxLine[];
+  total: number;
+  /** Værdien af 1 kr. ekstra fradrag (marginal, ca.). */
+  deductionValue: number;
+}
+
+const ore = (kr: number) => Math.round(kr * 100);
+
+export function calcTax(i: TaxInput, r: TaxRates): TaxCalc {
+  const am = i.am ?? Math.round(Math.max(0, i.amBase) * r.am);
+  const personlig = i.amBase - am + i.otherPersonal;
+  const besk = Math.round(Math.min(Math.max(0, i.amBase) * r.beskRate, ore(r.beskMax)));
+  const job = Math.round(Math.min(Math.max(0, i.amBase - ore(r.jobLimit)) * r.jobRate, ore(r.jobMax)));
+  const skattepligtig = personlig + i.kapital - besk - job - i.deductions;
+  const pf = ore(r.personfradrag);
+  const kk = (i.kommune + i.kirke) / 100;
+  const kommune = Math.round(kk * Math.max(0, skattepligtig - pf));
+  const bund = Math.round(r.bund * Math.max(0, personlig + Math.max(0, i.kapital) - pf));
+  const nedslag = i.kapital < 0 ? Math.round(r.negKapNedslag * Math.min(-i.kapital, ore(r.negKapLimit))) : 0;
+  const stepBase = personlig + i.pension + Math.max(0, i.kapital - ore(r.kapBund));
+  const lines: TaxLine[] = [
+    { key: 'am', label: 'AM-bidrag (8 %)', amount: am },
+    { key: 'kommune', label: `Kommune- og kirkeskat (${fmtPct(i.kommune + i.kirke)})`, amount: kommune },
+    { key: 'bund', label: `Bundskat (${fmtPct(r.bund * 100)})`, amount: bund },
+  ];
+  r.steps.forEach((s, idx) => {
+    // Skatteloftet: kommuneskat + bundskat + første trin må højst være loftet (kirkeskat tæller ikke med).
+    const rate = idx === 0 ? Math.max(0, Math.min(s.rate, r.loft - r.bund - i.kommune / 100)) : s.rate;
+    const v = Math.round(rate * Math.max(0, stepBase - ore(s.limit)));
+    if (v > 0) lines.push({ key: `step${idx}`, label: `${s.name} (${fmtPct(rate * 100)})`, amount: v, note: rate < s.rate ? 'nedsat af skatteloftet' : undefined });
+  });
+  if (nedslag) lines.push({ key: 'nedslag', label: 'Nedslag for renteudgifter', amount: -nedslag, note: `${Math.round(r.negKapNedslag * 100)} % ekstra af de første ${r.negKapLimit.toLocaleString('da-DK')} kr.` });
+  if (i.aktie > 0) {
+    const low = Math.min(i.aktie, ore(r.aktieLimit));
+    lines.push({ key: 'aktie', label: 'Aktieskat (27 % / 42 %)', amount: Math.round(low * r.aktieLow + Math.max(0, i.aktie - low) * r.aktieHigh) });
+  }
+  const total = lines.reduce((s, l) => s + l.amount, 0);
+  return { personlig, skattepligtig, besk, job, stepBase, lines, total, deductionValue: kk };
+}
+
+const fmtPct = (p: number) => `${(Math.round(p * 100) / 100).toLocaleString('da-DK')} %`;
+
+/**
+ * Løn uden lønseddel (kun det udbetalte beløb): find lønnen før skat, der giver det udbetalte – under antagelse af, at
+ * skatten er trukket korrekt. Så tæller lønnen med i skattetrinene, men giver hverken restskat eller penge tilbage.
+ */
+export function grossFromNet(net: number, r: TaxRates, kommune: number, kirke: number): { gross: number; tax: number; am: number } {
+  if (net <= 0) return { gross: 0, tax: 0, am: 0 };
+  let lo = net, hi = net * 3;
+  const netOf = (g: number) => {
+    const c = calcTax({ amBase: g, pension: 0, otherPersonal: 0, kapital: 0, aktie: 0, deductions: 0, kommune, kirke }, r);
+    return { n: g - c.total, c };
+  };
+  for (let k = 0; k < 50; k++) {
+    const mid = (lo + hi) / 2;
+    if (netOf(mid).n < net) lo = mid; else hi = mid;
+  }
+  const gross = Math.round(hi);
+  const { c } = netOf(gross);
+  const am = c.lines.find((l) => l.key === 'am')!.amount;
+  return { gross, tax: c.total - am, am };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Data fra Finstate
+
+export interface SalaryInfo {
+  /** Løn før skat (øre). */
+  gross: number;
+  aSkat: number;
+  am: number;
+  atp: number;
+  pensionOwn: number;
+  pensionEmployer: number;
+  /** Antal lønninger med lønseddel / opdelt uden lønseddel / kun udbetalt beløb. */
+  slips: number;
+  splitOnly: number;
+  netOnly: { count: number; amount: number };
+  /** Måneder (1–12) med løn. */
+  months: number[];
+  /** Pr. måned: løn før skat og trukket skat (A-skat + AM) – til prognosen. */
+  byMonth: { gross: number; withheld: number; amBase: number; pension: number; am: number; aSkat: number }[];
+}
+
+/**
+ * Lønnen i året. Kilder i prioriteret rækkefølge:
+ * 1. En gemt lønseddel på transaktionen (løn før skat, A-skat, AM-bidrag, ATP, pension).
+ * 2. En opdeling uden lønseddel: løn før skat = lønkategorien, trukket skat = delene i skattekategorier.
+ * 3. Kun det udbetalte: regnes om til løn før skat (se grossFromNet) – markeres som et skøn.
+ */
+export function salaryIn(d: AppData, ledger: Ledger, s: TaxSettings, year: number): SalaryInfo {
+  const y = String(year);
+  const out: SalaryInfo = { gross: 0, aSkat: 0, am: 0, atp: 0, pensionOwn: 0, pensionEmployer: 0, slips: 0, splitOnly: 0, netOnly: { count: 0, amount: 0 }, months: [], byMonth: Array.from({ length: 12 }, () => ({ gross: 0, withheld: 0, amBase: 0, pension: 0, am: 0, aSkat: 0 })) };
+  const kinds = new Map<string, TaxKind>();
+  const kind = (catId: string) => {
+    const root = rootCat(d.categories, catId);
+    let k = kinds.get(root);
+    if (!k) { k = taxKindOf(d, s, root); kinds.set(root, k); }
+    return k;
+  };
+  const byTx = new Map<string, { ref: string; amount: number }[]>();
+  for (const p of ledger.postings) {
+    if (!p.txId || !p.ref.startsWith('cat:')) continue;
+    const l = byTx.get(p.txId);
+    if (l) l.push(p); else byTx.set(p.txId, [p]);
+  }
+  const months = new Set<number>();
+  const add = (date: string, g: number, aSkat: number, am: number, atp: number, pOwn: number, pEmp: number) => {
+    const m = Number(date.slice(5, 7));
+    months.add(m);
+    out.gross += g; out.aSkat += aSkat; out.am += am; out.atp += atp; out.pensionOwn += pOwn; out.pensionEmployer += pEmp;
+    const b = out.byMonth[m - 1];
+    b.gross += g; b.withheld += aSkat + am; b.amBase += g - pOwn - atp; b.pension += pOwn + pEmp; b.am += am; b.aSkat += aSkat;
+  };
+  let netOnly = 0;
+  for (const t of d.txs) {
+    const slip = [...(t.attachments ?? [])].reverse().find((a) => a.payslip?.gross !== undefined)?.payslip;
+    const date = slip?.payDate ?? t.date;
+    if (date.slice(0, 4) !== y) continue;
+    if (slip && slip.v === 2 && slip.gross !== undefined) {
+      out.slips++;
+      add(date, slip.gross, slip.aSkat ?? 0, slip.amBidrag ?? 0, slip.atp ?? 0, slip.pensionOwn ?? 0, slip.pensionEmployer ?? 0);
+      continue;
+    }
+    const ps = byTx.get(t.id) ?? [];
+    const loen = ps.filter((p) => kind(p.ref.slice(4)) === 'loen').reduce((a, p) => a + p.amount, 0);
+    if (loen <= 0) continue;
+    if (t.splits?.length) {
+      // Opdelt uden (aflæst) lønseddel: skattedelene er det trukne. AM-bidraget er 8 % af lønnen; resten er A-skat.
+      const withheld = -ps.filter((p) => /skat|am-?bidrag|arbejdsmarkedsbidrag/i.test(d.categories.find((c) => c.id === p.ref.slice(4))?.name ?? '')).reduce((a, p) => a + p.amount, 0);
+      const am = Math.round(loen * 0.08);
+      out.splitOnly++;
+      add(date, loen, Math.max(0, withheld - am), Math.min(am, Math.max(0, withheld)), 0, 0, 0);
+    } else {
+      out.netOnly.count++;
+      netOnly += loen;
+      months.add(Number(date.slice(5, 7)));
+    }
+  }
+  if (netOnly > 0) {
+    // Hele årets udbetalte løn regnes om samlet (så personfradraget kun bruges én gang).
+    const { rates } = taxRatesFor(year);
+    const kirke = s.church ? s.kirke : 0;
+    const g = grossFromNet(netOnly, rates, s.kommune, kirke);
+    out.netOnly.amount = netOnly;
+    out.gross += g.gross; out.aSkat += g.tax; out.am += g.am;
+    // Fordel skønnet på månederne i forhold til det udbetalte.
+    const perMonth = new Map<number, number>();
+    for (const t of d.txs) {
+      if (t.date.slice(0, 4) !== y || t.splits?.length || t.attachments?.some((a) => a.payslip?.v === 2)) continue;
+      const loen = (byTx.get(t.id) ?? []).filter((p) => kind(p.ref.slice(4)) === 'loen').reduce((a, p) => a + p.amount, 0);
+      if (loen > 0) perMonth.set(Number(t.date.slice(5, 7)), (perMonth.get(Number(t.date.slice(5, 7))) ?? 0) + loen);
+    }
+    for (const [m, v] of perMonth) {
+      const f = v / netOnly, b = out.byMonth[m - 1];
+      b.gross += Math.round(g.gross * f); b.amBase += Math.round(g.gross * f); b.am += Math.round(g.am * f); b.aSkat += Math.round(g.tax * f);
+      b.withheld += Math.round((g.am + g.tax) * f);
+    }
+  }
+  out.months = [...months].sort((a, b) => a - b);
+  return out;
+}
+
+/** Nettokapitalindkomst: renter på bankkonti (transaktioner) og renter på lån (værdiændringer på gæld) i kapital-kategorier. */
+export function kapitalIn(d: AppData, ledger: Ledger, s: TaxSettings, year: number): { income: number; expense: number; net: number } {
+  const y = String(year);
+  const liab = new Set(d.accounts.filter((a) => a.side === 'liability').map((a) => a.id));
+  const valAcc = new Map(d.valuations.map((v) => [v.id, v.accountId]));
+  let income = 0, expense = 0;
+  for (const p of ledger.postings) {
+    if (!p.ref.startsWith('cat:') || p.date.slice(0, 4) !== y) continue;
+    if (!p.txId && !(p.valuationId && liab.has(valAcc.get(p.valuationId) ?? ''))) continue;
+    if (taxKindOf(d, s, rootCat(d.categories, p.ref.slice(4))) !== 'kapital') continue;
+    if (p.amount > 0) income += p.amount; else expense -= p.amount;
+  }
+  return { income, expense, net: income - expense };
+}
+
+/** Udbytte i året (som det står i banken – efter 27 % udbytteskat). */
+export function udbytteIn(d: AppData, ledger: Ledger, s: TaxSettings, year: number): number {
+  const y = String(year);
+  let v = 0;
+  for (const p of ledger.postings) {
+    if (!p.txId || !p.ref.startsWith('cat:') || p.date.slice(0, 4) !== y) continue;
+    if (taxKindOf(d, s, rootCat(d.categories, p.ref.slice(4))) === 'aktie') v += p.amount;
+  }
+  return v;
+}
+
+/** Hovedkategorier med bevægelser i året (til indstillingerne) – indtægter og renter først. */
+export function taxCategories(d: AppData, ledger: Ledger, year: number): { id: string; name: string; amount: number }[] {
+  const m = new Map<string, number>();
+  for (const x of ledger.postings) {
+    if (!x.ref.startsWith('cat:') || x.date.slice(0, 4) !== String(year)) continue;
+    const root = rootCat(d.categories, x.ref.slice(4));
+    const c = d.categories.find((k) => k.id === root);
+    if (!c || (c.kind === 'expense' && !/rente|udbytte/i.test(c.name))) continue;
+    if (!x.txId && x.amount > 0 && c.kind !== 'both') continue;
+    m.set(root, (m.get(root) ?? 0) + x.amount);
+  }
+  return [...m].map(([id, amount]) => ({ id, name: d.categories.find((c) => c.id === id)?.name ?? id, amount })).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Årsopgørelsen
+
+export interface TaxStatus {
+  year: number;
+  running: boolean;
+  exactRates: boolean;
+  rates: TaxRates;
+  salary: SalaryInfo;
+  /** Prognose: lønnen for hele året (inkl. resten af året ud fra de seneste måneder). */
+  projected: { gross: number; amBase: number; pension: number; am: number; aSkat: number; monthsAdded: number };
+  kapital: { income: number; expense: number; net: number };
+  udbytte: number;
+  aktie: number;
+  extras: TaxExtra[];
+  deductions: number;
+  calc: TaxCalc;
+  /** Trukket i alt: AM-bidrag + A-skat + skat af anden indkomst + udbytteskat. */
+  paid: { am: number; aSkat: number; extras: number; udbytte: number; total: number };
+  /** Positiv = restskat, negativ = penge tilbage. */
+  result: number;
+}
+
+/**
+ * Hele året: løn (med prognose for resten af et igangværende år), anden indkomst, kapital, aktier og fradrag → skat,
+ * trukket skat og resultatet. deductions = ligningsmæssige fradrag ud over beskæftigelses- og jobfradrag (fra fradrag.ts).
+ */
+export function taxStatus(d: AppData, ledger: Ledger, s: TaxSettings, year: number, today: string, deductions: number): TaxStatus {
+  const { rates, exact } = taxRatesFor(year);
+  const yr = s.years[String(year)] ?? {};
+  const salary = salaryIn(d, ledger, s, year);
+  const ty = Number(today.slice(0, 4));
+  const running = year === ty;
+  // Prognose: et igangværende år får resten af månederne med gennemsnittet af de seneste (højst 3) lønmåneder.
+  let monthsAdded = 0;
+  const p = { gross: salary.gross, amBase: salary.byMonth.reduce((a, b) => a + b.amBase, 0), pension: salary.pensionOwn + salary.pensionEmployer, am: salary.am, aSkat: salary.aSkat };
+  if (running && salary.months.length) {
+    const last = salary.months[salary.months.length - 1];
+    const recent = salary.months.slice(-3).map((m) => salary.byMonth[m - 1]);
+    monthsAdded = 12 - last;
+    const avg = (f: (b: SalaryInfo['byMonth'][number]) => number) => recent.reduce((a, b) => a + f(b), 0) / recent.length;
+    p.gross += Math.round(avg((b) => b.gross) * monthsAdded);
+    p.amBase += Math.round(avg((b) => b.amBase) * monthsAdded);
+    p.pension += Math.round(avg((b) => b.pension) * monthsAdded);
+    p.am += Math.round(avg((b) => b.am) * monthsAdded);
+    p.aSkat += Math.round(avg((b) => b.aSkat) * monthsAdded);
+  }
+  const extras = yr.extras ?? [];
+  const extraAm = extras.filter((x) => x.am).reduce((a, x) => a + x.gross, 0);
+  const extraPlain = extras.filter((x) => !x.am).reduce((a, x) => a + x.gross, 0);
+  const kapital = kapitalIn(d, ledger, s, year);
+  const udbytte = udbytteIn(d, ledger, s, year);
+  const udbytteGross = Math.round(udbytte / (1 - rates.aktieLow));
+  const aktie = udbytteGross + (yr.aktieGain ?? 0);
+  const kirke = s.church ? s.kirke : 0;
+  // AM-bidrag: det faktiske fra lønsedlerne + 8 % af AM-pligtig anden indkomst (fx B-indkomst).
+  const am = p.am + Math.round(extraAm * rates.am);
+  const calc = calcTax({ amBase: p.amBase + extraAm, am, pension: p.pension, otherPersonal: extraPlain, kapital: kapital.net, aktie, deductions, kommune: s.kommune, kirke }, rates);
+  const paidExtras = extras.reduce((a, x) => a + x.tax, 0);
+  const udbytteTax = udbytteGross - udbytte;
+  // AM-bidrag af B-indkomst betales over årsopgørelsen – det er ikke trukket.
+  const paid = { am: p.am, aSkat: p.aSkat, extras: paidExtras, udbytte: udbytteTax, total: p.am + p.aSkat + paidExtras + udbytteTax };
+  return {
+    year, running, exactRates: exact, rates, salary, projected: { ...p, monthsAdded }, kapital, udbytte, aktie, extras, deductions, calc, paid,
+    result: calc.total - paid.total,
+  };
+}
+
+/** Skattetrin: hvor ligger du i forhold til grænserne? (grundlag og grænser i øre) */
+export function taxSteps(st: TaxStatus): { name: string; limit: number; reached: boolean; left: number }[] {
+  const r = st.rates;
+  const all = [{ name: 'Bundskat', limit: ore(r.personfradrag) }, ...r.steps.map((s) => ({ name: s.name, limit: ore(s.limit) }))];
+  return all.map((s, i) => ({ ...s, reached: (i === 0 ? st.calc.personlig + Math.max(0, st.kapital.net) : st.calc.stepBase) > s.limit, left: s.limit - (i === 0 ? st.calc.personlig + Math.max(0, st.kapital.net) : st.calc.stepBase) }));
+}
+
+/** Seneste frist for at ændre årsopgørelsen (ordinær genoptagelse): 1. maj i det 4. år efter indkomståret. */
+export const reopenDeadline = (year: number) => `${year + 4}-05-01`;
