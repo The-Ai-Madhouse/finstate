@@ -20,6 +20,8 @@ export interface SuSettings {
   children: number;
   /** År → 12 måneder. */
   years: Record<string, SuMonth[]>;
+  /** Dine egne satser for et år, Finstate ikke kender (år → satser). */
+  rates?: Record<string, SuRates>;
   /** Hovedkategori → hvordan den tæller. Mangler en kategori, gættes ud fra navnet (se guessKind). */
   cats?: Record<string, SuIncomeKind>;
 }
@@ -33,18 +35,20 @@ export const SU_RATES: Record<number, SuRates> = {
 };
 
 /** Satserne for året – ukendte år bruger nærmeste kendte (og siges at være et skøn). */
-export function ratesFor(year: number): { rates: SuRates; exact: boolean } {
-  if (SU_RATES[year]) return { rates: SU_RATES[year], exact: true };
+export function ratesFor(year: number, s?: Pick<SuSettings, 'rates'>): { rates: SuRates; exact: boolean; own?: boolean; year: number } {
+  const own = s?.rates?.[String(year)];
+  if (own) return { rates: own, exact: true, own: true, year };
+  if (SU_RATES[year]) return { rates: SU_RATES[year], exact: true, year };
   const known = Object.keys(SU_RATES).map(Number).sort((a, b) => a - b);
   const near = year < known[0] ? known[0] : known[known.length - 1];
-  return { rates: SU_RATES[near], exact: false };
+  return { rates: SU_RATES[near], exact: false, year: near };
 }
 
 export const defaultMonths = (): SuMonth[] => Array(12).fill('su');
 
 /** Årsfribeløb i øre. */
-export function yearFribeloeb(year: number, months: SuMonth[], level: SuLevel, children: number): number {
-  const { rates } = ratesFor(year);
+export function yearFribeloeb(year: number, months: SuMonth[], level: SuLevel, children: number, s?: Pick<SuSettings, 'rates'>): number {
+  const { rates } = ratesFor(year, s);
   const low = level === 'ungdom' ? rates.lavesteUngdom : rates.laveste;
   const kr = months.reduce((s, m) => s + (m === 'su' ? low : m === 'fravalgt' ? rates.mellemste : rates.hoejeste), 0) + children * rates.barn;
   return kr * 100;
@@ -147,7 +151,7 @@ export interface SuStatus {
  */
 export function suStatus(d: AppData, ledger: Ledger, s: SuSettings, year: number, today: string, extra = 0): SuStatus {
   const months = s.years[String(year)] ?? defaultMonths();
-  const fribeloeb = yearFribeloeb(year, months, s.level, s.children);
+  const fribeloeb = yearFribeloeb(year, months, s.level, s.children, s);
   const inc = suIncome(d, ledger, s, year);
   const ty = Number(today.slice(0, 4));
   // Måneder, der er gået: hele året for et tidligere år; ellers til og med den indeværende måned.
@@ -162,7 +166,7 @@ export function suStatus(d: AppData, ledger: Ledger, s: SuSettings, year: number
   const cur = year === ty ? Math.max(0, pace - inc[monthsDone - 1].total) : 0;
   const projected = Math.round(earned + cur + pace * left + extra);
   const margin = projected - fribeloeb;
-  const { rates, exact } = ratesFor(year);
+  const { rates, exact } = ratesFor(year, s);
   const low = (s.level === 'ungdom' ? rates.lavesteUngdom : rates.laveste) * 100;
   const perFravalg = rates.mellemste * 100 - low;
   // Tilbagebetaling (skøn): en rabat på halvdelen af de første (mellemste − laveste ungdom) kr. – resten fuldt.

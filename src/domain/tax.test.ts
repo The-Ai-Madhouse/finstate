@@ -53,7 +53,8 @@ describe('skatteberegning', () => {
 
   it('kender satserne for kendte år og bruger nærmeste for ukendte', () => {
     expect(taxRatesFor(2026).exact).toBe(true);
-    expect(taxRatesFor(2030)).toEqual({ rates: TAX_RATES[2027], exact: false });
+    expect(taxRatesFor(2030)).toEqual({ rates: TAX_RATES[2027], exact: false, year: 2027 });
+    expect(taxRatesFor(2030, { rateOverrides: { 2030: TAX_RATES[2026] } })).toEqual({ rates: TAX_RATES[2026], exact: true, own: true, year: 2030 });
     expect(reopenDeadline(2023)).toBe('2027-05-01');
   });
 
@@ -220,10 +221,45 @@ describe('skattetyper', () => {
 describe('kommuner', () => {
   it('kender alle 98 kommuner og slår satserne op pr. år', () => {
     expect(KOMMUNE_NAVNE).toHaveLength(98);
-    expect(localRates({ kommuneName: 'København', church: true }, 2026)).toEqual({ kommune: 23.39, kirke: 0.8, source: 'kommune', exact: true });
+    expect(localRates({ kommuneName: 'København', church: true }, 2026)).toEqual({ kommune: 23.39, kirke: 0.8, source: 'kommune', exact: true, year: 2026 });
+    // Hentede satser for et nyt år går forud.
+    const f = { at: '2027-11-20', years: { 2028: { København: [23.1, 0.8] as [number, number] } }, avg: { 2028: [25.1, 0.87] as [number, number] } };
+    expect(localRates({ kommuneName: 'København', church: true, kommuneFetch: f }, 2028)).toMatchObject({ kommune: 23.1, exact: true });
+    expect(localRates({ kommuneName: 'København', church: true }, 2028)).toMatchObject({ kommune: 23.39, exact: false, year: 2027 });
     expect(localRates({ kommuneName: 'København', church: false }, 2026).kirke).toBe(0);
     expect(localRates({ kommuneName: 'København', church: true }, 2030).exact).toBe(false);
     expect(localRates({ kommune: 24, kirke: 0.5, church: true }, 2026)).toMatchObject({ kommune: 24, kirke: 0.5, source: 'own' });
     expect(localRates({ church: true }, 2026)).toMatchObject({ kommune: 25.05, kirke: 0.87, source: 'avg' });
+  });
+});
+
+describe('flere fradrag', () => {
+  it('bro-fradrag, yderkommune, lønmodtagerudgifter over bundgrænsen og børnebidrag', async () => {
+    const { broFradrag, findDeductions: fd, kmPerDay: kpd } = await import('./fradrag');
+    const r = TAX_RATES[2026];
+    expect(broFradrag({ bro: { sbCar: 10, osTrain: 4 } }, r)).toBe((10 * 110 + 4 * 8) * 100);
+    expect(kpd(30, r, true)).toBeCloseTo(36 * 3.51);
+    const d = demoData();
+    const t0 = d.txs[0];
+    d.txs.push({ ...t0, id: 'bb', text: 'Udbetaling Danmark børnebidrag', amount: -1_600_00, date: '2026-03-01', splits: undefined, manual: undefined });
+    const e = buildEngine(d);
+    const s = defaultTaxSettings();
+    s.years['2026'] = { ded: { loenmodtager: { amount: 10_000_00 } } };
+    const l = fd(d, e.ledger, s, 2026);
+    expect(l.find((x) => x.key === 'loenmodtager')!.amount).toBe(2_400_00);
+    expect(l.find((x) => x.key === 'boernebidrag')!.found).toBe(1_600_00);
+    expect(l.find((x) => x.key === 'boernebidrag')!.amount).toBe(1_600_00);
+  });
+
+  it('privat ratepension trækkes fra i personlig indkomst, og der gives ekstra pensionsfradrag', () => {
+    const d = demoData();
+    const e = buildEngine(d);
+    const s = defaultTaxSettings();
+    const a = taxStatus(d, e.ledger, s, 2026, '2027-01-10', 0);
+    const b = taxStatus(d, e.ledger, s, 2026, '2027-01-10', 0, { privatePension: 20_000_00 });
+    expect(a.calc.personlig - b.calc.personlig).toBe(20_000_00);
+    expect(b.calc.stepBase).toBe(a.calc.stepBase);
+    expect(b.ekstraPension.amount).toBe(Math.round(0.12 * 20_000_00));
+    expect(taxStatus(d, e.ledger, { ...s, nearPension: true }, 2026, '2027-01-10', 0, { privatePension: 20_000_00 }).ekstraPension.amount).toBe(Math.round(0.32 * 20_000_00));
   });
 });

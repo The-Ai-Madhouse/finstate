@@ -111,12 +111,34 @@ export const LANDSGENNEMSNIT: Record<number, [number, number]> = { 2025: [25.07,
 
 export const KOMMUNE_NAVNE = Object.keys(KOMMUNER);
 
+/** Kommuneskatter hentet fra Danmarks Statistik i appen (gemmes i dine data og går forud for de indbyggede). */
+export interface KommuneFetch { at: string; years: Record<string, Record<string, [number, number]>>; avg: Record<string, [number, number]> }
+
+/** Kendte år (indbyggede + hentede). */
+export function kommuneYears(f?: KommuneFetch): number[] {
+  const ys = new Set<number>([...Object.keys(LANDSGENNEMSNIT).map(Number), ...Object.keys(f?.years ?? {}).map(Number)]);
+  return [...ys].sort((a, b) => a - b);
+}
+
 /** Satserne for en kommune i et år – ukendte år bruger nærmeste kendte år (exact = false). */
-export function kommuneRates(name: string | undefined, year: number): { kommune: number; kirke: number; exact: boolean } | undefined {
-  const k = name ? KOMMUNER[name] : undefined;
-  if (!k) return undefined;
-  if (k[year]) return { kommune: k[year][0], kirke: k[year][1], exact: true };
-  const ys = Object.keys(k).map(Number).sort((a, b) => a - b);
-  const near = year < ys[0] ? ys[0] : ys[ys.length - 1];
-  return { kommune: k[near][0], kirke: k[near][1], exact: false };
+export function kommuneRates(name: string | undefined, year: number, f?: KommuneFetch): { kommune: number; kirke: number; exact: boolean; year: number } | undefined {
+  if (!name) return undefined;
+  const at = (y: number) => f?.years[String(y)]?.[name] ?? KOMMUNER[name]?.[y];
+  const ys = kommuneYears(f).filter((y) => at(y));
+  if (!ys.length) return undefined;
+  const hit = at(year);
+  if (hit) return { kommune: hit[0], kirke: hit[1], exact: true, year };
+  const near = year < ys[0] ? ys[0] : ys.filter((y) => y < year).pop() ?? ys[ys.length - 1];
+  const v = at(near)!;
+  return { kommune: v[0], kirke: v[1], exact: false, year: near };
+}
+
+/** Landsgennemsnittet for året (eller nærmeste kendte). */
+export function avgRates(year: number, f?: KommuneFetch): { kommune: number; kirke: number; exact: boolean; year: number } {
+  const at = (y: number) => f?.avg[String(y)] ?? LANDSGENNEMSNIT[y];
+  const ys = kommuneYears(f).filter((y) => at(y));
+  const hit = at(year);
+  if (hit) return { kommune: hit[0], kirke: hit[1], exact: true, year };
+  const near = year < ys[0] ? ys[0] : ys.filter((y) => y < year).pop() ?? ys[ys.length - 1];
+  return { kommune: at(near)![0], kirke: at(near)![1], exact: false, year: near };
 }

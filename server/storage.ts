@@ -12,6 +12,7 @@
  *  · Skrives atomisk (midlertidig fil + omdøbning); forrige udgave gemmes som finstate.json.bak.
  *  · Kun Finstates egen side: Host/Origin skal være 127.0.0.1/localhost – eller et navn i $FINSTATE_ALLOWED_HOSTS
  */
+import { fetchKommuneskat, StatbankError } from './statbank';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -373,6 +374,17 @@ export function handler(root: string, opts: HandlerOptions = {}) {
           return send(res, 404, { error: 'Ukendt' });
         } catch (e) {
           if (e instanceof PriceError) return send(res, e.status, { error: e.message });
+          throw e;
+        }
+      }
+
+      // ---------------- Kommune- og kirkeskatter: hentes fra Danmarks Statistik (kun årstallene sendes ud)
+      if (url.pathname === '/api/rates/kommuner' && req.method === 'GET') {
+        try {
+          const years = (url.searchParams.get('years') ?? '').split(',').map(Number);
+          return send(res, 200, await fetchKommuneskat(years));
+        } catch (e) {
+          if (e instanceof StatbankError) return send(res, e.status, { error: e.message });
           throw e;
         }
       }

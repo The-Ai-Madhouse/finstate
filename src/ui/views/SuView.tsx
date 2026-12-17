@@ -9,6 +9,7 @@ import { defaultMonths, guessKind, incomeCategories, ratesFor, suIncome, suPayme
 import { useEngine, usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { InfoBox } from '../components/common';
+import { SuRatesCard } from '../components/Rates';
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const MONTH_LABEL: Record<SuMonth, string> = { su: 'SU', fravalgt: 'Fravalgt', ingen: 'Ingen SU' };
@@ -33,7 +34,8 @@ export function SuView() {
   const months = su.years[String(year)] ?? defaultMonths();
   const st = suStatus(data, e.ledger, su, year, today(), extraOre);
   const inc = suIncome(data, e.ledger, su, year);
-  const { rates, exact } = ratesFor(year);
+  const ri = ratesFor(year, su);
+  const { rates, exact } = ri;
   const low = su.level === 'ungdom' ? rates.lavesteUngdom : rates.laveste;
   const rateOf = (m: SuMonth) => (m === 'su' ? low : m === 'fravalgt' ? rates.mellemste : rates.hoejeste) * 100;
   const pct = st.fribeloeb ? Math.min(100, (st.earned / st.fribeloeb) * 100) : 0;
@@ -53,6 +55,7 @@ export function SuView() {
   return (
     <div className="stack">
       <h1>SU og fribeløb</h1>
+      {!exact && <div className="banner warn">Finstate kender ikke SU-satserne for {year} – {ri.year}-satserne bruges som skøn. Se de nye på su.dk, og skriv dem under "Satser for {year}" nederst.</div>}
 
       <section className={`hero su-hero ${over ? 'over' : ''}`} aria-label={`Fribeløb ${year}`}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -103,6 +106,7 @@ export function SuView() {
             <label className="field">Ekstra indtægt resten af året (kr. før AM-bidrag)
               <input inputMode="decimal" value={extra} placeholder="fx 15.000" onChange={(ev) => setExtra(ev.target.value)} aria-label="Ekstra indtægt" />
             </label>
+            <InfoBox label="Læs mere">Skriv fx et honorar eller ekstra vagter, du overvejer. Beløbet regnes efter AM-bidrag (× 0,92) og lægges oven i prognosen for året.</InfoBox>
             {extraOre > 0 && <span className="small">Så ender du på <b>{kr(st.projected)}</b> – {st.margin > 0 ? <b className="neg">{kr(st.margin)} over</b> : <b className="pos">{kr(-st.margin)} under</b>} fribeløbet{st.margin > 0 ? `, og du skal betale ca. ${kr(st.repay)} tilbage` : ''}.</span>}
           </div>
         </div>
@@ -111,6 +115,10 @@ export function SuView() {
       <div className="card">
         <h2>Måned for måned</h2>
         <p className="small ink2" style={{ marginTop: 0 }}>Søjlen er det, du har tjent (efter AM-bidrag); stregen er månedens fribeløb. Klik på en måned under søjlen for at skifte mellem SU, fravalgt og ingen SU. Det er årets sum, der tæller – du må gerne tjene mere i én måned.</p>
+        <InfoBox label="Læs mere om månederne">
+          Hver måned har sit eget fribeløb, og årets fribeløb er summen: lavest i måneder med SU, højere i måneder, hvor du har fravalgt SU, og højest i måneder uden ret til SU (fx efter endt uddannelse).
+          Du må gerne tjene mere i én måned end månedens fribeløb – det er hele årets sum, der tæller. Fravælger du SU i en måned, hæver det fribeløbet med forskellen mellem satserne. Det gør du på su.dk – senest før måneden er slut.
+        </InfoBox>
         <div className="su-months">
           {months.map((m, i) => {
             const v = inc[i].total;
@@ -139,6 +147,7 @@ export function SuView() {
       </div>
 
       <SuSettingsCard su={su} year={year} setSu={setSu} />
+      <SuRatesCard su={su} year={year} setSu={setSu} />
 
       <InfoBox label="Sådan regner Finstate">
         Fribeløbet er summen af 12 månedsfribeløb (før skat, efter AM-bidrag): {kr(low * 100)} i måneder med SU, {kr(rates.mellemste * 100)} i fravalgte måneder og {kr(rates.hoejeste * 100)} i måneder uden ret til SU

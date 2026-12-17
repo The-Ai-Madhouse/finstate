@@ -5,16 +5,17 @@
  */
 import { useMemo, useState } from 'react';
 import { dateDa, kr } from '../../domain/format';
-import { befordring, deductionTotal, findDeductions, kmPerDay, type DedInfo, type DedKey } from '../../domain/fradrag';
+import { befordring, broFradrag, deductionTotal, findDeductions, kmPerDay, privatePensionOf, type DedInfo, type DedKey } from '../../domain/fradrag';
 import { suPaymentMonths } from '../../domain/su';
 import { DEPOT_LABEL, paperIncome, paperTaxYear, type DepotYear } from '../../domain/paperTax';
-import { defaultTaxSettings, reopenDeadline, TAX_KIND_HINT, TAX_KIND_LABEL, taxCategories, taxKindOf, taxKindSource, taxSteps, missingRecommended, localRates, withRecommendedCategories, taxStatus, type TaxExtra, type TaxKind, type TaxSettings, type TaxStatus, type TaxYear } from '../../domain/tax';
+import { defaultTaxSettings, reopenDeadline, TAX_KIND_HINT, TAX_KIND_LABEL, taxCategories, taxKindOf, taxKindSource, taxSteps, missingRecommended, localRates, uncountedInterest, withRecommendedCategories, taxStatus, type TaxExtra, type TaxKind, type TaxSettings, type TaxStatus, type TaxYear } from '../../domain/tax';
 import { uid } from '../../domain/util';
 import { useEngine, usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { InfoBox, SearchCombo } from '../components/common';
 import { KOMMUNE_NAVNE, kommuneRates } from '../../domain/kommuner';
 import { usePayslipRefresh } from '../payslipRefresh';
+import { TaxRatesCard, useKommuneFetch } from '../components/Rates';
 
 type Tab = 'aar' | 'forskud' | 'fradrag';
 const TAB_KEY = 'finstate:ui:skatTab';
@@ -44,7 +45,7 @@ export function SkatView() {
 
   const deds = useMemo(() => findDeductions(data, e.ledger, tax, year), [data, e.ledger, tax, year]);
   const depots = useMemo(() => paperTaxYear(data, year, today()), [data, year]);
-  const st = useMemo(() => taxStatus(data, e.ledger, tax, year, today(), deductionTotal(deds), paperIncome(depots)), [data, e.ledger, tax, year, deds, depots]);
+  const st = useMemo(() => taxStatus(data, e.ledger, tax, year, today(), deductionTotal(deds), { ...paperIncome(depots), privatePension: privatePensionOf(deds) }), [data, e.ledger, tax, year, deds, depots]);
   const openCount = deds.filter((x) => !x.state && !x.info && (x.found > 0 || (x.key === 'befordring' && !yr.km))).length;
 
   return (
@@ -55,7 +56,8 @@ export function SkatView() {
         <button role="tab" aria-selected={tab === 'forskud'} className={tab === 'forskud' ? 'on plain' : ''} onClick={() => setTab('forskud')}>Forskud</button>
         <button role="tab" aria-selected={tab === 'fradrag'} className={tab === 'fradrag' ? 'on plain' : ''} onClick={() => setTab('fradrag')}>Glemte fradrag{openCount ? <span className="tab-count">{openCount}</span> : null}</button>
       </div>
-      {tab === 'aar' && <YearTab st={st} tax={tax} yr={yr} depots={depots} setYear={setYear} setTax={setTax} goFradrag={() => setTab('fradrag')} />}
+      <RatesBanner st={st} tax={tax} />
+      {tab === 'aar' && <YearTab st={st} tax={tax} yr={yr} depots={depots} deds={deds} setYear={setYear} setTax={setTax} goFradrag={() => setTab('fradrag')} />}
       {tab === 'forskud' && <ForskudTab st={st} yr={yr} deds={deds} setYear={setYear} />}
       {tab === 'fradrag' && <FradragTab st={st} yr={yr} deds={deds} setYear={setYear} />}
     </div>
@@ -97,7 +99,7 @@ function DataNotes({ st, goFradrag }: { st: TaxStatus; goFradrag?: () => void })
   return <div className="banner info tax-notes"><ul>{notes.map((n, i) => <li key={i}>{n}</li>)}</ul></div>;
 }
 
-function YearTab({ st, tax, yr, depots, setYear, setTax, goFradrag }: { st: TaxStatus; tax: TaxSettings; yr: TaxYear; depots: DepotYear[]; setYear: (f: (y: TaxYear) => TaxYear) => void; setTax: (f: (s: TaxSettings) => TaxSettings) => void; goFradrag: () => void }) {
+function YearTab({ st, tax, yr, depots, deds, setYear, setTax, goFradrag }: { st: TaxStatus; tax: TaxSettings; yr: TaxYear; depots: DepotYear[]; deds: DedInfo[]; setYear: (f: (y: TaxYear) => TaxYear) => void; setTax: (f: (s: TaxSettings) => TaxSettings) => void; goFradrag: () => void }) {
   const rest = st.result > 0;
   return (
     <>
@@ -112,6 +114,10 @@ function YearTab({ st, tax, yr, depots, setYear, setTax, goFradrag }: { st: TaxS
         <div className="banner info">Ser det rigtigt ud, får du ca. <b>{kr(-st.result)}</b> tilbage, når årsopgørelsen kommer i marts{st.running ? ' – vil du hellere have pengene løbende, kan du rette forskudsopgørelsen' : ''}.</div>
       )}
       <DataNotes st={st} goFradrag={goFradrag} />
+      <InfoBox label="Læs mere om restskat og penge tilbage">
+        Hvert år sammenligner Skat den skat, du skulle have betalt af året, med det, der er trukket i løn, SU og andet. Er der trukket for lidt, får du restskat; for meget, får du penge tilbage med årsopgørelsen i marts.
+        Restskat under ca. 23.000 kr. lægges oven i næste års skat med et tillæg; du kan betale den før med et mindre tillæg – indbetaler du inden nytår, er det helt uden tillæg. Finstates tal er et skøn ud fra dine data.
+      </InfoBox>
 
       <div className="viz-tiles">
         <div className="viz-tile"><div className="small ink2">Personlig indkomst</div><div className="viz-tile-v">{kr(st.calc.personlig)}</div><div className="small muted">løn efter AM-bidrag og pension{st.extras.length ? ' + anden indkomst' : ''}</div></div>
@@ -127,11 +133,11 @@ function YearTab({ st, tax, yr, depots, setYear, setTax, goFradrag }: { st: TaxS
         <table className="tax-table">
           <tbody>
             <tr className="sub-h"><td colSpan={2}>Skat af året</td></tr>
-            {st.calc.lines.map((l) => <tr key={l.key}><td>{l.label}{l.note && <span className="muted small"> · {l.note}</span>}</td><td className="num">{kr(l.amount)}</td></tr>)}
+            {st.calc.lines.map((l) => <ExplainRow key={l.key} label={<>{l.label}{l.note && <span className="muted small"> · {l.note}</span>}</>} amount={l.amount} explain={l.explain} />)}
             <tr className="sum"><td>Skat i alt</td><td className="num">{kr(st.calc.total)}</td></tr>
             <tr className="sub-h"><td colSpan={2}>Allerede trukket{st.running && st.projected.monthsAdded ? ` (inkl. ${st.projected.monthsAdded} mdr. mere som de seneste)` : ''}</td></tr>
-            <tr><td>AM-bidrag</td><td className="num">{kr(st.paid.am)}</td></tr>
-            <tr><td>A-skat af løn</td><td className="num">{kr(st.paid.aSkat)}</td></tr>
+            <ExplainRow label="AM-bidrag" amount={st.paid.am} explain={`Trukket af din arbejdsgiver. ${st.salary.slips} lønsedler giver de præcise tal${st.salary.netOnly.count ? `; ${st.salary.netOnly.count} lønninger uden lønseddel er regnet om fra det udbetalte` : ''}.`} />
+            <ExplainRow label="A-skat af løn" amount={st.paid.aSkat} explain={`A-skatten, din arbejdsgiver har trukket efter dit skattekort (trækprocent og fradrag fra forskudsopgørelsen).${st.running && st.projected.monthsAdded ? ` Resten af året (${st.projected.monthsAdded} mdr.) er regnet som gennemsnittet af dine seneste lønmåneder.` : ''}`} />
             {st.paid.overforsel > 0 && <tr><td>Skat af overførsler (SU, dagpenge …)<span className="muted small"> · {kr(st.overforsel.net)} udbetalt ≈ {kr(st.overforsel.gross)} før skat</span></td><td className="num">{kr(st.paid.overforsel)}</td></tr>}
             {st.paid.extras > 0 && <tr><td>Skat af anden indkomst</td><td className="num">{kr(st.paid.extras)}</td></tr>}
             {st.b.income > 0 && <tr><td>Honorarer (B-indkomst)<span className="muted small"> · {kr(st.b.income)} – intet trukket</span></td><td className="num">{kr(0)}</td></tr>}
@@ -140,11 +146,14 @@ function YearTab({ st, tax, yr, depots, setYear, setTax, goFradrag }: { st: TaxS
             <tr className="sum"><td>{rest ? 'Restskat' : 'Tilbage'}</td><td className={`num ${rest ? 'neg' : 'pos'}`}>{kr(Math.abs(st.result))}</td></tr>
           </tbody>
         </table>
+        <p className="small muted" style={{ marginBottom: 0 }}>Tryk på en linje for at se, hvordan den er regnet.</p>
       </div>
 
+      <ExpensesCard st={st} deds={deds} goFradrag={goFradrag} />
       {depots.length > 0 && <DepotTaxCard depots={depots} year={st.year} />}
       <ExtrasCard yr={yr} setYear={setYear} udbytte={st.udbytte} />
       <TaxSettingsCard tax={tax} year={st.year} setTax={setTax} />
+      <TaxRatesCard tax={tax} year={st.year} setTax={setTax} />
 
       <InfoBox label="Sådan regner Finstate">
         Lønnen kommer fra dine lønsedler (løn før skat, A-skat, AM-bidrag, ATP og pension). Løn uden lønseddel regnes om fra det udbetalte. Renter kommer fra dine bankkonti og lån, udbytte fra kategorier, der tæller som udbytte (efter 27 % udbytteskat).
@@ -152,6 +161,79 @@ function YearTab({ st, tax, yr, depots, setYear, setTax, goFradrag }: { st: TaxS
         Forenklet: én person, fuldt skattepligtig hele året, ingen ægtefælle og ingen virksomhed. Skats årsopgørelse er facit.
       </InfoBox>
     </>
+  );
+}
+
+/** En linje i beregningen – tryk for at læse mere. */
+function ExplainRow({ label, amount, explain }: { label: React.ReactNode; amount: number; explain?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <tr className={explain ? 'explain-row' : ''} onClick={() => explain && setOpen(!open)} aria-expanded={explain ? open : undefined}>
+        <td>{explain && <span className="explain-ico" aria-hidden>{open ? '▾' : '▸'}</span>}{label}</td>
+        <td className="num">{kr(amount)}</td>
+      </tr>
+      {open && explain && <tr className="explain-detail"><td colSpan={2}>{explain}</td></tr>}
+    </>
+  );
+}
+
+/** Satserne for året kendes ikke (eller kommuneskatten er fra et andet år): sig det, og tilbyd at hente/rette. */
+function RatesBanner({ st, tax }: { st: TaxStatus; tax: TaxSettings }) {
+  const lr = localRates(tax, st.year);
+  const kf = useKommuneFetch(st.year);
+  if (st.exactRates && lr.exact) return null;
+  return (
+    <div className="banner warn tax-advice">
+      <div>
+        {!st.exactRates && <><b>Skattesatserne for {st.year} kendes ikke i Finstate</b> – {st.ratesYear}-satserne bruges som skøn. Ret dem under "Satser for {st.year}" nederst på Årsopgørelse. </>}
+        {!lr.exact && <><b>Kommuneskatten for {st.year} er ikke hentet</b> – {lr.year}-satsen bruges. </>}
+        {kf.msg && <div className="small" style={{ marginTop: 4 }}>{kf.msg.text}</div>}
+      </div>
+      {!lr.exact && <button className="btn sm" disabled={kf.busy} onClick={() => void kf.run()}>{kf.busy ? 'Henter …' : '↻ Hent nye kommuneskatter'}</button>}
+    </div>
+  );
+}
+
+/** Udgifter, der giver fradrag: renter på lån og de fradrag, Finstate har fundet – og hvad de er værd. */
+function ExpensesCard({ st, deds, goFradrag }: { st: TaxStatus; deds: DedInfo[]; goFradrag: () => void }) {
+  const e = useEngine();
+  const showTx = useStore((s) => s.showTx);
+  const tax = e.data.tax ?? defaultTaxSettings();
+  const missed = uncountedInterest(e.data, e.ledger, tax, st.year);
+  const loans = st.kapital.items.filter((x) => x.amount < 0);
+  const kk = st.calc.deductionValue;
+  const negVal = kk + st.rates.negKapNedslag;
+  const used = deds.filter((d) => !d.info && d.amount > 0);
+  const totalValue = Math.round(st.kapital.expense * negVal + used.reduce((a, d) => a + d.amount * (d.personal ? kk + st.rates.bund : kk), 0) + st.ekstraPension.amount * kk);
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Udgifter, der giver fradrag</h2><span className="chip ded-status done">≈ {kr(totalValue)} mindre i skat</span></div>
+      <table className="small tax-table">
+        <tbody>
+          <tr className="sub-h"><td colSpan={3}>Renteudgifter (trækkes fra i kapitalindkomsten)</td></tr>
+          {loans.length ? loans.map((x) => (
+            <tr key={x.key}><td>{x.label}<span className="muted"> · {x.kind === 'loan' ? 'lån på din balance' : 'kategori'}</span></td><td className="num">{kr(-x.amount)}</td><td className="num muted">≈ {kr(Math.round(-x.amount * negVal))}</td></tr>
+          )) : <tr><td colSpan={3} className="muted">Ingen renteudgifter fundet i {st.year}.</td></tr>}
+          <tr className="sub-h"><td colSpan={3}>Andre fradrag (fra Glemte fradrag)</td></tr>
+          {used.length ? used.map((d) => (
+            <tr key={d.key}><td>{d.label}{d.auto ? <span className="muted"> · indberettes automatisk</span> : <span className="muted"> · du skal selv indberette</span>}</td><td className="num">{kr(d.amount)}</td><td className="num muted">≈ {kr(Math.round(d.amount * (d.personal ? kk + st.rates.bund : kk)))}</td></tr>
+          )) : <tr><td colSpan={3} className="muted">Ingen endnu. <button className="linkish" onClick={goFradrag}>Gennemgå glemte fradrag →</button></td></tr>}
+          {st.ekstraPension.amount > 0 && <tr><td>Ekstra pensionsfradrag<span className="muted"> · {Math.round(st.ekstraPension.rate * 100)} % af pensionsindbetalinger ({kr(st.ekstraPension.base)}) · automatisk</span></td><td className="num">{kr(st.ekstraPension.amount)}</td><td className="num muted">≈ {kr(Math.round(st.ekstraPension.amount * kk))}</td></tr>}
+        </tbody>
+      </table>
+      {missed.length > 0 && (
+        <div className="banner info small" style={{ marginTop: 10 }}>
+          <div><b>{missed.length} {missed.length === 1 ? 'transaktion' : 'transaktioner'} med "rente" i teksten tæller ikke som renter</b> ({missed.slice(0, 3).map((m) => <button key={m.txId} className="linkish" onClick={() => showTx(m.txId)}>{m.text} {kr(Math.abs(m.amount))}</button>).reduce((a: React.ReactNode[], b, i) => (i ? [...a, ', ', b] : [b]), [])}{missed.length > 3 ? ' …' : ''}). Er det renter, så giv kategorien typen Renter under Indstillinger.</div>
+        </div>
+      )}
+      <InfoBox label="Læs mere om fradrag for udgifter">
+        Renter på lån (bolig, bil, SU-lån, kassekredit, forbrugslån) er negativ kapitalindkomst: de trækkes fra i kommune- og kirkeskatten (ca. {(Math.round(kk * 1000) / 10).toLocaleString('da-DK')} %),
+        og for de første {st.rates.negKapLimit.toLocaleString('da-DK')} kr. får du {Math.round(st.rates.negKapNedslag * 100)} % ekstra – i alt ca. {(Math.round(negVal * 1000) / 10).toLocaleString('da-DK')} % af renten.
+        Bankerne indberetter renterne selv. Renter på lån, der står som gæld på din balance, findes ud fra lånets værdiændring (det, der ikke er afdrag).
+        Almindelige udgifter (mad, husleje, tøj) giver ikke fradrag – kun de særlige, som fagforening, a-kasse, kørsel, gaver til velgørenhed og håndværkere. Værdien af et fradrag er ca. {(Math.round(kk * 1000) / 10).toLocaleString('da-DK')} % af beløbet.
+      </InfoBox>
+    </div>
   );
 }
 
@@ -177,6 +259,10 @@ function StepsCard({ st }: { st: TaxStatus }) {
         <div className="tax-you" style={{ left: pos(base) }}><span>Dig · {kr(base)}</span></div>
       </div>
       <p className="small muted" style={{ marginBottom: 0 }}>Grundlaget for mellem- og topskat er din personlige indkomst plus pensionsindbetalinger via arbejdsgiveren{st.kapital.net > 0 ? ' og kapitalindkomst over bundfradraget' : ''}. Bundskat betales af det, der er over personfradraget ({kr(st.rates.personfradrag * 100)}).</p>
+      <InfoBox label="Læs mere om skattetrin">
+        Bundskat betales af personlig indkomst over personfradraget. Fra 2026 er der tre trin oven på: mellemskat, topskat og toptopskat (før 2026 var der kun topskat) – hver med sin grænse, der regnes efter AM-bidrag.
+        Pensionsindbetalinger via arbejdsgiveren tæller med i grundlaget for de øverste trin, selv om de ikke er udbetalt. Kommuneskat og fradrag påvirker ikke, hvornår du rammer trinnene.
+      </InfoBox>
     </div>
   );
 }
@@ -217,6 +303,10 @@ function ExtrasCard({ yr, setYear, udbytte }: { yr: TaxYear; setYear: (f: (y: Ta
         </label>
         <span className="small muted" style={{ maxWidth: 420 }}>Står i din banks eller Nordnets skatterapport. Tab skrives med minus.{udbytte ? ` Udbytte i året: ${kr(udbytte)} (efter udbytteskat) er allerede med.` : ''}</span>
       </div>
+      <InfoBox label="Læs mere om anden indkomst">
+        Brug det til indkomst, der ikke står i dine kategorier – fx SU, dagpenge eller et honorar fra før, du brugte Finstate. Har du SU eller dagpenge i en kategori med typen Overførsel, er de allerede med (regnet om fra det udbetalte), så skriv dem ikke her også.
+        Aktiegevinster fra frie depoter regnes ud fra dine handler under Værdipapirer; brug feltet til gevinst/tab, Finstate ikke kender (fx fra en bank, du ikke har importeret).
+      </InfoBox>
     </div>
   );
 }
@@ -283,6 +373,7 @@ function TaxSettingsCard({ tax, year, setTax }: { tax: TaxSettings; year: number
           </>
         )}
         <label className="row small" style={{ gap: 6, paddingBottom: 8 }}><input type="checkbox" checked={tax.church} onChange={(ev) => setTax((s) => ({ ...s, church: ev.target.checked }))} /> Medlem af folkekirken</label>
+        <label className="row small" style={{ gap: 6, paddingBottom: 8 }} title="Giver 32 % ekstra pensionsfradrag i stedet for 12 %"><input type="checkbox" checked={!!tax.nearPension} onChange={(ev) => setTax((s) => ({ ...s, nearPension: ev.target.checked || undefined }))} /> Under 15 år til folkepension</label>
       </div>
       <p className="small muted" style={{ marginTop: 6 }}>
         {lr.source === 'kommune' ? <>{tax.kommuneName} {year}: kommuneskat <b>{fmtPct(lr.kommune)}</b>{tax.church ? <>, kirkeskat <b>{fmtPct(lr.kirke)}</b></> : ' (ikke medlem af folkekirken – ingen kirkeskat)'}{lr.exact ? '' : ` – satserne for ${year} kendes ikke endnu, nærmeste år er brugt`}. Kilde: Danmarks Statistik.</>
@@ -342,6 +433,10 @@ function HonorarCard({ st }: { st: TaxStatus }) {
         )}
         <a className="btn sm ghost" href="https://skat.dk/borger/forskudsopgoerelse" target="_blank" rel="noreferrer noopener">Ret forskudsopgørelsen ↗</a>
       </div>
+      <InfoBox label="Læs mere om honorarer">
+        Et honorar (fx for en opgave, et foredrag eller freelance uden at være ansat) er B-indkomst: den, der betaler, trækker ikke skat. Du skal betale 8 % AM-bidrag og almindelig skat af beløbet efter AM-bidrag – her ca. {pct} % i alt ud fra din øvrige indkomst.
+        Skriv forventede honorarer på forskudsopgørelsen, så kommer skatten med i dit skattekort. Gør du ikke, kommer den som restskat. Har du et CVR-nummer og driver virksomhed, gælder andre regler.
+      </InfoBox>
     </div>
   );
 }
@@ -367,6 +462,10 @@ function DepotTaxCard({ depots, year }: { depots: DepotYear[]; year: number }) {
           ))}
         </tbody>
       </table>
+      <InfoBox label="Læs mere om skat af værdipapirer">
+        Aktier og udloddende foreninger i et frit depot beskattes, når du sælger. ETF'er og akkumulerende foreninger beskattes hvert år af stigningen (lager). Aktieindkomst beskattes med 27 % op til grænsen og 42 % derover.
+        Aktiesparekonto: 17 % af årets stigning, trukket af banken. Pension: 15,3 % pensionsafkastskat, trukket af pensionsselskabet. Børneopsparing er skattefri. Papir- og kontotype vælges under Værdipapirer.
+      </InfoBox>
     </div>
   );
 }
@@ -467,8 +566,8 @@ function FradragTab({ st, yr, deds, setYear }: { st: TaxStatus; yr: TaxYear; ded
 function DedCard({ d, yr, st, setDed, setYear }: { d: DedInfo; yr: TaxYear; st: TaxStatus; setDed: (k: DedKey, p: { amount?: number; state?: 'no' | 'done' }) => void; setYear: (f: (y: TaxYear) => TaxYear) => void }) {
   const [open, setOpen] = useState(false);
   const r = st.rates;
-  const saving = Math.round(d.amount * (d.info ? st.calc.deductionValue + r.negKapNedslag : st.calc.deductionValue));
-  const status = d.state === 'no' ? 'Ikke relevant' : d.state === 'done' ? (d.auto ? 'Tjekket' : 'Indberettet') : d.auto ? 'Automatisk' : d.amount > 0 || d.found > 0 ? 'Skal indberettes' : d.key === 'befordring' ? 'Udfyld km' : 'Ingen fundet';
+  const saving = Math.round(d.amount * (d.info ? st.calc.deductionValue + r.negKapNedslag : d.personal ? st.calc.deductionValue + r.bund : st.calc.deductionValue));
+  const status = d.state === 'no' ? 'Ikke relevant' : d.state === 'done' ? (d.auto ? 'Tjekket' : 'Indberettet') : d.auto ? 'Automatisk' : d.amount > 0 || d.found > 0 ? 'Skal indberettes' : d.key === 'befordring' ? 'Udfyld km' : d.key === 'loenmodtager' ? 'Udfyld beløb' : 'Ingen fundet';
   return (
     <div className={`card ded-card ${d.state ?? ''} ${!d.state && !d.auto && (d.amount > 0 || d.found > 0) ? 'todo' : ''}`}>
       <div className="ded-head">
@@ -491,7 +590,28 @@ function DedCard({ d, yr, st, setDed, setYear }: { d: DedInfo; yr: TaxYear; st: 
           <label className="field">Arbejdsdage i året
             <input className="sm" style={{ width: 90 }} inputMode="numeric" value={yr.days ?? ''} placeholder="fx 216" onChange={(ev) => setYear((y) => ({ ...y, days: Number(ev.target.value) || undefined }))} />
           </label>
-          <span className="small muted">{yr.km ? (kmPerDay(yr.km, r) > 0 ? `${kmPerDay(yr.km, r).toLocaleString('da-DK', { maximumFractionDigits: 2 })} kr. pr. dag${yr.days ? ` × ${yr.days} dage = ${kr(befordring(yr, r))}` : ''}` : 'Under 12 km hver vej giver ikke fradrag.') : 'En normal fuldtid er ca. 216 dage (uden ferie og helligdage).'}</span>
+          <label className="row small" style={{ gap: 6, paddingBottom: 8 }} title={r.kmUdkant ? `${r.kmUdkant.toLocaleString('da-DK')} kr. pr. km over 24 km` : 'Satsen for yderkommuner kendes ikke for året'}>
+            <input type="checkbox" checked={!!yr.udkant} disabled={!r.kmUdkant} onChange={(ev) => setYear((y) => ({ ...y, udkant: ev.target.checked || undefined }))} /> Yderkommune eller småø
+          </label>
+          <span className="small muted">{yr.km ? (kmPerDay(yr.km, r, yr.udkant) > 0 ? `${kmPerDay(yr.km, r, yr.udkant).toLocaleString('da-DK', { maximumFractionDigits: 2 })} kr. pr. dag${yr.days ? ` × ${yr.days} dage = ${kr(befordring({ ...yr, bro: undefined }, r))}` : ''}` : 'Under 12 km hver vej giver ikke fradrag.') : 'En normal fuldtid er ca. 216 dage (uden ferie og helligdage).'}</span>
+        </div>
+      )}
+      {d.key === 'befordring' && r.bro && (
+        <div className="bro-grid">
+          <span className="small ink2"><b>Broture i året</b> (én vej = én tur){d.txs.length ? ` – Finstate har fundet ${d.txs.length} betalinger til broer i dine bankdata` : ''}:</span>
+          {([['sbCar', `Storebælt i bil (${r.bro.sbCar} kr.)`], ['sbTrain', `Storebælt med tog/bus (${r.bro.sbTrain} kr.)`], ['osCar', `Øresund i bil (${r.bro.osCar} kr.)`], ['osTrain', `Øresund med tog/bus (${r.bro.osTrain} kr.)`]] as const).map(([k, l]) => (
+            <label key={k} className="field small">{l}
+              <input className="sm" style={{ width: 90 }} inputMode="numeric" value={yr.bro?.[k] ?? ''} placeholder="0" onChange={(ev) => setYear((y) => ({ ...y, bro: { ...y.bro, [k]: Number(ev.target.value) || undefined } }))} />
+            </label>
+          ))}
+          {broFradrag(yr, r) > 0 && <span className="small muted">Bro-fradrag {kr(broFradrag(yr, r))}</span>}
+        </div>
+      )}
+      {d.key === 'boernebidrag' && (
+        <div className="row small" style={{ gap: 10, alignItems: 'center', marginTop: 10 }}>
+          <label className="row" style={{ gap: 6 }}>Antal børn, du betaler bidrag for
+            <input className="sm" style={{ width: 70 }} inputMode="numeric" value={yr.bidragBoern ?? ''} placeholder="1" onChange={(ev) => setYear((y) => ({ ...y, bidragBoern: Number(ev.target.value) || undefined }))} />
+          </label>
         </div>
       )}
 
@@ -505,14 +625,16 @@ function DedCard({ d, yr, st, setDed, setYear }: { d: DedInfo; yr: TaxYear; st: 
           )}
         </div>
       )}
+      {d.approx && <p className="small neg" style={{ margin: '8px 0 0' }}>{d.approx}</p>}
       {d.key === 'service' && d.found > 0 && !d.own && <p className="small" style={{ margin: '8px 0 0' }}>Kun arbejdslønnen giver fradrag – skriv den fra fakturaen herunder.</p>}
 
       {!d.info && d.key !== 'befordring' && (
         <div className="row small" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
-          <label className="row" style={{ gap: 6 }}>{d.key === 'service' ? 'Arbejdsløn' : 'Beløb'} (kr.)
+          <label className="row" style={{ gap: 6 }}>{d.key === 'service' ? 'Arbejdsløn' : d.key === 'loenmodtager' ? 'Udgifter i alt' : 'Beløb'} (kr.)
             <KrInput value={d.own ? yr.ded?.[d.key]?.amount : undefined} onChange={(v) => setDed(d.key, { amount: v || undefined })} label={`${d.label} beløb`} />
           </label>
           {!d.own && d.found > 0 && d.key !== 'service' && <span className="muted">Tomt = det fundne beløb</span>}
+          {d.key === 'loenmodtager' && d.own && <span className="muted">{d.amount > 0 ? `${kr(d.amount)} over bundgrænsen giver fradrag` : 'Under bundgrænsen – intet fradrag'}</span>}
           {d.own && <button className="linkish" onClick={() => setDed(d.key, { amount: undefined })}>Brug det fundne</button>}
         </div>
       )}
@@ -529,6 +651,7 @@ function DedCard({ d, yr, st, setDed, setYear }: { d: DedInfo; yr: TaxYear; st: 
         <span className="spacer" />
         <a className="small" href={d.link} target="_blank" rel="noreferrer noopener">Læs om det på skat.dk ↗</a>
       </div>
+      {d.more && <InfoBox label="Læs mere">{d.more}</InfoBox>}
     </div>
   );
 }

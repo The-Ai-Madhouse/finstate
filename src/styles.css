@@ -1463,3 +1463,14 @@ li.bud-row { cursor: default; }
 .depot-type { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .depot-type .seg { flex-wrap: wrap; }
 .kommune-combo { min-width: 240px; }
+.rates-table { width: 100%; }
+.rates-table td { padding: 5px 4px; }
+.rate-editor { margin-top: 12px; padding: 12px; border-radius: 16px; background: var(--surface-2); }
+.rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.rate-grid input { width: 100%; }
+.explain-row { cursor: pointer; }
+.explain-row:hover td { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.explain-ico { display: inline-block; width: 14px; color: var(--muted); font-size: 11px; }
+.explain-detail td { font-size: 12.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 10px; padding: 10px 12px; line-height: 1.5; }
+.bro-grid { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.bro-grid > span:first-child { flex-basis: 100%; }
