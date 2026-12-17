@@ -13,6 +13,8 @@ export interface SuLoanSettings {
   accountId: string;
   /** Dit faste lån pr. måned (øre) – så kan SU-betalinger med lån deles op automatisk. */
   monthlyLoan?: number;
+  /** Posten (gæld), renterne bogføres på – fx "SU renter". Uden: samme post som hovedstolen. */
+  interestAccountId?: string;
   /** Kategorien til renterne (fra kontoudtogets rentetilskrivninger). */
   interestCategoryId?: string;
   /** Kategorien til SU (indtægt). Uden: findes ud fra navnet (eller oprettes). */
@@ -181,4 +183,36 @@ export function withLoanInterestCategory(d: AppData, categoryId: string): AppDat
       ? { ...v, adjustments: v.adjustments.map((x) => (/kontoudtog/i.test(x.note ?? '') ? { ...x, categoryId } : x)) } : v)),
     su: { ...d.su!, loan: { ...loan, interestCategoryId: categoryId } },
   };
+}
+
+/** Posten, renterne bogføres på (en egen renter-post eller hovedstolen). */
+export const interestAccountOf = (s: Pick<SuLoanSettings, 'accountId' | 'interestAccountId'>) => s.interestAccountId ?? s.accountId;
+
+/**
+ * Bogfør renterne på en anden post (fx "SU renter"): allerede tilføjede rentetilskrivninger flyttes med. Får renterne en
+ * egen post, fjernes kontoudtogets samlede restgæld fra hovedstolen (den indeholder renterne – ellers talte de dobbelt);
+ * den bruges i stedet til at tjekke, at hovedstol + renter stemmer.
+ */
+export function withLoanInterestAccount(d: AppData, accountId: string | undefined): AppData {
+  const loan = d.su?.loan;
+  if (!loan) return d;
+  const from = interestAccountOf(loan);
+  const to = accountId && accountId !== loan.accountId ? accountId : loan.accountId;
+  const separate = to !== loan.accountId;
+  const stmtVals = new Set((loan.statements ?? []).flatMap((r) => r.valuationIds ?? []));
+  return {
+    ...d,
+    txs: d.txs.map((t) => (t.origin === 'kontoudtog' && t.accountId === from ? { ...t, accountId: to } : t)),
+    valuations: separate ? d.valuations.filter((v) => !stmtVals.has(v.id)) : d.valuations,
+    su: { ...d.su!, loan: { ...loan, interestAccountId: separate ? to : undefined, statements: separate ? loan.statements?.map((r) => ({ ...r, valuationIds: [] })) : loan.statements } },
+  };
+}
+
+/** Tjek mod kontoudtoget: din saldo på hovedstol (+ renter-posten) på udtogets sidste dato mod udtogets restgæld. */
+export function statementBalanceCheck(ledger: Ledger, s: Pick<SuLoanSettings, 'accountId' | 'interestAccountId'>, anchors?: { date: string; value: number }[]): { date: string; statement: number; finstate: number; diff: number } | undefined {
+  const last = anchors?.[anchors.length - 1];
+  if (!last) return undefined;
+  const refs = new Set([`acc:${s.accountId}`, `acc:${interestAccountOf(s)}`]);
+  const finstate = ledger.postings.reduce((a, p) => (refs.has(p.ref) && p.date <= last.date ? a + p.amount : a), 0);
+  return { date: last.date, statement: last.value, finstate, diff: finstate - last.value };
 }

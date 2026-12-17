@@ -144,14 +144,16 @@ export interface StudyDebtApply { data: AppData; anchors: number; split: number;
  * Brug kontoudtoget: restgælden på ankerdatoerne bliver dine egne værdier på lånet (facit), og hver bank-betaling med
  * lån deles op med det præcise lånebeløb (resten er SU). Tidligere værdier fra kontoudtog på samme datoer erstattes.
  */
-export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatement, suCategoryId: string | undefined, fileName: string, interestCategoryId?: string): StudyDebtApply {
+export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatement, suCategoryId: string | undefined, fileName: string, interestCategoryId?: string, opts: { writeAnchors?: boolean } = {}): StudyDebtApply {
   const sum = summarizeStudyDebt(s);
   const dates = new Set(sum.anchors.map((a) => a.date));
   const note = `Kontoudtog studiegæld (${fileName})`;
   // Renter bogføres ikke her: de tilføjes som transaktioner, når du har godkendt dem (se interestTxs). Indtil da står en
   // ændring, der ikke er forklaret af flytninger, uden kategori – så du selv tager stilling.
   void interestCategoryId;
-  const added = sum.anchors.map((a) => ({ id: uid('val'), accountId, date: a.date, value: a.value, adjustments: [], note }));
+  // Med renterne på en egen post skrives kontoudtogets samlede restgæld ikke på hovedstolen (så talte renterne dobbelt) –
+  // den bruges i stedet til at tjekke, at hovedstol + renter stemmer.
+  const added = opts.writeAnchors === false ? [] : sum.anchors.map((a) => ({ id: uid('val'), accountId, date: a.date, value: a.value, adjustments: [], note }));
   const valuations = [...d.valuations.filter((v) => !(v.accountId === accountId && (dates.has(v.date) || v.auto))), ...added];
   const matched = matchPayouts(d, sum.payouts);
   const splitBy = new Map(matched.filter((m) => m.tx).map((m) => [m.tx!.id, m.amount]));
@@ -168,6 +170,7 @@ export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatem
     loans: s.loans.map((l) => l.name), interest: sum.interest, interestDeductible: s.totals?.interestDeductible, payouts: sum.payouts.reduce((a, p) => a + p.amount, 0), lastPayout: sum.payouts[sum.payouts.length - 1]?.amount,
     split: splitBy.size, unmatched: unmatched.length, lastBalance: sum.last ? -sum.last.value : undefined, checks: checkStudyDebt(s), totals: s.totals,
     valuationIds: added.map((v) => v.id),
+    anchors: sum.anchors,
     interestLines: interestLines(s, accountId),
     txBefore: d.txs.filter((t) => splitBy.has(t.id)).map((t) => ({ txId: t.id, manual: t.manual, splits: t.splits })),
   };
@@ -235,6 +238,8 @@ export interface StatementRecord {
   valuationIds: string[];
   /** Selve PDF'en (gemt krypteret i datamappen) – så den kan ses igen. */
   attachment?: import('./types').Attachment;
+  /** Udtogets samlede restgæld på datoerne (til at tjekke, at dine poster stemmer). */
+  anchors?: { date: string; value: number }[];
   /** Udtogets rentetilskrivninger (til at vise og godkende). */
   interestLines?: InterestLine[];
   /** Rentetilskrivninger, du har godkendt og fået tilføjet som transaktioner. */
@@ -284,4 +289,10 @@ export function withInterestTxs(d: AppData, accountId: string, lines: InterestLi
     origin: 'kontoudtog' as const, manual: { type: 'expense' as const, categoryId },
   }));
   return { data: { ...d, txs: [...d.txs, ...txs] }, ids: lines.map((l) => l.id) };
+}
+
+/** Fjern de rentetilskrivninger, der er tilføjet fra et kontoudtog (kontoudtoget selv bliver). */
+export function withoutInterestTxs(d: AppData, ids: string[]): AppData {
+  const set = new Set(ids);
+  return { ...d, txs: d.txs.filter((t) => !(set.has(t.id) && t.origin === 'kontoudtog')) };
 }

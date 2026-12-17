@@ -3,17 +3,17 @@
  * Finstate regner ALDRIG renter selv – renten kommer kun fra dine kontoudtog og de restgælder, du skriver.
  */
 import { Fragment, useMemo, useState } from 'react';
-import { addAccountType, switchKind } from '../../domain/accountTypes';
+import { addAccountType, kindIn, switchKind } from '../../domain/accountTypes';
 import { dateDa, kr } from '../../domain/format';
 import { ensureInterestCategory, withSuAuto } from '../../domain/suAuto';
-import { guessMonthlyLoan, knownDebt, withLoanInterestSetup, suPayPlan, withLoanAccountMoved, withLoanInterestCategory, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
+import { guessMonthlyLoan, interestAccountOf, knownDebt, statementBalanceCheck, withLoanInterestAccount, withLoanInterestSetup, suPayPlan, withLoanAccountMoved, withLoanInterestCategory, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
 import type { AppData } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { CategoryCombo, InfoBox, SearchCombo } from './common';
 import { defaultTaxSettings, kapitalIn, taxKindOf, taxKindSource } from '../../domain/tax';
-import { applyStudyDebt, checkStudyDebt, matchPayouts, parseStudyDebt, removeStatement, summarizeStudyDebt, withInterestTxs, type StatementRecord, type StudyDebtStatement } from '../../domain/studyDebt';
+import { applyStudyDebt, checkStudyDebt, matchPayouts, parseStudyDebt, removeStatement, summarizeStudyDebt, withInterestTxs, withoutInterestTxs, type StatementRecord, type StudyDebtStatement } from '../../domain/studyDebt';
 import { ensureSuCategory } from '../../domain/suAuto';
 import { pdfLines } from '../payslipPdf';
 import { deleteFile, previewAttachment, saveFile } from '../../store/attachments';
@@ -91,15 +91,25 @@ export function SuLoanCard({ year }: { year: number }) {
   const yearPays = plan.filter((p) => p.tx.date.startsWith(String(year)));
   const loanYear = yearPays.reduce((a, p) => a + p.loanPart, 0);
   const anchors = d.valuations.filter((v) => v.accountId === loan.accountId && !v.auto).sort((a, b) => (a.date < b.date ? -1 : 1));
-  const interestYear = -(kapitalIn(d, e.ledger, d.tax ?? defaultTaxSettings(), year).items.find((x) => x.accountId === loan.accountId)?.amount ?? 0);
+  const interestAcc = interestAccountOf(loan);
+  const separate = interestAcc !== loan.accountId;
+  const kapItems = kapitalIn(d, e.ledger, d.tax ?? defaultTaxSettings(), year).items;
+  const interestYear = -kapItems.filter((x) => x.accountId === loan.accountId || x.accountId === interestAcc).reduce((a, x) => a + x.amount, 0);
+  // To poster: saldoen er det, der er bogført (udbetalinger, afdrag, godkendte renter) – ingen skøn.
+  const balOf = (id: string) => e.ledger.postings.reduce((a, p) => (p.ref === `acc:${id}` && p.date <= today() ? a + p.amount : a), 0);
   const lastStmtPayout = loan.statements?.length ? loan.statements[loan.statements.length - 1].lastPayout : undefined;
 
   return (
     <div className="card su-loan">
       <div className="card-head"><h2>SU-lån</h2><span className="chip">Kun dine egne tal – ingen beregnede renter</span></div>
       <div className="viz-tiles">
-        <div className="viz-tile"><div className="small ink2">Restgæld{known.last ? ` pr. ${dateDa(known.last.date)}` : ''}</div><div className="viz-tile-v neg">{known.last ? kr(Math.abs(known.last.value)) : '–'}</div>
-          <div className="small muted">{known.last ? (/kontoudtog/i.test(known.last.note ?? '') ? 'fra dit kontoudtog' : 'skrevet af dig') : 'indlæs et kontoudtog eller skriv restgælden'}{known.movedSince ? ` · ${known.movedSince < 0 ? `${kr(-known.movedSince)} udbetalt` : `${kr(known.movedSince)} afdraget`} siden` : ''}</div></div>
+        {separate ? (
+          <div className="viz-tile"><div className="small ink2">Gæld i dag (bogført)</div><div className="viz-tile-v neg">{kr(Math.abs(balOf(loan.accountId) + balOf(interestAcc)))}</div>
+            <div className="small muted">hovedstol {kr(Math.abs(balOf(loan.accountId)))} + renter {kr(Math.abs(balOf(interestAcc)))}</div></div>
+        ) : (
+          <div className="viz-tile"><div className="small ink2">Restgæld{known.last ? ` pr. ${dateDa(known.last.date)}` : ''}</div><div className="viz-tile-v neg">{known.last ? kr(Math.abs(known.last.value)) : '–'}</div>
+            <div className="small muted">{known.last ? (/kontoudtog/i.test(known.last.note ?? '') ? 'fra dit kontoudtog' : 'skrevet af dig') : 'indlæs et kontoudtog eller skriv restgælden'}{known.movedSince ? ` · ${known.movedSince < 0 ? `${kr(-known.movedSince)} udbetalt` : `${kr(known.movedSince)} afdraget`} siden` : ''}</div></div>
+        )}
         <div className="viz-tile"><div className="small ink2">Renter i {year}</div><div className="viz-tile-v">{kr(interestYear)}</div><div className="small muted">fra dine kontoudtog/restgælder · tæller som renteudgift</div></div>
         <div className="viz-tile"><div className="small ink2">Lånt i {year}</div><div className="viz-tile-v">{kr(loanYear)}</div><div className="small muted">{yearPays.filter((p) => p.loanPart).length} udbetalinger med lån</div></div>
       </div>
@@ -109,12 +119,12 @@ export function SuLoanCard({ year }: { year: number }) {
           <button className="btn sm" onClick={() => useStore.getState().goTo({ view: 'balance', key: `post:${loan.accountId}:category`, ctx: { open: loan.accountId } })}>Se posten →</button>
         </div>
       )}
-      {known.last && known.movedSince !== 0 && (
+      {!separate && known.last && known.movedSince !== 0 && (
         <div className="banner warn small" style={{ marginTop: 10 }}>
           Renterne efter {dateDa(known.last.date)} kendes ikke endnu – Finstate regner dem ikke selv. Indlæs det næste kontoudtog (eller skriv restgælden), så kommer de med.
         </div>
       )}
-      {!known.last && (
+      {!separate && !known.last && (
         <div className="banner info small" style={{ marginTop: 10 }}>Ingen renter endnu: indlæs dit kontoudtog for studiegæld nedenfor, eller skriv restgælden. Finstate regner aldrig renter selv.</div>
       )}
 
@@ -168,11 +178,33 @@ export function SuLoanCard({ year }: { year: number }) {
             options={liabilities.map((a) => ({ id: a.id, label: a.name }))} value={loan.accountId}
             onChange={(id) => id && id !== loan.accountId && confirm('Flyt SU-lånet til den valgte post? Udbetalinger, afdrag og restgælder fra kontoudtog flyttes med.') && update((x) => withSuAuto(withLoanAccountMoved(x, loan.accountId, id), today()).data)} />
         </label>
-        <label className="field">Renter på SU-lån (udgift)
+        <label className="field">Renter bogføres på posten (gæld)
+          <SearchCombo className="sm" ariaLabel="Post til renterne" searchPlaceholder="Søg post…" emptyText="Ingen post matcher"
+            options={[{ id: loan.accountId, label: `Samme som hovedstolen (${loanAcc?.name ?? 'SU-lån'})` }, ...liabilities.filter((a) => a.id !== loan.accountId).map((a) => ({ id: a.id, label: a.name }))]}
+            value={interestAcc}
+            onChange={(id) => id && id !== interestAcc && update((x) => withSuAuto(withLoanInterestAccount(x, id), today()).data)} />
+        </label>
+        <label className="field">Renteudgift – kategori (til Skat)
           <CategoryCombo className="sm" primaryKind="expense" ariaLabel="Kategori til renter på SU-lån" value={interestCat}
             onChange={(id) => id && update((x) => withLoanInterestCategory(x, id))} />
         </label>
       </div>
+      {separate && (() => {
+        const p = d.periods.find((x) => x.start.slice(0, 4) === String(year));
+        const bad = [loanAcc, d.accounts.find((a) => a.id === interestAcc)].filter((a): a is NonNullable<typeof a> => !!a && kindIn(a, p) === 'valuation');
+        if (!bad.length) return null;
+        return (
+          <div className="banner warn small tax-advice" style={{ marginTop: 8 }}>
+            <div>{bad.map((a) => a.name).join(' og ')} {bad.length > 1 ? 'tastes' : 'tastes'} selv. Med renter på en egen post skal begge poster <b>følge overførsler</b> – ellers bliver de tilføjede renter og udbetalingerne opvejet af postens egne værdier og tæller ikke.</div>
+            <button className="btn sm" onClick={() => update((x) => bad.reduce((acc, a) => switchKind(acc, a.id, 'tracked'), x))}>Sæt {bad.length > 1 ? 'dem' : 'den'} til "Følger overførsler"</button>
+          </div>
+        );
+      })()}
+      <p className="small muted" style={{ margin: '6px 0 0' }}>
+        {separate
+          ? <>Hver rentetilskrivning lægges på <b>{d.accounts.find((a) => a.id === interestAcc)?.name}</b> (gælden stiger) og tæller som renteudgift – det giver fradrag under Skat. Kontoudtogets samlede restgæld bruges til at tjekke, at hovedstol + renter stemmer.</>
+          : <>Rentetilskrivningerne lægges på hovedstolens post og tæller som renteudgift. Har du en egen post til renterne (fx "SU renter"), så vælg den.</>}
+      </p>
       {interestCat && taxKindOf(d, d.tax ?? defaultTaxSettings(), interestCat) !== 'kapital' && taxKindSource(d, d.tax ?? defaultTaxSettings(), interestCat) === 'own' && (
         <p className="small neg" style={{ margin: '6px 0 0' }}>Rentekategorien har en anden skattetype end Renter – så giver renten ikke fradrag under Skat.</p>
       )}
@@ -244,7 +276,7 @@ function StatementImport() {
       for (const o of old) { d = removeStatement(d, loan.accountId, o); if (o.attachment) oldFiles.push(o.attachment); }
       const ic = withLoanInterestSetup(d);
       d = ic;
-      res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name, d.su!.loan!.interestCategoryId);
+      res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name, d.su!.loan!.interestCategoryId, { writeAnchors: interestAccountOf(d.su!.loan!) === loan.accountId });
       const stmts = [...(loan.statements ?? []).filter((x) => x.year !== st.parsed!.year), res.record].sort((a, b) => a.year - b.year);
       // Lånebeløbet til nye betalinger vælger du selv (kontoudtogets seneste beløb vises som forslag).
       const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts } } };
@@ -259,7 +291,7 @@ function StatementImport() {
         return l ? { ...x, su: { ...x.su!, loan: { ...l, statements: (l.statements ?? []).map((r) => (r.id === recId ? { ...r, attachment: a } : r)) } } } : x;
       })).catch((e) => alert(`PDF'en kunne ikke gemmes: ${(e as Error).message}`));
     }
-    if (res) setSt({ name: st.name, recId: res.record.id, done: `Kontoudtoget er brugt: ${res.anchors} restgælder som facit, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – de står uden kategori (ikke som renter), til du importerer banken for perioden eller selv afgør dem.` : ''}` });
+    if (res) setSt({ name: st.name, recId: res.record.id, done: `Kontoudtoget er brugt: ${res.record.valuationIds.length ? `${res.record.valuationIds.length} restgælder som facit` : 'restgælden bruges til at tjekke hovedstol + renter'}, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – ${res.record.valuationIds.length ? 'de står uden kategori (ikke som renter), til du importerer banken for perioden eller selv afgør dem' : 'så stemmer hovedstolen ikke med kontoudtoget, før du importerer banken for perioden'}.` : ''}` });
   };
   return (
     <div className="stmt-import">
@@ -315,6 +347,7 @@ function CheckList({ checks }: { checks: StatementRecord['checks'] }) {
 /** Oversigt over importerede kontoudtog: hvad de indeholdt, hvad Finstate gjorde – og fjern. */
 function StatementList({ loan }: { loan: SuLoanSettings }) {
   const update = useStore((s) => s.update);
+  const ledger = useEngine().ledger;
   const [open, setOpen] = useState<string>();
   const remove = (r: StatementRecord) => {
     if (!confirm(`Fjern kontoudtoget ${r.file} (${r.year})? Restgælderne fra det fjernes, og SU-betalinger, det delte op, sættes tilbage, som de var.`)) return;
@@ -336,15 +369,21 @@ function StatementList({ loan }: { loan: SuLoanSettings }) {
                 <td><b>{r.year}</b><div className="muted">{r.file} · {dateDa(r.at.slice(0, 10))}</div></td>
                 <td>{r.from && r.to ? `${dateDa(r.from)} – ${dateDa(r.to)}` : '–'}{r.loans?.length ? <div className="muted">{r.loans.join(', ')}</div> : null}</td>
                 <td className="num">{r.interest !== undefined ? kr(r.interest) : '–'}{r.interestDeductible !== undefined && <div className="muted">fradrag {kr(r.interestDeductible)}</div>}</td>
-                <td>{r.valuationIds ? <>{r.valuationIds.length} restgælder som facit · {r.split} SU-betalinger delt op{r.unmatched ? <span className="neg"> · {r.unmatched} udbetalinger ikke i banken</span> : ''}</> : <span className="muted">ældre import</span>}</td>
+                <td>{r.valuationIds ? <>{r.valuationIds.length ? `${r.valuationIds.length} restgælder som facit` : 'restgæld bruges til tjek'} · {r.split} SU-betalinger delt op{r.unmatched ? <span className="neg"> · {r.unmatched} udbetalinger ikke i banken</span> : ''}</> : <span className="muted">ældre import</span>}</td>
                 <td>{r.checks ? (r.checks.every((c) => c.ok) ? <span className="pos">✓ Ja</span> : <button className="linkish neg" onClick={() => setOpen(open === r.id ? undefined : r.id)}>⚠ Nej – se hvorfor</button>) : '–'}
-                  <div>{r.interestTxIds?.length ? <span className="muted">{r.interestTxIds.length} renter tilføjet</span> : r.interestLines?.length ? <button className="linkish" onClick={() => setOpen(open === `i-${r.id}` ? undefined : `i-${r.id}`)}>Tilføj renter ({r.interestLines.length})</button> : null}</div></td>
+                  <div>{r.interestTxIds?.length ? <span className="muted">{r.interestTxIds.length} renter tilføjet · <button className="linkish" onClick={() => confirm(`Fjern de ${r.interestTxIds!.length} tilføjede rentetilskrivninger fra ${r.year}? Kontoudtoget bliver.`) && update((x) => removeInterestFromRecord(x, r.id))}>fjern</button></span> : r.interestLines?.length ? <button className="linkish" onClick={() => setOpen(open === `i-${r.id}` ? undefined : `i-${r.id}`)}>Tilføj renter ({r.interestLines.length})</button> : null}</div></td>
                 <td className="num">
                   {r.attachment && <button className="btn sm ghost" onClick={() => viewAttachment(r.attachment!)} title="Se kontoudtoget">📄 Vis</button>}
                   <button className="btn sm ghost" onClick={() => remove(r)}>Fjern</button>
                 </td>
               </tr>
               {open === r.id && r.checks && <tr><td colSpan={6}><CheckList checks={r.checks} /></td></tr>}
+              {(() => {
+                const c = statementBalanceCheck(ledger, loan, r.anchors);
+                if (!c) return null;
+                const ok = Math.abs(c.diff) <= 100;
+                return <tr><td colSpan={6} className={`small ${ok ? 'pos' : 'muted'}`}>{ok ? '✓' : '•'} Din saldo pr. {dateDa(c.date)}{interestAccountOf(loan) !== loan.accountId ? ' (hovedstol + renter)' : ''}: {kr(Math.abs(c.finstate))} – kontoudtoget: {kr(Math.abs(c.statement))}{ok ? ' – stemmer' : ` – forskel ${kr(Math.abs(c.diff))}${!r.interestTxIds?.length ? ' (renterne er ikke tilføjet endnu)' : ''}`}</td></tr>;
+              })()}
               {open === `i-${r.id}` && <tr><td colSpan={6}><InterestConfirm recId={r.id} /></td></tr>}
             </Fragment>
           ))}
@@ -352,6 +391,15 @@ function StatementList({ loan }: { loan: SuLoanSettings }) {
       </table>
     </div>
   );
+}
+
+/** Fjern de rentetilskrivninger, der er tilføjet fra kontoudtoget (kontoudtoget bliver). */
+function removeInterestFromRecord(x: AppData, recId: string): AppData {
+  const l = x.su!.loan!;
+  const rec = l.statements?.find((s) => s.id === recId);
+  if (!rec?.interestTxIds?.length) return x;
+  const d = withoutInterestTxs(x, rec.interestTxIds);
+  return { ...d, su: { ...d.su!, loan: { ...l, statements: (l.statements ?? []).map((s) => (s.id === recId ? { ...s, interestTxIds: undefined } : s)) } } };
 }
 
 /**
@@ -366,10 +414,16 @@ function InterestConfirm({ recId }: { recId: string }) {
   const lines = rec.interestLines;
   const total = lines.reduce((a, l) => a + l.amount, 0);
   const matches = rec.totals?.interest === undefined ? undefined : Math.abs(rec.totals.interest - total) <= 1;
-  if (rec.interestTxIds?.length) return <div className="banner ok small" style={{ marginTop: 8 }}>{rec.interestTxIds.length} rentetilskrivninger ({kr(total)}) er tilføjet som transaktioner på SU-lånet.</div>;
+  const target = useStore.getState().data.accounts.find((a) => a.id === interestAccountOf(loan))?.name ?? 'SU-lånet';
+  if (rec.interestTxIds?.length) return (
+    <div className="banner ok small tax-advice" style={{ marginTop: 8 }}>
+      <div>{rec.interestTxIds.length} rentetilskrivninger ({kr(total)}) er tilføjet som transaktioner på {target}.</div>
+      <button className="btn sm ghost" onClick={() => confirm(`Fjern de ${rec.interestTxIds!.length} tilføjede rentetilskrivninger? Kontoudtoget bliver.`) && update((x) => removeInterestFromRecord(x, recId))}>Fjern renterne igen</button>
+    </div>
+  );
   const add = () => update((x) => {
     const l = x.su!.loan!;
-    const r = withInterestTxs(x, l.accountId, lines, l.interestCategoryId);
+    const r = withInterestTxs(x, interestAccountOf(l), lines, l.interestCategoryId);
     return { ...r.data, su: { ...r.data.su!, loan: { ...l, statements: (l.statements ?? []).map((s) => (s.id === recId ? { ...s, interestTxIds: r.ids } : s)) } } };
   });
   return (
@@ -381,7 +435,7 @@ function InterestConfirm({ recId }: { recId: string }) {
           <tr className="sum"><td colSpan={2}>I alt{matches === true ? <span className="pos"> · stemmer med "Tilskrevne renter i alt"</span> : matches === false ? <span className="neg"> · stemmer IKKE med opsummeringen ({kr(rec.totals!.interest!)})</span> : ''}</td><td className="num">{kr(total)}</td></tr>
         </tbody>
       </table>
-      <p className="small muted" style={{ margin: '6px 0' }}>Tilføjer du dem, bliver hver rentetilskrivning en transaktion på SU-lånet i rentekategorien – så kan du se dem i Kategorisér og under posten, og de tæller som renteudgift under Skat. Fjernes kontoudtoget, fjernes de igen.</p>
+      <p className="small muted" style={{ margin: '6px 0' }}>Tilføjer du dem, bliver hver rentetilskrivning en transaktion på {target} i rentekategorien – så kan du se dem i Kategorisér og under posten, og de tæller som renteudgift under Skat. Fjernes kontoudtoget, fjernes de igen.</p>
       <div className="row" style={{ gap: 8 }}>
         <button className="btn sm primary" onClick={add}>Ja, tilføj {lines.length} rentetilskrivninger</button>
         <span className="small muted">eller lad være – så står renterne uden kategori, til du afgør dem.</span>

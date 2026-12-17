@@ -121,3 +121,36 @@ describe('renter kun fra kontoudtoget', () => {
     expect(uncat).toBe(-7_252_00);
   });
 });
+
+describe('renter på en egen post (hovedstol + SU renter)', () => {
+  it('renterne lægges på renter-posten, hovedstolen får ingen restgæld, og saldoen tjekkes mod udtoget', async () => {
+    const { interestAccountOf, statementBalanceCheck, withLoanInterestAccount } = await import('./suLoan');
+    const { withoutInterestTxs } = await import('./studyDebt');
+    let d = demoData();
+    // Begge poster følger overførsler, med åbning pr. bogføringsstart (31.12.2025): hovedstol 40.000 og renter 10.000.
+    d.accounts.push({ id: 'hs', name: 'SU-lån hovedstol', kind: 'tracked', side: 'liability', aliases: [] }, { id: 'rt', name: 'SU renter', kind: 'tracked', side: 'liability', aliases: [] });
+    d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' }, { id: 'in-su', name: 'SU', kind: 'income' });
+    d.periods = d.periods.map((p) => (p.accountIds ? { ...p, accountIds: [...p.accountIds, 'hs', 'rt'] } : p));
+    d.settings = { ...d.settings, bookStart: '2025-12-31', bookStartSet: true };
+    d.openItems.push({ id: 'o1', date: '2025-12-31', counterparty: 'SU-lån hovedstol', accountId: 'hs', amount: -40_000_00 }, { id: 'o2', date: '2025-12-31', counterparty: 'SU renter', accountId: 'rt', amount: -10_000_00 });
+    d.su = { level: 'videregaaende', children: 0, years: {}, loan: { accountId: 'hs', interestCategoryId: 'ex-renter-su' } };
+    d = withLoanInterestAccount(d, 'rt');
+    expect(interestAccountOf(d.su!.loan!)).toBe('rt');
+    // Kun SU-lån 06 (udtoget herover har også et slutlån) – et udtog med ét lån.
+    const one = parseStudyDebt(LINES.slice(0, LINES.indexOf('Slutlån 01')));
+    // Bankens udbetalinger af lån (flyttet til hovedstolen).
+    for (const [id, date] of [['p1', '2026-01-30'], ['p2', '2026-02-27']] as const) d.txs.push({ ...d.txs[0], id, date, text: 'SU-LÅN', amount: 3_626_00, manual: { type: 'internal', targetAccountId: 'hs' }, splits: undefined });
+    const r = applyStudyDebt(d, 'hs', one, 'in-su', 'k.pdf', 'ex-renter-su', { writeAnchors: false });
+    expect(r.record.valuationIds).toEqual([]);
+    const withI = withInterestTxs(r.data, interestAccountOf(d.su!.loan!), r.record.interestLines!, 'ex-renter-su');
+    expect(withI.data.txs.filter((t) => t.origin === 'kontoudtog').every((t) => t.accountId === 'rt')).toBe(true);
+    const e = buildEngine(withI.data);
+    // Renteudgiften tæller (renter på et lån) – og saldoen hovedstol + renter stemmer med udtoget pr. 15.03.
+    expect(-(kapitalIn(withI.data, e.ledger, defaultTaxSettings(), 2026).items.find((x) => x.accountId === 'rt')!.amount)).toBe(133_33 + 141_20 + 150_10);
+    const c = statementBalanceCheck(e.ledger, d.su!.loan!, r.record.anchors)!;
+    expect(c.statement).toBe(-47_676_63);
+    expect(c.finstate).toBe(-(40_000_00 + 10_000_00 + 7_252_00 + 133_33 + 141_20 + 150_10));
+    // Fjern renterne igen.
+    expect(withoutInterestTxs(withI.data, withI.ids).txs.some((t) => t.origin === 'kontoudtog')).toBe(false);
+  });
+});
