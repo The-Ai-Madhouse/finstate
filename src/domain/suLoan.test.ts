@@ -67,3 +67,23 @@ describe('SU-lån', () => {
     expect(jul.interest).toBe(Math.round(50_000_00 * 0.04 * 31 / 365));
   });
 });
+
+describe('vælg SU-poster', () => {
+  it('flytter SU-lånet til en eksisterende post – med udbetalinger og kontoudtogets restgælder', async () => {
+    const { withLoanAccountMoved } = await import('./suLoan');
+    const { ensureSuCategory } = await import('./suAuto');
+    let d = withSu(demoData(), 4);
+    d.accounts.push({ id: 'old', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [] }, { id: 'mine', name: 'Min studiegæld', kind: 'valuation', side: 'liability', aliases: [] });
+    d.categories.push({ id: 'min-su', name: 'Statens uddannelsesstøtte', kind: 'income' });
+    d.su = { level: 'videregaaende', children: 0, years: {}, loan: { accountId: 'old', monthlyLoan: 3_500_00, suCategoryId: 'min-su' } };
+    expect(ensureSuCategory(d).id).toBe('min-su');
+    d = withSuAuto(d, '2026-01-15').data;
+    d.valuations.push({ id: 'k1', accountId: 'old', date: '2025-03-15', value: -3_510_00, adjustments: [], note: 'Kontoudtog studiegæld (x.pdf)' });
+    const moved = withLoanAccountMoved(d, 'old', 'mine');
+    expect(moved.su?.loan?.accountId).toBe('mine');
+    expect(moved.txs.find((t) => t.id === 'su2')!.splits!.find((x) => x.type === 'internal')!.targetAccountId).toBe('mine');
+    expect(moved.txs.find((t) => t.id === 'su2')!.splits!.find((x) => x.type === 'income')!.categoryId).toBe('min-su');
+    expect(moved.valuations.find((v) => v.id === 'k1')!.accountId).toBe('mine');
+    expect(moved.valuations.some((v) => v.accountId === 'old' && v.auto)).toBe(false);
+  });
+});

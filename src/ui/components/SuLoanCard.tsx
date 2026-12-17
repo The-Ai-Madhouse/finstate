@@ -3,16 +3,16 @@
  * SU-betalinger, der indeholder både SU og lån. Ingen login – alt kommer fra dine bankdata og det, du skriver.
  */
 import { Fragment, useMemo, useState } from 'react';
-import { addAccountType } from '../../domain/accountTypes';
+import { addAccountType, switchKind } from '../../domain/accountTypes';
 import { dateDa, kr } from '../../domain/format';
 import { ensureInterestCategory, withSuAuto } from '../../domain/suAuto';
-import { AFTER_RATE_DEFAULT, guessMonthlyLoan, loanPoints, loanStale, rateOn, STUDY_RATE, suPayPlan, switchDateOf, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
+import { AFTER_RATE_DEFAULT, guessMonthlyLoan, loanPoints, loanStale, rateOn, STUDY_RATE, suPayPlan, switchDateOf, withLoanAccountMoved, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
 import type { AppData } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
-import { InfoBox } from './common';
-import { defaultTaxSettings, kapitalIn } from '../../domain/tax';
+import { CategoryCombo, InfoBox, SearchCombo } from './common';
+import { defaultTaxSettings, kapitalIn, taxKindOf, taxKindSource } from '../../domain/tax';
 import { applyStudyDebt, checkStudyDebt, matchPayouts, parseStudyDebt, removeStatement, summarizeStudyDebt, type StatementRecord, type StudyDebtStatement } from '../../domain/studyDebt';
 import { ensureSuCategory } from '../../domain/suAuto';
 import { pdfLines } from '../payslipPdf';
@@ -21,6 +21,17 @@ const today = () => new Date().toISOString().slice(0, 10);
 const KIND_LABEL: Record<SuPayKind, string> = { su: 'Kun SU', both: 'SU + lån', loan: 'Kun lån' };
 const parseKr = (s: string) => Math.round((Number(s.replace(/\s|kr\.?/g, '').replace(/\./g, '').replace(',', '.')) || 0) * 100);
 const krIn = (v?: number) => (v ? (v / 100).toLocaleString('da-DK', { maximumFractionDigits: 2 }) : '');
+
+/** Brug en eksisterende gældspost som SU-lån (får en rentekategori, hvis den mangler). */
+function useExistingLoan(d: AppData, accountId: string): AppData {
+  const c = ensureInterestCategory(d);
+  const acc = c.data.accounts.find((a) => a.id === accountId);
+  // Renten findes ud fra lånets værdier – så posten skal tastes selv (Finstate lægger værdierne ind).
+  const sw = acc?.kind === 'tracked' ? switchKind(c.data, accountId, 'valuation') : c.data;
+  const next: AppData = { ...sw, accounts: sw.accounts.map((a) => (a.id === accountId ? { ...a, kindByPeriod: undefined, defaultCategoryId: a.defaultCategoryId ?? c.id } : a)) };
+  const su = next.su ?? { level: 'videregaaende' as const, children: 0, years: {} };
+  return acc ? { ...next, su: { ...su, loan: { accountId, monthlyLoan: guessMonthlyLoan(next) } } } : d;
+}
 
 /** Opret SU-lånet som gældspost (med rentekategori) og slå det til. */
 function withLoanAccount(d: AppData): AppData {
@@ -46,6 +57,7 @@ export function SuLoanCard({ year }: { year: number }) {
   const [showPays, setShowPays] = useState(false);
   const [anchor, setAnchor] = useState({ date: `${year - 1}-12-31`, value: '' });
 
+  const liabilities = d.accounts.filter((a) => a.side === 'liability' && a.kind !== 'bank' && !a.archived);
   if (!loan) {
     return (
       <div className="card">
@@ -54,12 +66,18 @@ export function SuLoanCard({ year }: { year: number }) {
           og renten (4 % om året, mens du læser) regnes ud og lægges til hver måned. Renten tæller som renteudgift under Skat.{guess ? ` I dine SU-betalinger ser det ud til, at du låner ca. ${kr(guess)} om måneden.` : ''}</p>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button className="btn primary" onClick={() => update((x) => withSuAuto(withLoanAccount(x), today()).data)}>Opret SU-lån på balancen</button>
+          {liabilities.length > 0 && (
+            <SearchCombo className="sm" placeholder="… eller brug en eksisterende post" ariaLabel="Brug en eksisterende post som SU-lån" searchPlaceholder="Søg post…" emptyText="Ingen post matcher"
+              options={liabilities.map((a) => ({ id: a.id, label: a.name }))} value={undefined}
+              onChange={(id) => id && update((x) => withSuAuto(useExistingLoan(x, id), today()).data)} />
+          )}
           <StatementImport />
         </div>
       </div>
     );
   }
 
+  const loanAcc = d.accounts.find((a) => a.id === loan.accountId);
   const set = (patch: Partial<SuLoanSettings>) => update((x) => withSuAuto({ ...x, su: { ...x.su!, loan: { ...x.su!.loan!, ...patch } } }, today()).data);
   const points = loanPoints(d, e.ledger, loan, today());
   const now = points[points.length - 1];
@@ -125,6 +143,27 @@ export function SuLoanCard({ year }: { year: number }) {
           </table>
         )}
       </div>
+
+      <h3 className="md-h" style={{ marginTop: 16 }}>Poster og kategorier</h3>
+      <p className="small muted" style={{ marginTop: 2 }}>Hvor SU, lånet og renterne bogføres. Vælg dine egne, hvis du allerede har dem.</p>
+      <div className="su-map">
+        <label className="field">SU (indtægt)
+          <CategoryCombo className="sm" primaryKind="income" ariaLabel="Kategori til SU" value={loan.suCategoryId ?? (() => { const r = ensureSuCategory(d); return r.data === d ? r.id : undefined; })()}
+            onChange={(id) => id && set({ suCategoryId: id })} />
+        </label>
+        <label className="field">SU-lån – hovedstol (gæld)
+          <SearchCombo className="sm" ariaLabel="Post til SU-lånets hovedstol" searchPlaceholder="Søg post…" emptyText="Ingen post matcher"
+            options={liabilities.map((a) => ({ id: a.id, label: a.name }))} value={loan.accountId}
+            onChange={(id) => id && id !== loan.accountId && confirm('Flyt SU-lånet til den valgte post? Udbetalinger, afdrag og restgælder fra kontoudtog flyttes med.') && update((x) => withSuAuto(withLoanAccountMoved(x, loan.accountId, id), today()).data)} />
+        </label>
+        <label className="field">Renter på SU-lån (udgift)
+          <CategoryCombo className="sm" primaryKind="expense" ariaLabel="Kategori til renter på SU-lån" value={loanAcc?.defaultCategoryId}
+            onChange={(id) => id && update((x) => ({ ...x, accounts: x.accounts.map((a) => (a.id === loan.accountId ? { ...a, defaultCategoryId: id } : a)) }))} />
+        </label>
+      </div>
+      {loanAcc?.defaultCategoryId && taxKindOf(d, d.tax ?? defaultTaxSettings(), loanAcc.defaultCategoryId) !== 'kapital' && taxKindSource(d, d.tax ?? defaultTaxSettings(), loanAcc.defaultCategoryId) === 'own' && (
+        <p className="small neg" style={{ margin: '6px 0 0' }}>Rentekategorien har en anden skattetype end Renter – så giver renten ikke fradrag under Skat.</p>
+      )}
 
       <h3 className="md-h" style={{ marginTop: 16 }}>Restgæld fra årsopgørelsen (facit)</h3>
       <p className="small muted" style={{ marginTop: 2 }}>Skriv restgælden fra din årsopgørelse for studiegæld (borger.dk) – så regner Finstate videre fra den, og forskellen til skønnet forsvinder.</p>

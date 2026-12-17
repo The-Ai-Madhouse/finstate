@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { GoalsView } from './views/GoalsView';
 import { PayslipsView } from './views/PayslipsView';
 import { SecuritiesView } from './views/SecuritiesView';
@@ -10,7 +11,7 @@ import { StatementSwitcher } from './components/PeriodPrompt';
 import { NEEDS_REVIEW } from '../domain/classify';
 import { inPeriod } from '../domain/engine';
 import { useEngine, usePeriod } from '../store/actions';
-import { useStore, type View } from '../store/store';
+import { goBack, goForward, useStore, type View } from '../store/store';
 import { VERSION_DETAILS, VERSION_LABEL } from '../version';
 import { DEMO } from '../demo';
 import { AppLockLayer, LockButton } from './components/AppLock';
@@ -55,6 +56,18 @@ const RESULTS: { id: View; label: string; icon: string }[] = [
 ];
 
 export function App() {
+  // Frem/tilbage med tastaturet: ⌘[ / ⌘] (Mac) og alt+← / alt+→ – ikke mens man skriver i et felt.
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      const el = ev.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      const back = (ev.metaKey && ev.key === '[') || (ev.altKey && ev.key === 'ArrowLeft');
+      const fwd = (ev.metaKey && ev.key === ']') || (ev.altKey && ev.key === 'ArrowRight');
+      if (back) { ev.preventDefault(); goBack(); } else if (fwd) { ev.preventDefault(); goForward(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const saveMode = useStore((s) => s.saveStatus.mode);
   const localMode = useStore((s) => s.saveStatus.local);
   const view = useStore((s) => s.view);
@@ -172,6 +185,7 @@ function TopBar() {
   return (
     <>
       <div className="topbar">
+        <NavArrows />
         {view === 'budget'
           ? <span className="crumb">Dagligt budget · <b>Abonnementer & regninger</b> <span className="muted">(adskilt fra financial statementet)</span></span>
           : view === 'skat'
@@ -208,6 +222,18 @@ function DemoChip() {
     <span className="demo-chip" title="Alt her er opdigtet. Ændringer ligger kun i denne fane og forsvinder, når siden genindlæses.">
       <span className="demo-dot" aria-hidden />Demo · fiktive data
       <button className="linkish" onClick={() => { if (confirm('Start demoen forfra? Dine ændringer i demoen forsvinder.')) location.reload(); }}>Nulstil</button>
+    </span>
+  );
+}
+
+/** Frem/tilbage i hjørnet – samme som browserens knapper (og alt+← / alt+→). Mac-appen har ingen andre. */
+function NavArrows() {
+  const back = useStore((s) => s.navBack);
+  const fwd = useStore((s) => s.navForward);
+  return (
+    <span className="nav-arrows no-print">
+      <button className="nav-arrow" onClick={goBack} disabled={!back} aria-label="Tilbage" title="Tilbage (alt+←)">‹</button>
+      <button className="nav-arrow" onClick={goForward} disabled={!fwd} aria-label="Frem" title="Frem (alt+→)">›</button>
     </span>
   );
 }

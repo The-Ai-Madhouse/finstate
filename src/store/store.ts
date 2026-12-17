@@ -26,6 +26,9 @@ interface State {
   /** Hvad der skal fremhæves på siden, man lige er kommet til ("Gå til", "Vis →" …). */
   focus?: Focus;
   navNotice?: NavNotice;
+  /** Kan der gås tilbage/frem i historikken (frem/tilbage-knapperne)? */
+  navBack?: boolean;
+  navForward?: boolean;
   setNavNotice: (n?: NavNotice) => void;
   storageError?: string;
   saveStatus: SaveStatus;
@@ -310,7 +313,20 @@ export const update = (recipe: (d: AppData) => AppData) => useStore.getState().u
 
 // ------------------------------------------------------------------ Browserhistorik (frem/tilbage)
 
-interface HistState { v: 1; id?: string; route: Route; focus?: NavTarget; scroll?: number }
+interface HistState { v: 1; id?: string; route: Route; focus?: NavTarget; scroll?: number; /** Plads i historikken (til frem/tilbage-knapperne). */ idx?: number }
+
+/** Hvor langt frem der kan gås (den højeste plads, der er besøgt efter den aktuelle gren). */
+let maxIdx = 0;
+const curIdx = () => (history.state as HistState | null)?.idx ?? 0;
+function syncNav() {
+  const i = curIdx();
+  const s = useStore.getState();
+  const back = i > 0, forward = i < maxIdx;
+  if (s.navBack !== back || s.navForward !== forward) useStore.setState({ navBack: back, navForward: forward });
+}
+/** Frem/tilbage-knapperne (også i Mac-appen, der ikke har browserens knapper). */
+export const goBack = () => { if (curIdx() > 0) history.back(); };
+export const goForward = () => { if (curIdx() < maxIdx) history.forward(); };
 
 let nonce = 0;
 let historyOn = false;
@@ -356,9 +372,12 @@ function navigate(next: Route, focus?: NavTarget, replace = false) {
   });
   if (!historyOn) return;
   const prevId = (history.state as HistState | null)?.id;
-  const st: HistState = { v: 1, id: push ? newEntryId() : prevId ?? newEntryId(), route: next, focus: focus && JSON.parse(JSON.stringify(focus)) };
+  const idx = push ? curIdx() + 1 : curIdx();
+  if (push) maxIdx = idx;
+  const st: HistState = { v: 1, id: push ? newEntryId() : prevId ?? newEntryId(), route: next, focus: focus && JSON.parse(JSON.stringify(focus)), idx };
   if (push) history.pushState(st, '', encodeHash(next));
   else history.replaceState(st, '', encodeHash(next));
+  syncNav();
   document.title = titleFor(next);
   // Ny side starter øverst – medmindre der er et mål, som der rulles hen til.
   if (push && !focus?.key) requestAnimationFrame(() => scroller().scrollTo(0, 0));
@@ -403,6 +422,7 @@ function onPop(ev: PopStateEvent) {
     navNotice: undefined, linkPick: undefined,
   });
   document.title = titleFor(st.route);
+  syncNav();
   restoreScroll((st.id ? scrollById.get(st.id) : undefined) ?? st.scroll ?? 0);
 }
 
@@ -416,7 +436,11 @@ export function initHistory() {
   const periodId = url?.periodId && s.data.periods.some((p) => p.id === url.periodId) ? url.periodId : s.periodId;
   const route: Route = { view: url?.view ?? 'overview', tab: url?.tab, periodId };
   useStore.setState({ view: route.view, settingsTab: route.tab, periodId: route.periodId });
-  history.replaceState({ v: 1, id: newEntryId(), route } satisfies HistState, '', encodeHash(route));
+  // Genindlæst midt i historikken: behold pladsen (fremad kendes ikke længere).
+  const prevIdx = (history.state as HistState | null)?.idx ?? 0;
+  maxIdx = prevIdx;
+  history.replaceState({ v: 1, id: newEntryId(), route, idx: prevIdx } satisfies HistState, '', encodeHash(route));
+  syncNav();
   document.title = titleFor(route);
   window.addEventListener('popstate', onPop);
   document.addEventListener('scroll', onScroll, { capture: true, passive: true });

@@ -20,6 +20,8 @@ export interface SuLoanSettings {
   afterRate?: number;
   /** Dit faste lån pr. måned (øre) – så kan SU-betalinger med lån deles op automatisk. */
   monthlyLoan?: number;
+  /** Kategorien til SU (indtægt). Uden: findes ud fra navnet (eller oprettes). */
+  suCategoryId?: string;
   /** Importerede kontoudtog for studiegæld. */
   statements?: import('./studyDebt').StatementRecord[];
   /** Alle SU-betalinger indeholder lån (så kan beløbene ikke skelnes – brug lånet direkte). */
@@ -217,4 +219,20 @@ export function withSuSplits(d: AppData, s: SuLoanSettings, suCategoryId: string
     return { ...t, splits: undefined, manual: { type: 'income' as const, categoryId: suCategoryId } };
   });
   return { data: { ...d, txs }, changed: plan.size };
+}
+
+/**
+ * Brug en anden post som SU-lånets hovedstol: flytninger til/fra det gamle lån og værdier fra kontoudtog flyttes med,
+ * så intet går tabt. Den gamle post bliver stående (du kan slette den, hvis den er tom).
+ */
+export function withLoanAccountMoved(d: AppData, from: string, to: string): AppData {
+  if (from === to) return d;
+  const re = <T extends { type: string; targetAccountId?: string }>(c: T): T => (c.type === 'internal' && c.targetAccountId === from ? { ...c, targetAccountId: to } : c);
+  return {
+    ...d,
+    txs: d.txs.map((t) => (t.manual?.targetAccountId === from || t.splits?.some((x) => x.targetAccountId === from)
+      ? { ...t, manual: t.manual ? re(t.manual) : t.manual, splits: t.splits?.map(re) } : t)),
+    valuations: d.valuations.filter((v) => !(v.accountId === from && v.auto)).map((v) => (v.accountId === from && /kontoudtog/i.test(v.note ?? '') ? { ...v, accountId: to } : v)),
+    su: d.su?.loan ? { ...d.su, loan: { ...d.su.loan, accountId: to } } : d.su,
+  };
 }

@@ -10,6 +10,8 @@ import type { AppData } from './types';
 
 /** Kategorien til SU (findes den ikke, oprettes "SU" som overførsel). */
 export function ensureSuCategory(d: AppData): { data: AppData; id: string } {
+  const chosen = d.su?.loan?.suCategoryId;
+  if (chosen && d.categories.some((c) => c.id === chosen)) return { data: d, id: chosen };
   const hit = d.categories.find((c) => c.kind !== 'expense' && /\bsu\b/i.test(c.name) && !/&/.test(c.name))
     ?? d.categories.find((c) => c.kind !== 'expense' && /\bsu\b/i.test(c.name));
   if (hit) return { data: d, id: hit.id };
