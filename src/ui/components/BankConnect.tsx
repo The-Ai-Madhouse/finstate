@@ -3,6 +3,7 @@
  * Nøglen og forbindelserne ligger krypteret i datamappen på serveren (din egen computer) – browseren ser aldrig nøglen.
  */
 import { useEffect, useState } from 'react';
+import { withSuAuto } from '../../domain/suAuto';
 import { addBankTxs, type BankTx } from '../../domain/bankImport';
 import { autoRange, lastFetchIn } from '../../domain/coverage';
 import { slug } from '../../domain/defaults';
@@ -294,7 +295,7 @@ async function fetchToAccount(a: BankAccountInfo, bank: string, accountId: strin
     const r = await api<{ transactions: BankTx[] }>('/api/bank/transactions', { method: 'POST', body: { uid: a.uid, dateFrom: from, ...(until ? { dateTo: until } : {}) } });
     let res = { added: 0, skipped: 0 };
     const span = until ? `${dateDa(from)} – ${dateDa(until)}` : `fra ${dateDa(from)}`;
-    update((d) => { const x = addBankTxs(d, accountId, r.transactions, `${bank} · ${label} (bankimport ${dateDa(today())})`, new Date().toISOString(), range); res = x; return x.data; });
+    update((d) => { const x = addBankTxs(d, accountId, r.transactions, `${bank} · ${label} (bankimport ${dateDa(today())})`, new Date().toISOString(), range); res = x; return withSuAuto(x.data, today()).data; });
     stamp({ at: new Date().toISOString(), ok: true, added: res.added });
     return {
       ok: true, added: res.added,

@@ -183,7 +183,7 @@ export interface Valuation {
   adjustments: { id: string; categoryId: string; amount: number; note?: string }[];
   note?: string;
   /** Beregnet ud fra beholdning × kurs (se prices.ts) – erstattes, næste gang depotværdien opdateres. */
-  auto?: 'prices';
+  auto?: 'prices' | 'suloan';
 }
 
 /** Hentede kurser for ét papir (aktie, ETF, investeringsforening). */

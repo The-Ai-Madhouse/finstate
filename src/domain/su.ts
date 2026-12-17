@@ -20,6 +20,8 @@ export interface SuSettings {
   children: number;
   /** År → 12 måneder. */
   years: Record<string, SuMonth[]>;
+  /** SU-lån som gæld på balancen (med beregnet rente). */
+  loan?: import('./suLoan').SuLoanSettings;
   /** Dine egne satser for et år, Finstate ikke kender (år → satser). */
   rates?: Record<string, SuRates>;
   /** Hovedkategori → hvordan den tæller. Mangler en kategori, gættes ud fra navnet (se guessKind). */
@@ -116,8 +118,11 @@ export function suPaymentMonths(d: AppData, year: number): { months: boolean[]; 
   for (const t of d.txs) {
     if (t.amount <= 0 || t.date.slice(0, 4) !== String(year)) continue;
     if (!/\bSU\b|statens uddannelsesst|uddannelses- og forskningsstyrelsen|su-styrelsen/i.test(t.text)) continue;
+    // Lånedelen af en betaling med både SU og lån er ikke SU.
+    const loanPart = (t.splits ?? []).filter((x) => x.type === 'internal').reduce((a, x) => a + x.amount, 0);
+    if (t.manual?.type === 'internal' || t.amount - loanPart <= 0) continue;
     months[Number(t.date.slice(5, 7)) - 1] = true;
-    amounts.push(t.amount);
+    amounts.push(t.amount - loanPart);
   }
   const perMonth = amounts.length ? Math.round(amounts.reduce((a, b) => a + b, 0) / months.filter(Boolean).length) : 0;
   return { months, perMonth, total: amounts.reduce((a, b) => a + b, 0) };

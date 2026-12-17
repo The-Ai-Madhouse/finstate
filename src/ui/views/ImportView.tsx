@@ -1,3 +1,4 @@
+import { withSuAuto } from '../../domain/suAuto';
 import { useState } from 'react';
 import { accountHint, buildTxs, decodeBytes, guessMapping, isBrokerSheet, isCompleteMapping, parseCsv, type ParsedSheet } from '../../domain/csv';
 import { suggestCategory, withAccountInPeriods } from '../../domain/accountTypes';
@@ -267,7 +268,8 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
           next = withTradesAsTransfers(next, tid, loose.map((x) => x.tx.id)).data;
         }
       }
-      return next;
+      // SU + SU-lån i samme betaling: del nye betalinger op og regn lånets renter igen.
+      return withSuAuto(next, new Date().toISOString().slice(0, 10)).data;
     });
     // Find papirerne (ISIN), hent kurser og estimér depotværdien – i baggrunden, via Finstate på din computer.
     if (holdId) void syncDepots([holdId]).catch(() => {});

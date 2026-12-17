@@ -10,6 +10,7 @@ import { useEngine, usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { InfoBox } from '../components/common';
 import { SuRatesCard } from '../components/Rates';
+import { SuLoanCard } from '../components/SuLoanCard';
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const MONTH_LABEL: Record<SuMonth, string> = { su: 'SU', fravalgt: 'Fravalgt', ingen: 'Ingen SU' };
@@ -146,6 +147,7 @@ export function SuView() {
         )}
       </div>
 
+      <SuLoanCard year={year} />
       <SuSettingsCard su={su} year={year} setSu={setSu} />
       <SuRatesCard su={su} year={year} setSu={setSu} />
 
