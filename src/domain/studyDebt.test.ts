@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { demoData } from './demo';
 import { buildEngine } from './engine';
-import { applyStudyDebt, entryKind, parseStudyDebt, summarizeStudyDebt } from './studyDebt';
+import { applyStudyDebt, checkStudyDebt, entryKind, parseStudyDebt, removeStatement, summarizeStudyDebt } from './studyDebt';
 import { defaultTaxSettings, kapitalIn } from './tax';
 
 // Linjer som i borger.dk's kontoudtog (gemt som PDF i browseren).
@@ -17,6 +17,7 @@ const LINES = [
   '15.02.26  Rentetilskrivning  141,20  43.900,53',
   '01.03.26  Udbetaling SU-lån  3.626,00  47.526,53',
   '15.03.26  Rentetilskrivning  150,10  47.676,63',
+  '47.676,63  0,00  47.676,63',
   '1 af 2  17/12/2026, 15.04',
   'Kr.  Kr.',
   'Tilskrevne renter i alt  458,00  Betalte renter i alt  0,00',
@@ -27,6 +28,7 @@ const LINES = [
   'Slutlån 01',
   '01.01.26  Videreført  10.000,00  10.000,00',
   '15.01.26  Rentetilskrivning  33,33  10.033,33',
+  '10.033,33  0,00  10.033,33',
 ];
 
 describe('kontoudtog for studiegæld', () => {
@@ -64,5 +66,31 @@ describe('kontoudtog for studiegæld', () => {
     // Renteudgiften i 2026 er præcis kontoudtogets rentetilskrivninger (begge lån).
     const kap = kapitalIn(r.data, buildEngine(r.data).ledger, defaultTaxSettings(), 2026);
     expect(-(kap.items.find((x) => x.accountId === 'acc-su')!.amount)).toBe(133_33 + 141_20 + 150_10 + 33_33);
+  });
+});
+
+describe('kontrol og fjern', () => {
+  it('går op linje for linje og mod sumlinjen – og opdager fejl', () => {
+    const s = parseStudyDebt(LINES);
+    expect(s.loans[0].totals).toEqual({ up: 47_676_63, down: 0, balance: 47_676_63 });
+    expect(checkStudyDebt(s).every((c) => c.ok)).toBe(true);
+    // En manglende linje (fx en side, der ikke kom med) opdages.
+    const bad = parseStudyDebt(LINES.filter((l) => !l.startsWith('01.03.26')));
+    const c = checkStudyDebt(bad)[0];
+    expect(c.ok).toBe(false);
+    expect(c.issues.join(' ')).toMatch(/15\.03\.26 Rentetilskrivning|Opskrivninger i alt/);
+  });
+
+  it('fjern sætter betalingerne tilbage og fjerner restgælderne', () => {
+    const d = demoData();
+    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [], defaultCategoryId: 'ex-renter-su' });
+    d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' }, { id: 'in-su', name: 'SU', kind: 'income' });
+    d.txs.push({ ...d.txs[0], id: 'b1', date: '2026-01-30', text: 'SU+LÅN', amount: 9_100_00, manual: { type: 'income', categoryId: 'in-su' }, splits: undefined });
+    const r = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), 'in-su', 'k.pdf');
+    expect(r.record.valuationIds.length).toBe(r.anchors);
+    expect(r.record.checks.every((x) => x.ok)).toBe(true);
+    const back = removeStatement(r.data, 'acc-su', r.record);
+    expect(back.valuations.filter((v) => v.accountId === 'acc-su')).toEqual([]);
+    expect(back.txs.find((t) => t.id === 'b1')).toMatchObject({ manual: { type: 'income', categoryId: 'in-su' }, splits: undefined });
   });
 });

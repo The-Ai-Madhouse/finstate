@@ -13,7 +13,12 @@ import type { AppData, Tx } from './types';
 
 export type DebtEntryKind = 'opening' | 'interest' | 'payout' | 'payment' | 'other';
 export interface DebtEntry { date: string; text: string; kind: DebtEntryKind; amount: number; balance?: number }
-export interface DebtLoan { name: string; entries: DebtEntry[] }
+export interface DebtLoan {
+  name: string;
+  entries: DebtEntry[];
+  /** Sumlinjen nederst i lånets tabel: Opskrivning i alt, Nedskrivning i alt og restgælden. */
+  totals?: { up: number; down?: number; balance?: number };
+}
 /** Opsummeringen nederst i kontoudtoget (øre). */
 export interface DebtTotals {
   interest?: number; interestDeductible?: number;
@@ -49,7 +54,16 @@ export function parseStudyDebt(lines: string[]): StudyDebtStatement {
     if (y && !out.year) out.year = Number(y[1]);
     if (LOAN_HEAD.test(line)) { cur = out.loans.find((l) => l.name === line) ?? (out.loans.push({ name: line, entries: [] }), out.loans[out.loans.length - 1]); continue; }
     const m = line.match(ROW);
-    if (!m) continue;
+    if (!m) {
+      // Sumlinjen under tabellen: kun beløb (Opskrivning · Nedskrivning · Restgæld).
+      const only = line.replace(/kr\.?/gi, '').trim();
+      if (cur?.entries.length && /^[-\d.,\s]+$/.test(only)) {
+        const v = [...only.matchAll(AMOUNT)].map((a) => Math.abs(toOre(a[0])));
+        if (v.length >= 3) cur.totals = { up: v[0], down: v[1], balance: v[2] };
+        else if (v.length === 2) cur.totals = { up: v[0], balance: v[1] };
+      }
+      continue;
+    }
     const amounts = [...m[4].matchAll(AMOUNT)].map((a) => toOre(a[0]));
     if (!amounts.length) continue;
     const text = m[4].replace(AMOUNT, '').replace(/\s+/g, ' ').trim();
@@ -134,7 +148,7 @@ export function matchPayouts(d: AppData, payouts: { date: string; amount: number
   });
 }
 
-export interface StudyDebtApply { data: AppData; anchors: number; split: number; unmatched: { date: string; amount: number }[] }
+export interface StudyDebtApply { data: AppData; anchors: number; split: number; unmatched: { date: string; amount: number }[]; record: StatementRecord }
 
 /**
  * Brug kontoudtoget: restgælden på ankerdatoerne bliver dine egne værdier på lånet (facit), og hver bank-betaling med
@@ -144,10 +158,8 @@ export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatem
   const sum = summarizeStudyDebt(s);
   const dates = new Set(sum.anchors.map((a) => a.date));
   const note = `Kontoudtog studiegæld (${fileName})`;
-  const valuations = [
-    ...d.valuations.filter((v) => !(v.accountId === accountId && (dates.has(v.date) || v.auto))),
-    ...sum.anchors.map((a) => ({ id: uid('val'), accountId, date: a.date, value: a.value, adjustments: [], note })),
-  ];
+  const added = sum.anchors.map((a) => ({ id: uid('val'), accountId, date: a.date, value: a.value, adjustments: [], note }));
+  const valuations = [...d.valuations.filter((v) => !(v.accountId === accountId && (dates.has(v.date) || v.auto))), ...added];
   const matched = matchPayouts(d, sum.payouts);
   const splitBy = new Map(matched.filter((m) => m.tx).map((m) => [m.tx!.id, m.amount]));
   const txs = d.txs.map((t) => {
@@ -156,5 +168,82 @@ export function applyStudyDebt(d: AppData, accountId: string, s: StudyDebtStatem
     if (Math.abs(t.amount - loan) <= 100) return { ...t, splits: undefined, manual: { type: 'internal' as const, targetAccountId: accountId } };
     return { ...t, manual: undefined, splits: [{ type: 'income' as const, categoryId: suCategoryId, amount: t.amount - loan, note: 'SU' }, { type: 'internal' as const, targetAccountId: accountId, amount: loan, note: 'SU-lån (kontoudtog)' }] };
   });
-  return { data: { ...d, valuations, txs }, anchors: sum.anchors.length, split: splitBy.size, unmatched: matched.filter((m) => !m.tx).map(({ date, amount }) => ({ date, amount })) };
+  const unmatched = matched.filter((m) => !m.tx).map(({ date, amount }) => ({ date, amount }));
+  const all = s.loans.flatMap((l) => l.entries).map((e) => e.date).sort();
+  const record: StatementRecord = {
+    id: uid('stmt'), year: s.year ?? Number(all[0]?.slice(0, 4)), at: new Date().toISOString(), file: fileName, from: all[0], to: all[all.length - 1],
+    loans: s.loans.map((l) => l.name), interest: sum.interest, interestDeductible: s.totals?.interestDeductible, payouts: sum.payouts.reduce((a, p) => a + p.amount, 0),
+    split: splitBy.size, unmatched: unmatched.length, lastBalance: sum.last ? -sum.last.value : undefined, checks: checkStudyDebt(s), totals: s.totals,
+    valuationIds: added.map((v) => v.id),
+    txBefore: d.txs.filter((t) => splitBy.has(t.id)).map((t) => ({ txId: t.id, manual: t.manual, splits: t.splits })),
+  };
+  return { data: { ...d, valuations, txs }, anchors: sum.anchors.length, split: splitBy.size, unmatched, record };
+}
+
+export interface DebtCheck { loan: string; ok: boolean; issues: string[] }
+
+const fmt = (v: number) => (v / 100).toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/**
+ * Går udregningerne op? Linje for linje (forrige restgæld + opskrivning − nedskrivning = restgæld) og mod sumlinjen
+ * nederst (summen af opskrivninger og nedskrivninger og den sidste restgæld).
+ */
+export function checkStudyDebt(s: StudyDebtStatement): DebtCheck[] {
+  return s.loans.map((l) => {
+    const issues: string[] = [];
+    let bal: number | undefined;
+    for (const e of l.entries) {
+      if (e.kind === 'opening') { bal = e.balance ?? e.amount; continue; }
+      const next = bal === undefined ? undefined : bal + (e.kind === 'payment' ? -e.amount : e.amount);
+      if (next !== undefined && e.balance !== undefined && Math.abs(next - e.balance) > 1) issues.push(`${e.date.split('-').reverse().join('.')} ${e.text}: ${fmt(bal!)} ${e.kind === 'payment' ? '−' : '+'} ${fmt(e.amount)} giver ${fmt(next)}, men restgælden er ${fmt(e.balance)}`);
+      bal = e.balance ?? next;
+    }
+    const t = l.totals;
+    if (t) {
+      const up = l.entries.filter((e) => e.kind !== 'payment').reduce((a, e) => a + e.amount, 0);
+      const down = l.entries.filter((e) => e.kind === 'payment').reduce((a, e) => a + e.amount, 0);
+      if (Math.abs(up - t.up) > 1) issues.push(`Opskrivninger i alt: Finstate fandt ${fmt(up)}, sumlinjen siger ${fmt(t.up)} – mangler der en side?`);
+      if (t.down !== undefined && Math.abs(down - t.down) > 1) issues.push(`Nedskrivninger i alt: Finstate fandt ${fmt(down)}, sumlinjen siger ${fmt(t.down)}`);
+      if (t.balance !== undefined && bal !== undefined && Math.abs(bal - t.balance) > 1) issues.push(`Restgæld: sidste linje giver ${fmt(bal)}, sumlinjen siger ${fmt(t.balance)}`);
+    } else issues.push('Sumlinjen nederst i tabellen blev ikke fundet – kun linjerne er tjekket.');
+    return { loan: l.name, ok: !issues.some((x) => !x.startsWith('Sumlinjen')), issues };
+  });
+}
+
+/** Det, en import gjorde – så den kan vises og fjernes igen. */
+export interface StatementRecord {
+  id: string;
+  year: number;
+  at: string;
+  file: string;
+  from?: string;
+  to?: string;
+  loans: string[];
+  interest: number;
+  interestDeductible?: number;
+  payouts: number;
+  split: number;
+  unmatched: number;
+  lastBalance?: number;
+  checks: DebtCheck[];
+  totals?: DebtTotals;
+  valuationIds: string[];
+  /** Betalingernes kategorisering før importen. */
+  txBefore: { txId: string; manual?: import('./types').Classification; splits?: import('./types').Split[] }[];
+}
+
+/** Fjern en import: dens facit-værdier fjernes, og betalinger, den delte op (og som ikke er rettet siden), sættes tilbage. */
+export function removeStatement(d: AppData, accountId: string, rec: Pick<StatementRecord, 'valuationIds' | 'txBefore'>): AppData {
+  const vids = new Set(rec.valuationIds);
+  const before = new Map(rec.txBefore.map((x) => [x.txId, x]));
+  return {
+    ...d,
+    valuations: d.valuations.filter((v) => !vids.has(v.id)),
+    txs: d.txs.map((t) => {
+      const b = before.get(t.id);
+      if (!b) return t;
+      const ours = (t.splits ?? []).some((x) => x.type === 'internal' && x.targetAccountId === accountId && /kontoudtog/.test(x.note ?? '')) || (t.manual?.type === 'internal' && t.manual.targetAccountId === accountId && !t.splits);
+      return ours ? { ...t, manual: b.manual, splits: b.splits } : t;
+    }),
+  };
 }

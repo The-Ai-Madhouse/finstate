@@ -2,7 +2,7 @@
  * SU-lån på SU-siden: gælden som post på balancen, den tilskrevne rente (regnet af Finstate) og automatisk opdeling af
  * SU-betalinger, der indeholder både SU og lån. Ingen login – alt kommer fra dine bankdata og det, du skriver.
  */
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { addAccountType } from '../../domain/accountTypes';
 import { dateDa, kr } from '../../domain/format';
 import { ensureInterestCategory, withSuAuto } from '../../domain/suAuto';
@@ -13,7 +13,7 @@ import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { InfoBox } from './common';
 import { defaultTaxSettings, kapitalIn } from '../../domain/tax';
-import { applyStudyDebt, matchPayouts, parseStudyDebt, summarizeStudyDebt, type StudyDebtStatement } from '../../domain/studyDebt';
+import { applyStudyDebt, checkStudyDebt, matchPayouts, parseStudyDebt, removeStatement, summarizeStudyDebt, type StatementRecord, type StudyDebtStatement } from '../../domain/studyDebt';
 import { ensureSuCategory } from '../../domain/suAuto';
 import { pdfLines } from '../payslipPdf';
 
@@ -136,13 +136,13 @@ export function SuLoanCard({ year }: { year: number }) {
           update((x) => withSuAuto({ ...x, valuations: [...x.valuations.filter((v) => !(v.accountId === loan.accountId && v.date === anchor.date)), { id: uid('val'), accountId: loan.accountId, date: anchor.date, value, adjustments: [], note: 'Årsopgørelse for studiegæld' }] }, today()).data);
           setAnchor({ ...anchor, value: '' });
         }}>Gem</button>
-        {anchors.map((a) => <span key={a.id} className="chip">{dateDa(a.date)}: {kr(Math.abs(a.value))}</span>)}
+        {anchors.filter((a) => !/^Kontoudtog/.test(a.note ?? '')).map((a) => <span key={a.id} className="chip">{dateDa(a.date)}: {kr(Math.abs(a.value))}</span>)}
       </div>
 
       <h3 className="md-h" style={{ marginTop: 16 }}>Kontoudtog fra studiegæld</h3>
       <p className="small muted" style={{ marginTop: 2 }}>Det præcise: hent kontoudtoget på borger.dk (Din studiegæld → Kontoudtog) og gem det som PDF. Finstate læser det her på din computer og bruger restgælden ved hver rentetilskrivning og de præcise lånebeløb.</p>
       <StatementImport />
-      {loan.statements?.length ? <p className="small muted" style={{ margin: '6px 0 0' }}>Importeret: {loan.statements.map((x) => `${x.year} (${dateDa(x.at.slice(0, 10))})`).join(', ')}</p> : null}
+      {loan.statements?.length ? <StatementList loan={loan} /> : null}
 
       <InfoBox label="Læs mere om SU-lånet">
         Finstate kan ikke hente data fra minSU eller Udbetaling Danmark (der er ingen adgang uden dit MitID), så lånet bygges op af dine bankdata: hver SU-betaling deles i SU (indtægt) og lån (gæld) ud fra det faste beløb, du låner pr. måned –
@@ -178,8 +178,11 @@ function StatementImport() {
       const c = ensureSuCategory(d);
       d = c.data;
       const loan = d.su!.loan!;
+      // Samme år importeret før: fjern den gamle import først (så erstattes den).
+      const old = (loan.statements ?? []).filter((x) => x.year === st.parsed!.year && x.valuationIds);
+      for (const o of old) d = removeStatement(d, loan.accountId, o);
       res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name);
-      const stmts = [...(loan.statements ?? []).filter((s) => s.year !== st.parsed!.year), { year: st.parsed!.year ?? 0, at: new Date().toISOString(), file: st.name, totals: st.parsed!.totals }];
+      const stmts = [...(loan.statements ?? []).filter((x) => x.year !== st.parsed!.year), res.record].sort((a, b) => a.year - b.year);
       // Lånebeløbet pr. måned (til betalinger efter kontoudtoget): det seneste fra udtoget.
       const lastPayout = summarizeStudyDebt(st.parsed!).payouts.slice(-1)[0];
       const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts, monthlyLoan: lastPayout?.amount ?? loan.monthlyLoan } } };
@@ -200,6 +203,7 @@ function StatementImport() {
             <div className="viz-tile"><div className="small ink2">Udbetalt lån</div><div className="viz-tile-v">{kr(sum.payouts.reduce((a, p) => a + p.amount, 0))}</div><div className="small muted">{matched.filter((m) => m.tx).length} af {matched.length} fundet i banken</div></div>
             <div className="viz-tile"><div className="small ink2">Restgæld</div><div className="viz-tile-v neg">{kr(Math.abs(sum.last?.value ?? 0))}</div><div className="small muted">{sum.last ? `pr. ${dateDa(sum.last.date)}` : ''}</div></div>
           </div>
+          <CheckList checks={checkStudyDebt(st.parsed)} />
           {st.parsed.totals?.interest !== undefined && Math.abs(st.parsed.totals.interest - sum.interest) > 100 && (
             <div className="banner warn small" style={{ marginTop: 8 }}>Opsummeringen siger {kr(st.parsed.totals.interest)} i renter, men Finstate fandt {kr(sum.interest)} i posteringerne – mangler der en side af PDF'en?</div>
           )}
@@ -215,6 +219,56 @@ function StatementImport() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Går udregningerne op? En linje pr. lån – med detaljer, hvis noget ikke stemmer. */
+function CheckList({ checks }: { checks: StatementRecord['checks'] }) {
+  return (
+    <div className="stmt-checks">
+      {checks.map((c) => (
+        <div key={c.loan} className={`small ${c.ok ? 'pos' : 'neg'}`}>
+          {c.ok ? '✓' : '⚠'} {c.loan}: {c.ok ? (c.issues.length ? 'linjerne går op (sumlinjen ikke fundet)' : 'går op – linje for linje og mod sumlinjen') : 'går ikke op'}
+          {!c.ok && <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>{c.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Oversigt over importerede kontoudtog: hvad de indeholdt, hvad Finstate gjorde – og fjern. */
+function StatementList({ loan }: { loan: SuLoanSettings }) {
+  const update = useStore((s) => s.update);
+  const [open, setOpen] = useState<string>();
+  const remove = (r: StatementRecord) => {
+    if (!confirm(`Fjern kontoudtoget ${r.file} (${r.year})? Restgælderne fra det fjernes, og SU-betalinger, det delte op, sættes tilbage, som de var.`)) return;
+    update((x) => {
+      const l = x.su!.loan!;
+      const d = r.valuationIds ? removeStatement(x, l.accountId, r) : x;
+      return withSuAuto({ ...d, su: { ...d.su!, loan: { ...l, statements: (l.statements ?? []).filter((s) => s !== r && s.id !== r.id) } } }, today()).data;
+    });
+  };
+  return (
+    <div className="table-wrap" style={{ marginTop: 10 }}>
+      <table className="small stmt-table">
+        <thead><tr><th>Kontoudtog</th><th>Periode</th><th className="num">Renter</th><th>Det gjorde Finstate</th><th>Går op?</th><th /></tr></thead>
+        <tbody>
+          {(loan.statements ?? []).map((r) => (
+            <Fragment key={r.id ?? `${r.year}-${r.at}`}>
+              <tr>
+                <td><b>{r.year}</b><div className="muted">{r.file} · {dateDa(r.at.slice(0, 10))}</div></td>
+                <td>{r.from && r.to ? `${dateDa(r.from)} – ${dateDa(r.to)}` : '–'}{r.loans?.length ? <div className="muted">{r.loans.join(', ')}</div> : null}</td>
+                <td className="num">{r.interest !== undefined ? kr(r.interest) : '–'}{r.interestDeductible !== undefined && <div className="muted">fradrag {kr(r.interestDeductible)}</div>}</td>
+                <td>{r.valuationIds ? <>{r.valuationIds.length} restgælder som facit · {r.split} SU-betalinger delt op{r.unmatched ? <span className="neg"> · {r.unmatched} udbetalinger ikke i banken</span> : ''}</> : <span className="muted">ældre import</span>}</td>
+                <td>{r.checks ? (r.checks.every((c) => c.ok) ? <span className="pos">✓ Ja</span> : <button className="linkish neg" onClick={() => setOpen(open === r.id ? undefined : r.id)}>⚠ Nej – se hvorfor</button>) : '–'}</td>
+                <td className="num"><button className="btn sm ghost" onClick={() => remove(r)}>Fjern</button></td>
+              </tr>
+              {open === r.id && r.checks && <tr><td colSpan={6}><CheckList checks={r.checks} /></td></tr>}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
