@@ -20,6 +20,8 @@ export interface SuLoanSettings {
   afterRate?: number;
   /** Dit faste lån pr. måned (øre) – så kan SU-betalinger med lån deles op automatisk. */
   monthlyLoan?: number;
+  /** Importerede kontoudtog for studiegæld. */
+  statements?: { year: number; at: string; file: string }[];
   /** Alle SU-betalinger indeholder lån (så kan beløbene ikke skelnes – brug lånet direkte). */
   alwaysBoth?: boolean;
 }
@@ -109,6 +111,12 @@ export function loanPoints(d: AppData, ledger: Ledger, s: SuLoanSettings, today:
     out.push({ date: end, value: Math.round(bal), interest });
     ym = addMonthYm(ym, 1);
   }
+  // Mellem dine egne værdier (fx restgælden ved hver rentetilskrivning fra kontoudtoget) er de facit – ingen skøn dér.
+  if (anchors.length > 1) {
+    const first = anchors.reduce((m, x) => (x.date < m ? x.date : m), anchors[0].date);
+    const last = anchors.reduce((m, x) => (x.date > m ? x.date : m), anchors[0].date);
+    return out.filter((p) => p.date <= first || p.date >= last);
+  }
   return out;
 }
 
@@ -186,6 +194,9 @@ export function suPayPlan(d: AppData, s: SuLoanSettings): SuPayPlan[] {
     const kind: SuPayKind = loan ? suPayKind(t.amount, all, loan, s.alwaysBoth) : 'su';
     const loanPart = kind === 'loan' ? t.amount : kind === 'both' ? loan : 0;
     const isLoanSplit = (t.splits ?? []).some((x) => x.type === 'internal' && x.targetAccountId === s.accountId);
+    // Delt op efter kontoudtoget: præcist – det er facit.
+    const stmt = (t.splits ?? []).find((x) => x.type === 'internal' && x.targetAccountId === s.accountId && /kontoudtog/.test(x.note ?? ''));
+    if (stmt) return { tx: t, kind: 'both' as SuPayKind, loanPart: stmt.amount, done: true, own: false };
     const done = kind === 'loan' ? t.manual?.type === 'internal' && t.manual.targetAccountId === s.accountId
       : kind === 'both' ? isLoanSplit && (t.splits ?? []).find((x) => x.type === 'internal')!.amount === loanPart
       : !isLoanSplit && !(t.manual?.type === 'internal' && t.manual.targetAccountId === s.accountId);

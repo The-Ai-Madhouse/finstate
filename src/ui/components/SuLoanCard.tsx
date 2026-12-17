@@ -6,12 +6,16 @@ import { useMemo, useState } from 'react';
 import { addAccountType } from '../../domain/accountTypes';
 import { dateDa, kr } from '../../domain/format';
 import { ensureInterestCategory, withSuAuto } from '../../domain/suAuto';
-import { AFTER_RATE_DEFAULT, guessMonthlyLoan, interestInYear, loanPoints, loanStale, rateOn, STUDY_RATE, suPayPlan, switchDateOf, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
+import { AFTER_RATE_DEFAULT, guessMonthlyLoan, loanPoints, loanStale, rateOn, STUDY_RATE, suPayPlan, switchDateOf, type SuLoanSettings, type SuPayKind } from '../../domain/suLoan';
 import type { AppData } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { InfoBox } from './common';
+import { defaultTaxSettings, kapitalIn } from '../../domain/tax';
+import { applyStudyDebt, matchPayouts, parseStudyDebt, summarizeStudyDebt, type StudyDebtStatement } from '../../domain/studyDebt';
+import { ensureSuCategory } from '../../domain/suAuto';
+import { pdfLines } from '../payslipPdf';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const KIND_LABEL: Record<SuPayKind, string> = { su: 'Kun SU', both: 'SU + lån', loan: 'Kun lån' };
@@ -48,7 +52,10 @@ export function SuLoanCard({ year }: { year: number }) {
         <h2>SU-lån</h2>
         <p className="small ink2" style={{ marginTop: 0 }}>Har du SU-lån, kan Finstate holde styr på gælden: udbetalinger af lån (også når de kommer i samme betaling som SU) bliver til gæld på din balance,
           og renten (4 % om året, mens du læser) regnes ud og lægges til hver måned. Renten tæller som renteudgift under Skat.{guess ? ` I dine SU-betalinger ser det ud til, at du låner ca. ${kr(guess)} om måneden.` : ''}</p>
-        <button className="btn primary" onClick={() => update((x) => withSuAuto(withLoanAccount(x), today()).data)}>Opret SU-lån på balancen</button>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn primary" onClick={() => update((x) => withSuAuto(withLoanAccount(x), today()).data)}>Opret SU-lån på balancen</button>
+          <StatementImport />
+        </div>
       </div>
     );
   }
@@ -70,7 +77,7 @@ export function SuLoanCard({ year }: { year: number }) {
       <div className="card-head"><h2>SU-lån</h2><span className="chip">≈ beregnet af Finstate</span></div>
       <div className="viz-tiles">
         <div className="viz-tile"><div className="small ink2">Gæld {now ? `pr. ${dateDa(now.date)}` : ''}</div><div className="viz-tile-v neg">{kr(Math.abs(now?.value ?? 0))}</div><div className="small muted">{anchors.length ? `regnet videre fra din værdi pr. ${dateDa(anchors[anchors.length - 1].date)}` : 'ud fra udbetalinger og renter'}</div></div>
-        <div className="viz-tile"><div className="small ink2">Renter i {year}</div><div className="viz-tile-v">{kr(interestInYear(points, year))}</div><div className="small muted">{rateOn(loan, today()).toLocaleString('da-DK')} % om året nu · tæller som renteudgift</div></div>
+        <div className="viz-tile"><div className="small ink2">Renter i {year}</div><div className="viz-tile-v">{kr(-(kapitalIn(d, e.ledger, d.tax ?? defaultTaxSettings(), year).items.find((x) => x.accountId === loan.accountId)?.amount ?? 0))}</div><div className="small muted">{rateOn(loan, today()).toLocaleString('da-DK')} % om året nu · tæller som renteudgift</div></div>
         <div className="viz-tile"><div className="small ink2">Lånt i {year}</div><div className="viz-tile-v">{kr(loanYear)}</div><div className="small muted">{yearPays.filter((p) => p.loanPart).length} udbetalinger med lån</div></div>
       </div>
 
@@ -132,12 +139,79 @@ export function SuLoanCard({ year }: { year: number }) {
         {anchors.map((a) => <span key={a.id} className="chip">{dateDa(a.date)}: {kr(Math.abs(a.value))}</span>)}
       </div>
 
+      <h3 className="md-h" style={{ marginTop: 16 }}>Kontoudtog fra studiegæld</h3>
+      <p className="small muted" style={{ marginTop: 2 }}>Det præcise: hent kontoudtoget på borger.dk (Din studiegæld → Kontoudtog) og gem det som PDF. Finstate læser det her på din computer og bruger restgælden ved hver rentetilskrivning og de præcise lånebeløb.</p>
+      <StatementImport />
+      {loan.statements?.length ? <p className="small muted" style={{ margin: '6px 0 0' }}>Importeret: {loan.statements.map((x) => `${x.year} (${dateDa(x.at.slice(0, 10))})`).join(', ')}</p> : null}
+
       <InfoBox label="Læs mere om SU-lånet">
         Finstate kan ikke hente data fra minSU eller Udbetaling Danmark (der er ingen adgang uden dit MitID), så lånet bygges op af dine bankdata: hver SU-betaling deles i SU (indtægt) og lån (gæld) ud fra det faste beløb, du låner pr. måned –
         betalinger, der ligner "SU + lån", får lånedelen trukket fra; betalinger på lånebeløbet alene er kun lån. Afdrag til Udbetaling Danmark trækkes fra gælden.
         Renten regnes dag for dag og tilskrives hver måned: {STUDY_RATE} % om året under uddannelsen, og efter uddannelsen diskontoen + højst 1 % (i dag {AFTER_RATE_DEFAULT.toLocaleString('da-DK')} %) – fra 1. januar året efter, du er færdig.
         Renten er en renteudgift (negativ kapitalindkomst) og giver fradrag under Skat. Udbetaling Danmarks årsopgørelse er facit – skriv restgælden her, så retter Finstate sig efter den.
       </InfoBox>
+    </div>
+  );
+}
+
+/** Vælg kontoudtoget (PDF) → forhåndsvisning → brug det. Opretter SU-lånet, hvis det ikke findes. */
+function StatementImport() {
+  const update = useStore((s) => s.update);
+  const data = useStore((s) => s.data);
+  const [st, setSt] = useState<{ name: string; parsed?: StudyDebtStatement; error?: string; busy?: boolean; done?: string }>();
+  const pick = async (f?: File) => {
+    if (!f) return;
+    setSt({ name: f.name, busy: true });
+    try {
+      const parsed = parseStudyDebt(await pdfLines(f, 20));
+      if (!parsed.loans.length) setSt({ name: f.name, error: 'Kunne ikke finde posteringer – er det kontoudtoget for studiegæld (PDF)?' });
+      else setSt({ name: f.name, parsed });
+    } catch (e) { setSt({ name: f.name, error: `PDF'en kunne ikke læses: ${(e as Error).message}` }); }
+  };
+  const sum = st?.parsed ? summarizeStudyDebt(st.parsed) : undefined;
+  const matched = sum ? matchPayouts(data, sum.payouts) : [];
+  const apply = () => {
+    if (!st?.parsed) return;
+    let res: ReturnType<typeof applyStudyDebt> | undefined;
+    update((x) => {
+      let d = x.su?.loan && x.accounts.some((a) => a.id === x.su!.loan!.accountId) ? x : withLoanAccount(x);
+      const c = ensureSuCategory(d);
+      d = c.data;
+      const loan = d.su!.loan!;
+      res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name);
+      const stmts = [...(loan.statements ?? []).filter((s) => s.year !== st.parsed!.year), { year: st.parsed!.year ?? 0, at: new Date().toISOString(), file: st.name }];
+      // Lånebeløbet pr. måned (til betalinger efter kontoudtoget): det seneste fra udtoget.
+      const lastPayout = summarizeStudyDebt(st.parsed!).payouts.slice(-1)[0];
+      const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts, monthlyLoan: lastPayout?.amount ?? loan.monthlyLoan } } };
+      return withSuAuto(next, today()).data;
+    });
+    if (res) setSt({ name: st.name, done: `Kontoudtoget er brugt: ${res.anchors} restgælder som facit, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – importér banken for perioden, så stemmer renten.` : ''}` });
+  };
+  return (
+    <div className="stmt-import">
+      <label className="btn sm">{st?.busy ? 'Læser …' : '📄 Vælg kontoudtog (PDF)'}<input type="file" accept="application/pdf,.pdf" hidden onChange={(ev) => void pick(ev.target.files?.[0])} /></label>
+      {st?.error && <div className="banner error small" style={{ marginTop: 8 }}>{st.error}</div>}
+      {st?.done && <div className="banner ok small" style={{ marginTop: 8 }}>{st.done}</div>}
+      {sum && st?.parsed && !st.done && (
+        <div className="stmt-preview">
+          <div className="small"><b>{st.name}</b> · kontoudtog {st.parsed.year} · {st.parsed.loans.map((l) => `${l.name} (${l.entries.length} posteringer)`).join(', ')}</div>
+          <div className="viz-tiles" style={{ marginTop: 8 }}>
+            <div className="viz-tile"><div className="small ink2">Renter tilskrevet</div><div className="viz-tile-v">{kr(sum.interest)}</div><div className="small muted">{st.parsed.loans.flatMap((l) => l.entries).filter((e) => e.kind === 'interest').length} rentetilskrivninger</div></div>
+            <div className="viz-tile"><div className="small ink2">Udbetalt lån</div><div className="viz-tile-v">{kr(sum.payouts.reduce((a, p) => a + p.amount, 0))}</div><div className="small muted">{matched.filter((m) => m.tx).length} af {matched.length} fundet i banken</div></div>
+            <div className="viz-tile"><div className="small ink2">Restgæld</div><div className="viz-tile-v neg">{kr(Math.abs(sum.last?.value ?? 0))}</div><div className="small muted">{sum.last ? `pr. ${dateDa(sum.last.date)}` : ''}</div></div>
+          </div>
+          {matched.some((m) => !m.tx) && (
+            <div className="banner warn small" style={{ marginTop: 8 }}>
+              {matched.filter((m) => !m.tx).length} udbetalinger af lån ({matched.filter((m) => !m.tx).map((m) => dateDa(m.date)).join(', ')}) findes ikke i dine bankdata. Importér banken for perioden først –
+              ellers kan Finstate ikke se, at pengene kom ind på din konto, og forskellen tæller som renter på lånet.
+            </div>
+          )}
+          <div className="row" style={{ gap: 8, marginTop: 8 }}>
+            <button className="btn sm primary" onClick={apply}>Brug kontoudtoget</button>
+            <button className="btn sm ghost" onClick={() => setSt(undefined)}>Annullér</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

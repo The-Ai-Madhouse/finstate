@@ -5,13 +5,13 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { linesFromItems, parsePayslip, type Payslip, type TextItem } from '../domain/payslip';
 
-export async function pdfLines(file: File): Promise<string[]> {
+export async function pdfLines(file: File, maxPages = 4): Promise<string[]> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), verbosity: 0, disableFontFace: true });
   const doc = await task.promise;
   const lines: string[] = [];
-  for (let i = 1; i <= Math.min(doc.numPages, 4); i++) {
+  for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
     const tc = await (await doc.getPage(i)).getTextContent();
     lines.push(...linesFromItems(tc.items.filter((it): it is TextItem & typeof it => 'str' in it) as TextItem[]));
   }

@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { demoData } from './demo';
+import { buildEngine } from './engine';
+import { applyStudyDebt, entryKind, parseStudyDebt, summarizeStudyDebt } from './studyDebt';
+import { defaultTaxSettings, kapitalIn } from './tax';
+
+// Linjer som i borger.dk's kontoudtog (gemt som PDF i browseren).
+const LINES = [
+  'Kontoudtog - 2026 - Selvbetjening  https://selvbetjening.studielaan.dk/AccountEntries/EntryForLoan',
+  'borger.dk', 'Din studiegæld', 'Kontoudtog - 2026', 'CPR-nummer:',
+  'SU-lån 06',
+  'Dato  Postering  Opskrivning  Nedskrivning  Restgæld kr.',
+  '01.01.26  Videreført  40.000,00  40.000,00',
+  '15.01.26  Rentetilskrivning  133,33  40.133,33',
+  '01.02.26  Udbetaling SU-lån  1.813,00  41.946,33',
+  '01.02.26  Udbetaling SU-lån  1.813,00  43.759,33',
+  '15.02.26  Rentetilskrivning  141,20  43.900,53',
+  '01.03.26  Udbetaling SU-lån  3.626,00  47.526,53',
+  '15.03.26  Rentetilskrivning  150,10  47.676,63',
+  '1 af 2  17/12/2026, 15.04',
+  'Slutlån 01',
+  '01.01.26  Videreført  10.000,00  10.000,00',
+  '15.01.26  Rentetilskrivning  33,33  10.033,33',
+];
+
+describe('kontoudtog for studiegæld', () => {
+  it('læser lån, posteringer, beløb og restgæld', () => {
+    const s = parseStudyDebt(LINES);
+    expect(s.year).toBe(2026);
+    expect(s.loans.map((l) => l.name)).toEqual(['SU-lån 06', 'Slutlån 01']);
+    expect(s.loans[0].entries[0]).toEqual({ date: '2026-01-01', text: 'Videreført', kind: 'opening', amount: 40_000_00, balance: 40_000_00 });
+    expect(s.loans[0].entries.filter((e) => e.kind === 'payout')).toHaveLength(3);
+    expect(entryKind('Indbetaling')).toBe('payment');
+    const sum = summarizeStudyDebt(s);
+    expect(sum.interest).toBe(133_33 + 141_20 + 150_10 + 33_33);
+    expect(sum.payouts).toEqual([{ date: '2026-02-01', amount: 3_626_00 }, { date: '2026-03-01', amount: 3_626_00 }]);
+    // Samlet restgæld (begge lån) ved hver rentetilskrivning.
+    expect(sum.anchors.find((a) => a.date === '2026-01-15')!.value).toBe(-(40_133_33 + 10_033_33));
+    expect(sum.anchors.find((a) => a.date === '2026-03-15')!.value).toBe(-(47_676_63 + 10_033_33));
+  });
+
+  it('bruges som facit: præcis rente i regnskabet og præcis opdeling af SU + lån', () => {
+    const d = demoData();
+    d.accounts.push({ id: 'acc-su', name: 'SU-lån', kind: 'valuation', side: 'liability', aliases: [], defaultCategoryId: 'ex-renter-su' });
+    d.categories.push({ id: 'ex-renter-su', name: 'Renter på SU-lån', kind: 'expense' }, { id: 'in-su', name: 'SU', kind: 'income' });
+    d.periods = d.periods.map((p) => (p.accountIds ? { ...p, accountIds: [...p.accountIds, 'acc-su'] } : p));
+    const t0 = d.txs[0];
+    d.txs.push({ ...t0, id: 'b1', date: '2026-01-30', text: 'SU+LÅN UDDANNELSES- OG FORSKNINGSSTYRELSEN', amount: 9_100_00, manual: undefined, splits: undefined });
+    d.txs.push({ ...t0, id: 'b2', date: '2026-02-27', text: 'SU+LÅN UDDANNELSES- OG FORSKNINGSSTYRELSEN', amount: 9_100_00, manual: undefined, splits: undefined });
+    const r = applyStudyDebt(d, 'acc-su', parseStudyDebt(LINES), 'in-su', 'kontoudtog.pdf');
+    expect(r.split).toBe(2);
+    expect(r.unmatched).toEqual([]);
+    expect(r.data.txs.find((t) => t.id === 'b1')!.splits).toEqual([
+      { type: 'income', categoryId: 'in-su', amount: 5_474_00, note: 'SU' },
+      { type: 'internal', targetAccountId: 'acc-su', amount: 3_626_00, note: 'SU-lån (kontoudtog)' },
+    ]);
+    // Renteudgiften i 2026 er præcis kontoudtogets rentetilskrivninger (begge lån).
+    const kap = kapitalIn(r.data, buildEngine(r.data).ledger, defaultTaxSettings(), 2026);
+    expect(-(kap.items.find((x) => x.accountId === 'acc-su')!.amount)).toBe(133_33 + 141_20 + 150_10 + 33_33);
+  });
+});
