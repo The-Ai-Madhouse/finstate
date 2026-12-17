@@ -12,7 +12,7 @@
  *  · Skrives atomisk (midlertidig fil + omdøbning); forrige udgave gemmes som finstate.json.bak.
  *  · Kun Finstates egen side: Host/Origin skal være 127.0.0.1/localhost – eller et navn i $FINSTATE_ALLOWED_HOSTS
  */
-import { fetchKommuneskat, StatbankError } from './statbank';
+import { fetchKommuneskat, StatbankError } from './statbank.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';

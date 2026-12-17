@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePskat } from './statbank';
+import { parsePskat } from './statbank.ts';
 
 describe('Danmarks Statistik PSKAT', () => {
   it('fortolker kommune- og kirkeskat og springer regioner over', () => {
