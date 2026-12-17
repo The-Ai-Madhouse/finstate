@@ -1486,3 +1486,8 @@ li.bud-row { cursor: default; }
 .su-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; }
 .forskud-raw summary { cursor: pointer; color: var(--ink-2); }
 .forskud-raw-pre { max-height: 280px; overflow: auto; padding: 10px; border-radius: 12px; background: var(--surface-2); color: var(--ink); font-size: 11.5px; white-space: pre-wrap; }
+
+/* Skats årsopgørelse: facit-flisen i pastel (mint = penge tilbage, blush = restskat). */
+.viz-tile.aars-facit { background: var(--mint); color: var(--pastel-ink); }
+.viz-tile.aars-facit.rest { background: var(--blush); }
+.viz-tile.aars-facit .ink2, .viz-tile.aars-facit .muted { color: var(--pastel-ink); opacity: 0.75; }

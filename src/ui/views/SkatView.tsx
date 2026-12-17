@@ -9,6 +9,7 @@ import { viewAttachment } from '../components/AttachmentViewer';
 import { deleteFile, previewAttachment, saveFile } from '../../store/attachments';
 import { pdfLineVariants } from '../payslipPdf';
 import { forskudFigures, forskudFound, parseForskudBest, type ForskudDoc } from '../../domain/forskud';
+import { aarsFigures, aarsFound, parseAarsopgBest, type AarsDoc, type AarsFigures } from '../../domain/aarsopg';
 import { dateDa, kr } from '../../domain/format';
 import { befordring, broFradrag, deductionTotal, findDeductions, kmPerDay, privatePensionOf, type DedInfo, type DedKey } from '../../domain/fradrag';
 import { suPaymentMonths } from '../../domain/su';
@@ -130,6 +131,7 @@ function YearTab({ st, tax, yr, depots, deds, setYear, setTax, goFradrag }: { st
         <div className="viz-tile"><div className="small ink2">Kapitalindkomst</div><div className={`viz-tile-v ${st.kapital.net < 0 ? 'neg' : ''}`}>{kr(st.kapital.net)}</div><div className="small muted">renter ind {kr(st.kapital.income)} · ud {kr(st.kapital.expense)}</div></div>
       </div>
 
+      <AarsCard st={st} yr={yr} setYear={setYear} goFradrag={goFradrag} />
       {st.b.income > 0 && <HonorarCard st={st} />}
       <StepsCard st={st} />
 
@@ -166,6 +168,194 @@ function YearTab({ st, tax, yr, depots, deds, setYear, setTax, goFradrag }: { st
         Forenklet: én person, fuldt skattepligtig hele året, ingen ægtefælle og ingen virksomhed. Skats årsopgørelse er facit.
       </InfoBox>
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Skats årsopgørelse: skriv tallene eller importér PDF'en, og se hvor Finstates skøn afviger – og hvorfor.
+
+type AarsKey = keyof AarsFigures;
+
+function AarsCard({ st, yr, setYear, goFradrag }: { st: TaxStatus; yr: TaxYear; setYear: (f: (y: TaxYear) => TaxYear) => void; goFradrag: () => void }) {
+  const tax = useStore((s) => s.data.tax) ?? defaultTaxSettings();
+  const update = useStore((s) => s.update);
+  const a = yr.aars ?? {};
+  const [open, setOpen] = useState(false);
+  const setA = (patch: Partial<AarsFigures>) => setYear((y) => ({ ...y, aars: { ...y.aars, ...patch } }));
+  const mine: Record<AarsKey, number> = {
+    personlig: st.calc.personlig, kapital: st.kapital.net, fradrag: st.calc.besk + st.calc.job + st.deductions + st.ekstraPension.amount,
+    skattepligtig: st.calc.skattepligtig, skat: st.calc.total, resultat: st.result,
+  };
+  const rows: { key: AarsKey; label: string; hint: string; neg?: boolean }[] = [
+    { key: 'personlig', label: 'Personlig indkomst', hint: 'Løn efter AM-bidrag, SU, honorarer m.m.' },
+    { key: 'kapital', label: 'Kapitalindkomst', hint: 'Renter ind − renter ud', neg: true },
+    { key: 'fradrag', label: 'Ligningsmæssige fradrag', hint: 'Inkl. beskæftigelsesfradrag' },
+    { key: 'skattepligtig', label: 'Skattepligtig indkomst', hint: 'Det, kommuneskatten regnes af' },
+    { key: 'skat', label: 'Beregnet skat i alt', hint: 'Inkl. AM-bidrag' },
+    { key: 'resultat', label: 'Restskat (+) / tilbage (−)', hint: 'Det endelige tal', neg: true },
+  ];
+  const typed = rows.filter((r) => a[r.key] !== undefined);
+  const off = typed.filter((r) => Math.abs((a[r.key] ?? 0) - mine[r.key]) > Math.max(1000_00, Math.abs(a[r.key] ?? 0) * 0.03));
+  const why = (k: AarsKey, diff: number): React.ReactNode => {
+    const more = diff > 0; // Finstate har mere end Skat
+    switch (k) {
+      case 'personlig': return more
+        ? <>Finstate har {kr(diff)} mere end Skat. Tæller en indkomst med to gange, eller har en kategori en forkert skattetype (fx en overførsel mellem egne konti sat som løn)? Se skattetyperne under Indstillinger nederst.</>
+        : <>Skat har {kr(-diff)} mere. Mangler der lønsedler, SU eller en indtægt, hvis kategori ikke har en skattetype? {st.salary.netOnly.count ? `${st.salary.netOnly.count} lønninger har ingen lønseddel. ` : ''}Se skattetyperne under Indstillinger nederst.</>;
+      case 'kapital': return <>Skat har renter, som Finstate {more ? 'ikke har' : 'ikke kender'} – fx fra en bank, et lån eller SU-lånet, som ikke er importeret{more ? ', eller renter der er talt med to gange' : ''}. Renter på årsopgørelsen er indberettet af banken og normalt rigtige.</>;
+      case 'fradrag': return more
+        ? <>Finstate regner med {kr(diff)} mere i fradrag, end der står på årsopgørelsen. Har du skrevet dem ind på skat.dk? Du kan stadig ændre årsopgørelsen for {st.year} til {dateDa(reopenDeadline(st.year))}. <a href="https://skat.dk/borger/aarsopgoerelse" target="_blank" rel="noreferrer noopener">Årsopgørelsen på skat.dk ↗</a></>
+        : <>Skat har {kr(-diff)} mere i fradrag – fx kørsel, fagforening eller a-kasse indberettet af andre. Skriv dem under <button className="linkish" onClick={goFradrag}>Glemte fradrag</button>, så Finstate regner med dem næste gang.</>;
+      case 'skattepligtig': return <>Følger af linjerne ovenfor (personlig indkomst + kapitalindkomst − fradrag).</>;
+      case 'skat': return <>Følger mest af indkomsten ovenfor. Er kommuneskatten forkert i Finstate, giver det også en forskel – tjek din kommune under Indstillinger.</>;
+      case 'resultat': return <>Forskellen er summen af det ovenstående og den skat, der er trukket. Finstates trukne skat er {kr(st.paid.total)}{yr.aarsDoc?.doc.betalt !== undefined ? `, årsopgørelsens ${kr(yr.aarsDoc.doc.betalt)}` : ''}{st.salary.netOnly.count ? ' – lønninger uden lønseddel regnes som korrekt trukket' : ''}.</>;
+    }
+  };
+  const doc = yr.aarsDoc?.doc;
+  const lr = localRates(tax, st.year);
+  const kommuneName = doc?.kommune && KOMMUNE_NAVNE.find((n) => n.toLowerCase() === doc.kommune!.toLowerCase());
+  const showTable = open || typed.length > 0;
+  return (
+    <div className="card aars-card">
+      <h2>Skats årsopgørelse {st.year}</h2>
+      <p className="small ink2" style={{ marginTop: 0 }}>
+        {st.running ? `Årsopgørelsen for ${st.year} kommer i marts ${st.year + 1}. ` : ''}Årsopgørelsen er facit. Importér PDF'en fra skat.dk – eller skriv tallene – så ser du, hvor Finstates skøn afviger, og hvorfor.
+      </p>
+      <AarsImport year={st.year} yr={yr} setYear={setYear} onDone={() => setOpen(true)} />
+      {a.resultat !== undefined && (
+        <div className="viz-tiles" style={{ marginTop: 12, marginBottom: 0 }}>
+          <div className={`viz-tile aars-facit ${a.resultat > 0 ? 'rest' : ''}`}><div className="small ink2">Skat siger</div><div className="viz-tile-v">{a.resultat > 0 ? 'Restskat ' : 'Tilbage '}{kr(Math.abs(a.resultat))}</div><div className="small muted">fra årsopgørelsen</div></div>
+          <div className="viz-tile"><div className="small ink2">Finstate regner med</div><div className="viz-tile-v">{st.result > 0 ? 'Restskat ' : 'Tilbage '}{kr(Math.abs(st.result))}</div><div className="small muted">{Math.abs(st.result - a.resultat) < 500_00 ? 'passer næsten' : `forskel ${kr(Math.abs(st.result - a.resultat))}`}</div></div>
+        </div>
+      )}
+      {showTable ? (
+        <table className="tax-table forskud-table" style={{ marginTop: 10 }}>
+          <thead><tr><th /><th className="num">Årsopgørelsen</th><th className="num">Finstate</th><th className="num">Forskel</th></tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const v = a[r.key];
+              const diff = v === undefined ? undefined : mine[r.key] - v;
+              return (
+                <tr key={r.key} className={off.includes(r) ? 'off' : ''}>
+                  <td><b>{r.label}</b><div className="muted small">{r.hint}</div></td>
+                  <td className="num"><KrInput value={v} onChange={(x) => setA({ [r.key]: x })} label={r.label} allowNegative={r.neg} /></td>
+                  <td className="num">{kr(mine[r.key])}</td>
+                  <td className={`num ${diff && Math.abs(diff) >= 100_00 ? 'neg' : 'muted'}`}>{diff === undefined ? '–' : `${diff > 0 ? '+' : ''}${kr(diff)}`}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : <button className="btn sm ghost" style={{ marginTop: 8 }} onClick={() => setOpen(true)}>Skriv tallene selv</button>}
+      {typed.length > 0 && (off.length ? (
+        <div className="banner warn tax-advice" style={{ marginTop: 12 }}>
+          <div>
+            <b>Her afviger Finstate fra årsopgørelsen – og hvorfor det kan være:</b>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }}>
+              {off.map((r) => <li key={r.key}><b>{r.label}</b>: {why(r.key, mine[r.key] - (a[r.key] ?? 0))}</li>)}
+            </ul>
+          </div>
+        </div>
+      ) : <div className="banner ok" style={{ marginTop: 12 }}>Finstates skøn passer med årsopgørelsen (inden for 3 %). 👍</div>)}
+      {doc?.kommunePct !== undefined && Math.abs(doc.kommunePct - lr.kommune) >= 0.01 && (
+        <div className="banner info small" style={{ marginTop: 10 }}>
+          Årsopgørelsen bruger kommuneskat <b>{doc.kommunePct.toLocaleString('da-DK')} %</b>{doc.kommune ? ` (${doc.kommune})` : ''}, Finstate bruger {lr.kommune.toLocaleString('da-DK')} %.{' '}
+          {kommuneName && <button className="linkish" onClick={() => update((x) => ({ ...x, tax: { ...(x.tax ?? defaultTaxSettings()), kommuneName } }))}>Brug {kommuneName} i Finstate</button>}
+        </div>
+      )}
+      {doc && doc.lines.length > 0 && (
+        <details className="small" style={{ marginTop: 10 }}>
+          <summary>Rubrikker på årsopgørelsen ({doc.lines.length})</summary>
+          <table className="small stmt-table" style={{ marginTop: 6 }}><tbody>
+            {doc.lines.map((l, i) => <tr key={i}><td>{l.label}</td><td className="muted">rubrik {l.rubrik}</td><td className="num">{kr(l.amount)}</td></tr>)}
+          </tbody></table>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** Importér årsopgørelsen (PDF): link, forhåndsvisning med PDF'en, og brug tallene først, når du siger til. */
+function AarsImport({ year, yr, setYear, onDone }: { year: number; yr: TaxYear; setYear: (f: (y: TaxYear) => TaxYear) => void; onDone: () => void }) {
+  const update = useStore((s) => s.update);
+  const tax = useStore((s) => s.data.tax) ?? defaultTaxSettings();
+  const [st, setSt] = useState<{ file: File; doc?: AarsDoc; error?: string; busy?: boolean; lines?: string[]; ocr?: string }>();
+  const pick = async (file?: File) => {
+    if (!file) return;
+    setSt({ file, busy: true });
+    try {
+      const { variants, items } = await pdfLineVariants(file, 6);
+      let best: ReturnType<typeof parseAarsopgBest> & { ocr?: boolean } = parseAarsopgBest(variants);
+      if (!aarsFound(best.doc) && items < 200) {
+        setSt({ file, busy: true, ocr: 'Teksten i PDF\'en er tegnet som billede – Finstate læser den (OCR) her på din computer …' });
+        const { ocrPdf } = await import('../ocr');
+        const o = await ocrPdf(file, 4, (i, n) => setSt({ file, busy: true, ocr: `Læser side ${i} af ${n} (OCR) her på din computer …` }));
+        const b2 = parseAarsopgBest(o.variants);
+        if (aarsFound(b2.doc) || !items) best = { ...b2, ocr: true };
+      }
+      setSt(aarsFound(best.doc) ? { file, doc: best.doc, lines: best.lines, ocr: best.ocr ? 'ocr' : undefined } : { file, lines: best.lines, error: 'Finstate kunne ikke genkende tallene i PDF\'en – er det årsopgørelsen fra skat.dk? Se nedenfor, hvad der blev læst.' });
+    } catch (e) { setSt({ file, error: `PDF'en kunne ikke læses: ${(e as Error).message}` }); }
+  };
+  const use = async () => {
+    if (!st?.doc) return;
+    const doc = st.doc, file = st.file;
+    const fig = aarsFigures(doc);
+    const old = yr.aarsDoc?.attachment;
+    let attachment: Attachment | undefined;
+    try { attachment = await saveFile(file, `Årsopgørelse ${doc.year ?? year}`); } catch { /* vises uden fil */ }
+    setYear((y) => ({ ...y, aars: { ...y.aars, ...Object.fromEntries(Object.entries(fig).filter(([, v]) => v !== undefined)) }, aarsDoc: { doc, at: new Date().toISOString(), file: file.name, attachment } }));
+    if (old) void deleteFile(old);
+    setSt(undefined);
+    onDone();
+  };
+  const d = st?.doc;
+  const fig = d ? aarsFigures(d) : undefined;
+  const url = tax.aarsUrl ?? 'https://skat.dk/borger/aarsopgoerelse';
+  return (
+    <div className="forskud-import">
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label className="field" style={{ flex: '1 1 300px' }}>Link til din årsopgørelse
+          <input className="sm" type="url" placeholder="fx https://skat.dk/…" defaultValue={tax.aarsUrl ?? ''} key={tax.aarsUrl ?? ''} aria-label="Link til årsopgørelsen"
+            onBlur={(ev) => { const v = ev.target.value.trim(); if (v !== (tax.aarsUrl ?? '')) update((x) => ({ ...x, tax: { ...(x.tax ?? defaultTaxSettings()), aarsUrl: v ? (/^https?:\/\//i.test(v) ? v : `https://${v}`) : undefined } })); }} />
+        </label>
+        <a className="btn sm" href={url} target="_blank" rel="noreferrer noopener">{tax.aarsUrl ? 'Åbn siden ↗' : 'Årsopgørelsen på skat.dk ↗'}</a>
+        <label className="btn sm">{st?.busy ? 'Læser …' : '📄 Importér årsopgørelse (PDF)'}<input type="file" accept="application/pdf,.pdf" hidden onChange={(ev) => { void pick(ev.target.files?.[0]); ev.target.value = ''; }} /></label>
+        {yr.aarsDoc?.attachment && <button className="btn sm ghost" onClick={() => viewAttachment(yr.aarsDoc!.attachment!)}>📄 Vis importeret ({yr.aarsDoc.doc.year ?? year})</button>}
+      </div>
+      {yr.aarsDoc && !st && <p className="small muted" style={{ margin: '6px 0 0' }}>Importeret {dateDa(yr.aarsDoc.at.slice(0, 10))} fra {yr.aarsDoc.file}{yr.aarsDoc.doc.nr && yr.aarsDoc.doc.nr > 1 ? ` · årsopgørelse nr. ${yr.aarsDoc.doc.nr}` : ''}. <button className="linkish" onClick={() => { const at = yr.aarsDoc?.attachment; setYear((y) => ({ ...y, aarsDoc: undefined })); if (at) void deleteFile(at); }}>Fjern</button></p>}
+      {st?.busy && st.ocr && <p className="small muted" role="status" style={{ margin: '6px 0 0' }}>{st.ocr}</p>}
+      {st?.error && <div className="banner error small" style={{ marginTop: 8 }}>{st.error}</div>}
+      {st?.lines && st.error && (
+        <details className="small forskud-raw" style={{ marginTop: 8 }} open>
+          <summary>Vis teksten, Finstate læste ({st.lines.length} linjer)</summary>
+          <p className="muted" style={{ margin: '4px 0' }}>Teksten bliver kun vist her på din computer.</p>
+          <pre className="forskud-raw-pre">{st.lines.slice(0, 80).join('\n')}</pre>
+          <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st.file, st.file.name))}>📄 Vis PDF</button>
+        </details>
+      )}
+      {d && fig && (
+        <div className="stmt-preview">
+          <div className="row small" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span><b>{st!.file.name}</b> · årsopgørelse {d.year ?? '?'}{d.nr ? ` nr. ${d.nr}` : ''}{d.kommune ? ` · ${d.kommune} kommune` : ''}</span>
+            <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st!.file, st!.file.name))}>📄 Vis PDF</button>
+          </div>
+          {st?.ocr && <div className="banner info small" style={{ marginTop: 8 }}>Teksten blev læst som billede (OCR) – det kan give læsefejl. <b>Sammenlign tallene med PDF'en</b>, før du bruger dem.</div>}
+          {d.year && d.year !== year && <div className="banner warn small" style={{ marginTop: 8 }}>Årsopgørelsen er for {d.year}, men du har {year} åben. Åbn financial statement for {d.year} for at sammenligne med det rigtige år – ellers bliver tallene gemt under {year}.</div>}
+          <table className="small stmt-table" style={{ marginTop: 6 }}><tbody>
+            {([
+              ['Personlig indkomst', fig.personlig], ['Kapitalindkomst', fig.kapital], ['Ligningsmæssige fradrag', fig.fradrag], ['Skattepligtig indkomst', fig.skattepligtig],
+              ['Beregnet skat i alt (inkl. AM-bidrag)', fig.skat], ['Betalt i løbet af året', d.betalt],
+              [fig.resultat !== undefined && fig.resultat > 0 ? 'Restskat' : 'Overskydende skat (tilbage)', fig.resultat === undefined ? undefined : Math.abs(fig.resultat)],
+            ] as [string, number | undefined][]).filter(([, v]) => v !== undefined).map(([l, v]) => <tr key={l}><td>{l}</td><td className="num">{kr(v!)}</td></tr>)}
+            {d.kommunePct !== undefined && <tr><td>Kommuneskat / kirkeskat</td><td className="num">{d.kommunePct.toLocaleString('da-DK')} %{d.kirkePct !== undefined ? ` / ${d.kirkePct.toLocaleString('da-DK')} %` : ''}</td></tr>}
+          </tbody></table>
+          <div className="row" style={{ gap: 8, marginTop: 8 }}>
+            <button className="btn sm primary" onClick={() => void use()}>Brug tallene i sammenligningen</button>
+            <button className="btn sm ghost" onClick={() => setSt(undefined)}>Annullér</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -696,15 +886,22 @@ function DedCard({ d, yr, st, setDed, setYear }: { d: DedInfo; yr: TaxYear; st: 
 function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYear: (f: (y: TaxYear) => TaxYear) => void }) {
   const update = useStore((s) => s.update);
   const tax = useStore((s) => s.data.tax) ?? defaultTaxSettings();
-  const [st, setSt] = useState<{ file: File; doc?: ForskudDoc; error?: string; busy?: boolean; lines?: string[] }>();
+  const [st, setSt] = useState<{ file: File; doc?: ForskudDoc; error?: string; busy?: boolean; lines?: string[]; ocr?: string }>();
   const pick = async (file?: File) => {
     if (!file) return;
     setSt({ file, busy: true });
     try {
       const { variants, items } = await pdfLineVariants(file, 6);
-      if (!items) { setSt({ file, error: 'PDF\'en indeholder ingen tekst – den er sandsynligvis et billede (fx scannet eller "udskrevet som billede"). Hent forskudsopgørelsen som PDF direkte fra skat.dk.' }); return; }
-      const best = parseForskudBest(variants);
-      setSt(forskudFound(best.doc) ? { file, doc: best.doc, lines: best.lines } : { file, lines: best.lines, error: 'Finstate kunne ikke genkende tallene i PDF\'en. Se nedenfor, hvad der blev læst.' });
+      let best: ReturnType<typeof parseForskudBest> & { ocr?: boolean } = parseForskudBest(variants);
+      // Skats PDF tegner ofte teksten som streger (ingen tekst at læse) – så læses siderne med OCR her på computeren.
+      if (!forskudFound(best.doc) && items < 200) {
+        setSt({ file, busy: true, ocr: 'Teksten i PDF\'en er tegnet som billede – Finstate læser den (OCR) her på din computer …' });
+        const { ocrPdf } = await import('../ocr');
+        const o = await ocrPdf(file, 4, (i, n) => setSt({ file, busy: true, ocr: `Læser side ${i} af ${n} (OCR) her på din computer …` }));
+        const b2 = parseForskudBest(o.variants);
+        if (forskudFound(b2.doc) || !items) best = { ...b2, ocr: true };
+      }
+      setSt(forskudFound(best.doc) ? { file, doc: best.doc, lines: best.lines, ocr: best.ocr ? 'ocr' : undefined } : { file, lines: best.lines, error: 'Finstate kunne ikke genkende tallene i PDF\'en – heller ikke ved at læse den som billede (OCR). Se nedenfor, hvad der blev læst.' });
     } catch (e) { setSt({ file, error: `PDF'en kunne ikke læses: ${(e as Error).message}` }); }
   };
   const use = async () => {
@@ -732,6 +929,7 @@ function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYe
         {yr.forskudDoc?.attachment && <button className="btn sm ghost" onClick={() => viewAttachment(yr.forskudDoc!.attachment!)}>📄 Vis importeret ({yr.forskudDoc.doc.year ?? year})</button>}
       </div>
       {yr.forskudDoc && !st && <p className="small muted" style={{ margin: '6px 0 0' }}>Importeret {dateDa(yr.forskudDoc.at.slice(0, 10))} fra {yr.forskudDoc.file}{yr.forskudDoc.doc.card ? ` · ${yr.forskudDoc.doc.card.kind} med trækprocent ${yr.forskudDoc.doc.card.traekprocent ?? '?'} og ${kr(yr.forskudDoc.doc.card.perMonth ?? 0)} i fradrag pr. måned` : ''}. <button className="linkish" onClick={() => { const a = yr.forskudDoc?.attachment; setYear((y) => ({ ...y, forskudDoc: undefined })); if (a) void deleteFile(a); }}>Fjern</button></p>}
+      {st?.busy && st.ocr && <p className="small muted" role="status" style={{ margin: '6px 0 0' }}>{st.ocr}</p>}
       {st?.error && <div className="banner error small" style={{ marginTop: 8 }}>{st.error}</div>}
       {st?.lines && (st.error || st.doc) && (
         <details className="small forskud-raw" style={{ marginTop: 8 }} open={!!st.error}>
@@ -747,6 +945,7 @@ function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYe
             <span><b>{st!.file.name}</b> · forskudsopgørelse {d.year ?? '?'}{d.kommune ? ` · ${d.kommune} kommune` : ''}</span>
             <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st!.file, st!.file.name))}>📄 Vis PDF</button>
           </div>
+          {st?.ocr && <div className="banner info small" style={{ marginTop: 8 }}>Teksten blev læst som billede (OCR) – det kan give læsefejl. <b>Sammenlign tallene med PDF'en</b>, før du bruger dem.</div>}
           {d.year && d.year !== year && <div className="banner warn small" style={{ marginTop: 8 }}>Forskudsopgørelsen er for {d.year}, men du har {year} åben. Tallene bliver sammenlignet med dine data for {year}.</div>}
           <table className="small stmt-table" style={{ marginTop: 6 }}><tbody>
             {[

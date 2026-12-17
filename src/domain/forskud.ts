@@ -67,8 +67,14 @@ export function joinWrapped(input: string[]): string[] {
   return out;
 }
 
+/**
+ * Tal, der er delt af et mellemrum efter tusind- eller decimaltegnet ("80. 007", "23, 39") – det sker i Skats PDF'er og
+ * ved OCR – samles igen. To mellemrum (kolonner) røres ikke.
+ */
+export const fixNums = (l: string) => l.replace(/(\d)([.,]) (?=\d)/g, '$1$2').replace(/(\d) ([.,])(?=\d)/g, '$1$2');
+
 export function parseForskud(input: string[]): ForskudDoc {
-  const lines = joinWrapped(input);
+  const lines = joinWrapped(input.map(fixNums));
   const doc: ForskudDoc = { otherPersonal: [], kapital: [], fradrag: [], aktie: [] };
   let section: Section = 'other';
   for (let i = 0; i < lines.length; i++) {

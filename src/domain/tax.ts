@@ -142,6 +142,10 @@ export interface TaxYear {
   forskud?: { loen?: number; b?: number; su?: number; fradrag?: number; kapital?: number };
   /** Den importerede forskudsopgørelse (PDF) – det aflæste, og selve filen. */
   forskudDoc?: { doc: import('./forskud').ForskudDoc; at: string; file: string; attachment?: import('./types').Attachment };
+  /** Tal fra Skats årsopgørelse for året (øre) – skrevet ind eller importeret. resultat: + restskat, − penge tilbage. */
+  aars?: import('./aarsopg').AarsFigures;
+  /** Den importerede årsopgørelse (PDF) – det aflæste, og selve filen. */
+  aarsDoc?: { doc: import('./aarsopg').AarsDoc; at: string; file: string; attachment?: import('./types').Attachment };
 }
 
 export interface TaxSettings {
@@ -153,6 +157,8 @@ export interface TaxSettings {
   church: boolean;
   /** Dit link til forskudsopgørelsen på skat.dk. */
   forskudUrl?: string;
+  /** Link til siden, hvor årsopgørelsen hentes (din egen genvej). */
+  aarsUrl?: string;
   /** Under 15 år til folkepensionsalderen (giver 32 % ekstra pensionsfradrag i stedet for 12 %). */
   nearPension?: boolean;
   /** Kommuneskatter hentet fra Danmarks Statistik i appen. */
