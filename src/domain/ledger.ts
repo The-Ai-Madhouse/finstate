@@ -18,6 +18,7 @@ import type { Resolved } from './classify';
 import { orderChain, bankBalanceAt, type ChainBreak } from './reconcile';
 import type { Account, AppData, Category, Period, Tx } from './types';
 import { addDays, groupBy } from './util';
+import { isValuationAny, kindAt } from './accountTypes';
 
 /** Advarsel om en post (værdikonto) – med posten, så "Gå til" kan finde den. */
 export interface LedgerWarning { accountId: string; kind: 'no-value' | 'first-after-bookstart'; text: string }
@@ -123,7 +124,10 @@ export function buildLedger(data: AppData, resolved: Map<string, Resolved>): Led
 
   // --- Værdikonti: værdiændring minus overførsler = afkast/renter m.m.
   const direct = postings.filter((p) => p.txId && p.ref.startsWith('acc:'));
-  for (const acc of data.accounts.filter((a) => a.kind === 'valuation')) {
+  for (const acc of data.accounts.filter((a) => a.kind !== 'bank' && a.kindByPeriod && Object.keys(a.kindByPeriod).length && isValuationAny(a))) {
+    mixedKindPostings(data, acc, postings, pl);
+  }
+  for (const acc of data.accounts.filter((a) => a.kind === 'valuation' && !(a.kindByPeriod && Object.keys(a.kindByPeriod).length))) {
     const ref = `acc:${acc.id}`;
     const vals = data.valuations.filter((v) => v.accountId === acc.id).sort((a, b) => (a.date < b.date ? -1 : 1));
     const transfers = direct.filter((p) => p.ref === ref);
@@ -154,6 +158,42 @@ export function buildLedger(data: AppData, resolved: Map<string, Resolved>): Led
 
   postings.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   return { postings, cpLabels, chains, warnings };
+}
+
+/**
+ * En post, hvis type er ændret for ét eller flere år (tast selv ↔ følger overførsler). I år, hvor den tastes selv, er
+ * værdiændringen ud over overførslerne afkast/renter; i år, hvor den følger overførsler, tæller værdierne ikke.
+ * Skiftet til "tast selv" bogføres i det år, du har ændret (fra årets første dag) – så andre års regnskaber er uændrede.
+ */
+function mixedKindPostings(data: AppData, acc: Account, postings: Posting[], pl: (date: string, ref: string, amount: number, extra?: Partial<Posting>) => unknown) {
+  const { bookStart } = data.settings;
+  const ref = `acc:${acc.id}`;
+  const vals = data.valuations.filter((v) => v.accountId === acc.id).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const balance = (date: string) => postings.reduce((s, p) => (p.ref === ref && p.date <= date ? s + p.amount : s), 0);
+  const at = (date: string) => kindAt(data, acc, date);
+  let i = 0;
+  // Åbning: tastes posten selv i første år, er første værdi åbningen (som for en almindelig værdipost).
+  if (at(addDays(bookStart, 1)) === 'valuation' && vals.length) {
+    const first = vals[0];
+    const transfersBefore = postings.filter((p) => p.ref === ref && p.txId && p.date > bookStart && p.date <= first.date).reduce((s, p) => s + p.amount, 0);
+    const openVal = first.value - transfersBefore;
+    pl(bookStart, ref, openVal, { valuationId: first.id });
+    pl(bookStart, 'opening', openVal, { valuationId: first.id });
+    i = 1;
+  }
+  for (; i < vals.length; i++) {
+    const v = vals[i];
+    const inYear = at(v.date) === 'valuation';
+    // Ultimo i et år, der følger overførsler, er primo i et år, der tastes selv: bogføres i det nye år.
+    const date = inYear ? v.date : at(addDays(v.date, 1)) === 'valuation' ? addDays(v.date, 1) : undefined;
+    if (!date) continue;
+    const residual = v.value - balance(date);
+    const x = { valuationId: v.id };
+    pl(date, ref, residual, x);
+    let rest = residual;
+    if (inYear) for (const adj of v.adjustments) { pl(date, `cat:${adj.categoryId}`, adj.amount, x); rest -= adj.amount; }
+    pl(date, acc.defaultCategoryId ? `cat:${acc.defaultCategoryId}` : rest >= 0 ? 'uncat:income' : 'uncat:expense', rest, x);
+  }
 }
 
 export function balancesAt(ledger: Ledger, date: string): Map<string, number> {

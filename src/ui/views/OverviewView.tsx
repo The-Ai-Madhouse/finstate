@@ -1,3 +1,4 @@
+import { kindIn } from '../../domain/accountTypes';
 import { suStatus } from '../../domain/su';
 import { tracksPrices, valueSource } from '../../domain/prices';
 import { NoPeriod } from '../components/PeriodPrompt';
@@ -59,7 +60,7 @@ export function OverviewView() {
     .map((p) => ({ label: p.name, value: e.statement(p).equityClose }));
 
   // Depoter, hvis værdi ved periodens slut er et vejledende estimat ud fra kurser.
-  const estNames = e.data.accounts.filter((a) => a.kind === 'valuation' && tracksPrices(e.data, a.id) && valueSource(e.data, a.id, period.end)?.kind === 'estimate').map((a) => a.name);
+  const estNames = e.data.accounts.filter((a) => kindIn(a, period) === 'valuation' && tracksPrices(e.data, a.id) && valueSource(e.data, a.id, period.end)?.kind === 'estimate').map((a) => a.name);
   return (
     <div className="stack">
       <section className="hero" aria-label={`Financial statement ${period.name}`}>

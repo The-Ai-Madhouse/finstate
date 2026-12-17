@@ -1,3 +1,4 @@
+import { kindIn } from './accountTypes';
 import { coverageIn } from './coverage';
 import { coveredRange } from './imports';
 import { isSettled, settleState } from './settle';
@@ -114,7 +115,7 @@ export function periodChecks(e: Engine, p: Period): Check[] {
     // To kilder: transaktioner uden kategori – og værdiposter, hvis uforklarede ændring ikke har en kategori.
     const uncatTx = txs.filter((t) => hasUncategorized(resolved.get(t.id)!));
     const valIds = new Set(ledger.postings.filter((x) => x.ref.startsWith('uncat:') && x.valuationId && x.amount && x.date >= p.start && x.date <= p.end).map((x) => x.valuationId!));
-    const uncatPosts = data.accounts.filter((a) => a.kind === 'valuation' && data.valuations.some((v) => v.accountId === a.id && valIds.has(v.id)));
+    const uncatPosts = data.accounts.filter((a) => kindIn(a, p) === 'valuation' && data.valuations.some((v) => v.accountId === a.id && valIds.has(v.id)));
     const detail = `Indtægter ${kr(st.uncategorized.income)}, udgifter ${kr(st.uncategorized.expense)}`;
     if (uncatTx.length) out.push(withTarget({ id: 'uncat', level: 'warn', title: `${uncatTx.length} ${uncatTx.length === 1 ? 'transaktion' : 'transaktioner'} uden kategori`, detail }, { view: 'ledger', key: 'ledger:uncat', first: true, ctx: { ledgerFilter: { status: 'uncat' } } }));
     for (const a of uncatPosts) out.push(withTarget({ id: `uncat-post-${a.id}`, level: 'warn', title: `${a.name}: den uforklarede ændring har ingen kategori`, detail: 'Vælg, hvad den bogføres som (fx afkast eller renter).' }, { view: 'balance', key: `post:${a.id}:category`, ctx: { open: a.id } }));
@@ -146,7 +147,7 @@ export function periodChecks(e: Engine, p: Period): Check[] {
   }
 
   // 5. Værdier
-  for (const acc of data.accounts.filter((a) => a.kind === 'valuation' && listed(a))) {
+  for (const acc of data.accounts.filter((a) => kindIn(a, p) === 'valuation' && listed(a))) {
     const has = data.valuations.some((v) => v.accountId === acc.id && v.date === p.end);
     if (!has) out.push(inProgress(p)
       ? withTarget({ id: `val-${acc.id}`, level: 'info', title: `${acc.name}: angiv værdi pr. ${p.end}, når året er slut` }, { view: 'balance', key: `post:${acc.id}:ultimo` })

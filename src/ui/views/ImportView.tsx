@@ -1,3 +1,4 @@
+import { isValuationAny } from '../../domain/accountTypes';
 import { withSuAuto } from '../../domain/suAuto';
 import { useState } from 'react';
 import { accountHint, buildTxs, decodeBytes, guessMapping, isBrokerSheet, isCompleteMapping, parseCsv, type ParsedSheet } from '../../domain/csv';
@@ -188,7 +189,7 @@ function PendingCard({ p, onChange, onDone, onCancel }: { p: Pending; onChange: 
   const brokerTrades = broker ? parseBrokerTrades(p.sheet) : { trades: [], skipped: [] };
   const [useHoldings, setUseHoldingsState] = useState(() => { try { return localStorage.getItem('finstate:ui:brokerHoldings') === '1'; } catch { return false; } });
   const setUseHoldings = (v: boolean) => { setUseHoldingsState(v); try { localStorage.setItem('finstate:ui:brokerHoldings', v ? '1' : '0'); } catch { /* ingen adgang */ } };
-  const valuationAssets = data.accounts.filter((a) => a.kind === 'valuation' && a.side === 'asset' && !a.archived);
+  const valuationAssets = data.accounts.filter((a) => isValuationAny(a) && a.side === 'asset' && !a.archived);
   const cashName = data.accounts.find((a) => a.id === p.accountId)?.name ?? newName;
   const [holdTarget, setHoldTarget] = useState<string | undefined>(() =>
     valuationAssets.find((a) => a.name === `${cashName} – værdipapirer`)?.id ?? (data.holdings ?? [])[0]?.accountId ?? valuationAssets.find((a) => /depot|værdipapir|aktie/i.test(a.name))?.id);

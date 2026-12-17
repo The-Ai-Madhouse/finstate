@@ -1,7 +1,7 @@
 import { TRANSFER_LABEL, postMovements, transferInfo, type TransferKind } from '../../domain/transfers';
 import { NoPeriod } from '../components/PeriodPrompt';
 import { Fragment, useState } from 'react';
-import { KIND_HINT, KIND_LABEL, NO_TYPE, noteFor, suggestCategory, switchKind, typeName, withAccountInPeriods, withValuation } from '../../domain/accountTypes';
+import { KIND_HINT, KIND_LABEL, kindIn, NO_TYPE, noteFor, suggestCategory, switchKind, switchKindIn, typeName, withAccountInPeriods, withValuation } from '../../domain/accountTypes';
 import { dateShort, kr } from '../../domain/format';
 import type { BsRow } from '../../domain/ledger';
 import type { Account, Period, Valuation } from '../../domain/types';
@@ -164,7 +164,7 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
   const vals = e.data.valuations.filter((v) => v.accountId === acc.id);
   const vPrimo = vals.find((v) => v.date === primoDate);
   const vUltimo = vals.find((v) => v.date === period.end);
-  const manual = acc.kind === 'valuation';
+  const manual = kindIn(acc, period) === 'valuation';
   const missing = manual && !vUltimo;
   const tracked = manual && tracksPrices(e.data, acc.id);
   // Ingen værdi pr. periodens slut, men et estimat fra kurser før den: vis det som forslag i feltet.
@@ -205,7 +205,7 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
         <td className="num"><button className="btn sm ghost" onClick={onToggle}>{expanded ? 'Luk' : 'Detaljer'}</button></td>
       </tr>
       {expanded && (
-        <tr className="drawer-row"><td colSpan={6}><AccountDetails acc={acc} period={period} focusOpening={justAdded && acc.kind === 'tracked'} /></td></tr>
+        <tr className="drawer-row"><td colSpan={6}><AccountDetails acc={acc} period={period} focusOpening={justAdded && kindIn(acc, period) === 'tracked'} /></td></tr>
       )}
     </Fragment>
   );
@@ -234,7 +234,10 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
   const isZero = !row?.open && !row?.close;
   const note = noteFor(acc, period.id) ?? '';
 
-  const setKind = (kind: Account['kind']) => update((d) => switchKind(d, acc.id, kind));
+  // Tast selv / følger overførsler gælder kun det valgte år (bankkonto er for alle år).
+  const kind = kindIn(acc, period);
+  const setKind = (k: Account['kind']) => update((d) => (k === 'bank' || acc.kind === 'bank' ? switchKind(d, acc.id, k) : switchKindIn(d, acc.id, k, period.id)));
+  const otherYears = acc.kind !== 'bank' && acc.kindByPeriod ? data.periods.filter((p) => p.id !== period.id && (!p.accountIds || p.accountIds.includes(acc.id))).map((p) => ({ name: p.name, k: kindIn(acc, p) })).filter((x) => x.k !== kind) : [];
   const setNote = (v: string) =>
     update((d) => ({ ...d, accounts: d.accounts.map((a) => {
       if (a.id !== acc.id) return a;
@@ -265,12 +268,15 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
           <div>{!hasTx ? (
               <div className="seg" role="radiogroup" aria-label="Saldo">
                 {(acc.kind === 'bank' ? (['bank', 'tracked', 'valuation'] as const) : (['tracked', 'valuation'] as const)).map((k) => (
-                  <button key={k} className={acc.kind === k ? 'on plain' : ''} role="radio" aria-checked={acc.kind === k} title={KIND_HINT[k]} onClick={() => acc.kind !== k && setKind(k)}>{k === 'bank' ? 'Bankkonto' : KIND_LABEL[k]}</button>
+                  <button key={k} className={kind === k ? 'on plain' : ''} role="radio" aria-checked={kind === k} title={KIND_HINT[k]} onClick={() => kind !== k && setKind(k)}>{k === 'bank' ? 'Bankkonto' : KIND_LABEL[k]}</button>
                 ))}
               </div>
-            ) : <span className="chip">{KIND_LABEL.bank}</span>}</div>
-          {acc.kind === 'tracked' ? (
-            <TrackedOpening acc={acc} autoFocus={focusOpening} />
+            ) : <span className="chip">{KIND_LABEL.bank}</span>}
+            {acc.kind !== 'bank' && <div className="small muted" style={{ marginTop: 4 }}>Gælder kun {period.name}.{otherYears.length ? ` Andre år: ${otherYears.map((x) => `${x.name} ${KIND_LABEL[x.k].toLowerCase()}`).join(', ')}.` : ''}</div>}</div>
+          {kind === 'tracked' ? (
+            period.start <= addDays(data.settings.bookStart, 1) || !acc.kindByPeriod
+              ? <TrackedOpening acc={acc} autoFocus={focusOpening} />
+              : <p className="small muted" style={{ margin: '6px 0 0' }}>Saldoen fortsætter fra ultimo året før ({kr(Math.abs(row?.open ?? 0))}) og følger dine overførsler i {period.name}. Værdier, du har tastet for {period.name}, tæller ikke, så længe posten følger overførsler.</p>
           ) : acc.kind === 'bank' ? (
             <>
               <label className="field" data-focus={`post:${acc.id}:opening`} data-focus-field="">Åbningssaldo (kun hvis den ikke kan udledes af filen)
@@ -294,7 +300,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
           )}
         </section>
 
-        {acc.kind === 'valuation' && (
+        {kind === 'valuation' && (
           <section className="drawer-sec full" data-focus={`post:${acc.id}:change`}>
             <h4>Ændringen i {period.name}</h4>
             {vUltimo && prev && residual !== undefined ? (
@@ -325,7 +331,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
           </section>
         )}
 
-        {acc.kind === 'valuation' && <ValueImport acc={acc} />}
+        {kind === 'valuation' && <ValueImport acc={acc} />}
         <AccountTransfers acc={acc} period={period} />
         <section className="drawer-sec full">
           <h4>Kommentar for {period.name}</h4>
@@ -333,7 +339,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
             onBlur={(ev) => setNote(ev.target.value.trim())} aria-label={`Kommentar for ${period.name}`} />
         </section>
 
-        {acc.kind === 'tracked' && (
+        {kind === 'tracked' && (
           <section className="drawer-sec full" data-focus={`post:${acc.id}:settle`}>
             <h4>Afstemning i {period.name}</h4>
             <SettleToggle acc={acc} />
@@ -591,7 +597,7 @@ function AccountTransfers({ acc, period }: { acc: Account; period: Period }) {
   // Poster, der ikke er importerede bankkonti (fx en person eller et lån): vis bevægelserne – de hører sammen via posten.
   const imported = acc.kind === 'bank' && e.data.txs.some((t) => t.accountId === acc.id);
   // Afstemte poster viser bevægelserne i afstemningen nedenfor.
-  const moves = imported || (acc.kind === 'tracked' && isSettled(period, acc)) ? [] : postMovements(e.data, e.resolved, acc.id, period);
+  const moves = imported || (kindIn(acc, period) === 'tracked' && isSettled(period, acc)) ? [] : postMovements(e.data, e.resolved, acc.id, period);
   if (!total && !moves.length) return null;
   const KINDS: TransferKind[] = ['pair', 'direct', 'transit', 'missing'];
   const sign = acc.side === 'asset' ? 1 : -1;

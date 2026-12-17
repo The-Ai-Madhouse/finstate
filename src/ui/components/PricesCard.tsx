@@ -2,6 +2,7 @@
  * Kurser på aktier og fonde: søg papiret, angiv hvor mange du har, og Finstate henter kurserne (via serveren på din egen
  * computer) og gemmer dem i dine data. Depotets værdi ved hver måneds udgang lægges ind som værdiansættelser.
  */
+import { isValuationAny } from '../../domain/accountTypes';
 import { useEffect, useState, type ReactNode } from 'react';
 import { dateShort, dateTimeDa, kr } from '../../domain/format';
 import { SPANS, anchorOffset, depotIds, depotValueAt, gainSeries, hasEstimates, holdingYears, monthlyGains, paperLinks, priceAt, qtyAt, sample, spanRange, withDepotValues, type SpanId } from '../../domain/prices';
@@ -21,7 +22,7 @@ import { DepotTypePicker, PaperTypePicker } from './DepotTax';
 const today = () => new Date().toISOString().slice(0, 10);
 const fmtQty = (q: number) => q.toLocaleString('da-DK', { maximumFractionDigits: 4 });
 const parseQty = (s: string) => { const v = Number(s.replace(/\s/g, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(v) ? v : NaN; };
-const isDepot = (a: Account) => a.kind === 'valuation' && a.side === 'asset' && !a.archived;
+const isDepot = (a: Account) => isValuationAny(a) && a.side === 'asset' && !a.archived;
 
 type Msg = { level: 'info' | 'error'; text: string };
 

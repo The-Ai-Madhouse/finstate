@@ -46,6 +46,11 @@ export interface Account {
   aliases: string[];
   /** For værdikonti: hvor ændringer, der ikke er forklaret af overførsler, bogføres (fx afkast eller renter). */
   defaultCategoryId?: string;
+  /**
+   * Typen pr. regnskabsår (periode-id → tast selv / følger overførsler), når den er ændret for ét år. Andre år bruger
+   * kind. Gælder ikke bankkonti.
+   */
+  kindByPeriod?: Record<string, 'tracked' | 'valuation'>;
   /** Depot: hvilken slags konto (frit depot, aktiesparekonto, pension, børneopsparing) – afgør beskatningen. */
   depotType?: import('./paperTax').DepotType;
   /** Brugerens kommentar pr. periode (periodId → tekst). Kopieres til en ny periode fra den forrige. */

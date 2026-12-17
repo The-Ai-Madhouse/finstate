@@ -1,3 +1,4 @@
+import { kindIn } from '../../domain/accountTypes';
 import { ancestors } from '../../domain/categories';
 import { NoPeriod } from '../components/PeriodPrompt';
 import { useState } from 'react';
@@ -374,7 +375,7 @@ function MidYearValues({ period }: { period: Period }) {
   const data = useData();
   const update = useStore((st) => st.update);
   const mid = addDays(secondHalfStart(period), -1);
-  const listed = data.accounts.filter((a) => a.kind === 'valuation' && (period.accountIds ? period.accountIds.includes(a.id) : !a.archived));
+  const listed = data.accounts.filter((a) => kindIn(a, period) === 'valuation' && (period.accountIds ? period.accountIds.includes(a.id) : !a.archived));
   const missing = listed.filter((a) => !data.valuations.some((v) => v.accountId === a.id && v.date === mid));
   const [shown] = useState(() => new Set(missing.map((a) => a.id)));
   const rows = listed.filter((a) => shown.has(a.id));
