@@ -24,6 +24,30 @@ export async function attachToTx(txId: string, file: File, label?: string, paysl
   return a;
 }
 
+const newAttachment = (file: File, label?: string): Attachment =>
+  ({ id: uid('att').toLowerCase().replace(/[^a-z0-9-]/g, '-'), name: file.name, size: file.size, type: file.type || 'application/pdf', addedAt: new Date().toISOString(), label });
+
+/** Gem en fil i datamappen (krypteret) uden at knytte den til en transaktion – fx et kontoudtog. */
+export async function saveFile(file: File, label?: string): Promise<Attachment> {
+  const a = newAttachment(file, label);
+  await put(a.id, file);
+  return a;
+}
+
+/** Slet en gemt fil. */
+export async function deleteFile(a: Pick<Attachment, 'id'>) {
+  memory.delete(a.id);
+  if (demo()) return;
+  await fetch(`/api/attachments/${a.id}`, { method: 'DELETE' }).catch(() => {});
+}
+
+/** Vis en fil, der ikke er gemt endnu (fx før import): ligger kun i hukommelsen, indtil siden genindlæses. */
+export function previewAttachment(file: File, label?: string): Attachment {
+  const a = { ...newAttachment(file, label), id: `preview-${uid('p').toLowerCase().replace(/[^a-z0-9-]/g, '-')}` };
+  memory.set(a.id, file);
+  return a;
+}
+
 /** Ret oplysningerne om en vedhæftning (fx det, der er aflæst fra lønsedlen). */
 export function updateAttachment(txId: string, id: string, patch: Partial<Attachment>) {
   update((d) => ({ ...d, txs: d.txs.map((t) => (t.id === txId ? { ...t, attachments: t.attachments?.map((a) => (a.id === id ? { ...a, ...patch } : a)) } : t)) }));

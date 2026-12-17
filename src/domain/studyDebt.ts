@@ -233,6 +233,8 @@ export interface StatementRecord {
   checks: DebtCheck[];
   totals?: DebtTotals;
   valuationIds: string[];
+  /** Selve PDF'en (gemt krypteret i datamappen) – så den kan ses igen. */
+  attachment?: import('./types').Attachment;
   /** Udtogets rentetilskrivninger (til at vise og godkende). */
   interestLines?: InterestLine[];
   /** Rentetilskrivninger, du har godkendt og fået tilføjet som transaktioner. */

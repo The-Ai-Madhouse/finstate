@@ -16,6 +16,8 @@ import { defaultTaxSettings, kapitalIn, taxKindOf, taxKindSource } from '../../d
 import { applyStudyDebt, checkStudyDebt, matchPayouts, parseStudyDebt, removeStatement, summarizeStudyDebt, withInterestTxs, type StatementRecord, type StudyDebtStatement } from '../../domain/studyDebt';
 import { ensureSuCategory } from '../../domain/suAuto';
 import { pdfLines } from '../payslipPdf';
+import { deleteFile, previewAttachment, saveFile } from '../../store/attachments';
+import { viewAttachment } from './AttachmentViewer';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const KIND_LABEL: Record<SuPayKind, string> = { su: 'Kun SU', both: 'SU + lån', loan: 'Kun lån' };
@@ -216,14 +218,14 @@ export function SuLoanCard({ year }: { year: number }) {
 function StatementImport() {
   const update = useStore((s) => s.update);
   const data = useStore((s) => s.data);
-  const [st, setSt] = useState<{ name: string; parsed?: StudyDebtStatement; error?: string; busy?: boolean; done?: string; recId?: string }>();
+  const [st, setSt] = useState<{ name: string; file?: File; parsed?: StudyDebtStatement; error?: string; busy?: boolean; done?: string; recId?: string }>();
   const pick = async (f?: File) => {
     if (!f) return;
     setSt({ name: f.name, busy: true });
     try {
       const parsed = parseStudyDebt(await pdfLines(f, 20));
       if (!parsed.loans.length) setSt({ name: f.name, error: 'Kunne ikke finde posteringer – er det kontoudtoget for studiegæld (PDF)?' });
-      else setSt({ name: f.name, parsed });
+      else setSt({ name: f.name, file: f, parsed });
     } catch (e) { setSt({ name: f.name, error: `PDF'en kunne ikke læses: ${(e as Error).message}` }); }
   };
   const sum = st?.parsed ? summarizeStudyDebt(st.parsed) : undefined;
@@ -231,6 +233,7 @@ function StatementImport() {
   const apply = () => {
     if (!st?.parsed) return;
     let res: ReturnType<typeof applyStudyDebt> | undefined;
+    const oldFiles: { id: string }[] = [];
     update((x) => {
       let d = x.su?.loan && x.accounts.some((a) => a.id === x.su!.loan!.accountId) ? x : withLoanAccount(x);
       const c = ensureSuCategory(d);
@@ -238,7 +241,7 @@ function StatementImport() {
       const loan = d.su!.loan!;
       // Samme år importeret før: fjern den gamle import først (så erstattes den).
       const old = (loan.statements ?? []).filter((x) => x.year === st.parsed!.year && x.valuationIds);
-      for (const o of old) d = removeStatement(d, loan.accountId, o);
+      for (const o of old) { d = removeStatement(d, loan.accountId, o); if (o.attachment) oldFiles.push(o.attachment); }
       const ic = withLoanInterestSetup(d);
       d = ic;
       res = applyStudyDebt(d, loan.accountId, st.parsed!, c.id, st.name, d.su!.loan!.interestCategoryId);
@@ -247,6 +250,15 @@ function StatementImport() {
       const next = { ...res.data, su: { ...res.data.su!, loan: { ...loan, statements: stmts } } };
       return withSuAuto(next, today()).data;
     });
+    for (const f of oldFiles) void deleteFile(f);
+    // Gem PDF'en (krypteret i datamappen), så den kan ses igen fra oversigten.
+    if (res && st.file) {
+      const recId = res.record.id;
+      void saveFile(st.file, `Kontoudtog studiegæld ${st.parsed.year ?? ''}`.trim()).then((a) => update((x) => {
+        const l = x.su?.loan;
+        return l ? { ...x, su: { ...x.su!, loan: { ...l, statements: (l.statements ?? []).map((r) => (r.id === recId ? { ...r, attachment: a } : r)) } } } : x;
+      })).catch((e) => alert(`PDF'en kunne ikke gemmes: ${(e as Error).message}`));
+    }
     if (res) setSt({ name: st.name, recId: res.record.id, done: `Kontoudtoget er brugt: ${res.anchors} restgælder som facit, ${res.split} SU-betalinger delt op med det præcise lån.${res.unmatched.length ? ` ${res.unmatched.length} udbetalinger fandt ingen bankbetaling – de står uden kategori (ikke som renter), til du importerer banken for perioden eller selv afgør dem.` : ''}` });
   };
   return (
@@ -257,7 +269,10 @@ function StatementImport() {
       {st?.recId && <InterestConfirm recId={st.recId} />}
       {sum && st?.parsed && !st.done && (
         <div className="stmt-preview">
-          <div className="small"><b>{st.name}</b> · kontoudtog {st.parsed.year} · {st.parsed.loans.map((l) => `${l.name} (${l.entries.length} posteringer)`).join(', ')}</div>
+          <div className="row small" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span><b>{st.name}</b> · kontoudtog {st.parsed.year} · {st.parsed.loans.map((l) => `${l.name} (${l.entries.length} posteringer)`).join(', ')}</span>
+            {st.file && <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st.file!, st.name))}>📄 Vis PDF</button>}
+          </div>
           <div className="viz-tiles" style={{ marginTop: 8 }}>
             <div className="viz-tile"><div className="small ink2">Renter tilskrevet</div><div className="viz-tile-v">{kr(sum.interest)}</div><div className="small muted">{st.parsed.loans.flatMap((l) => l.entries).filter((e) => e.kind === 'interest').length} rentetilskrivninger{st.parsed.totals?.interestDeductible !== undefined ? ` · heraf fradragsberettiget ${kr(st.parsed.totals.interestDeductible)}` : ''}</div></div>
             <div className="viz-tile"><div className="small ink2">Udbetalt lån</div><div className="viz-tile-v">{kr(sum.payouts.reduce((a, p) => a + p.amount, 0))}</div><div className="small muted">{matched.filter((m) => m.tx).length} af {matched.length} fundet i banken</div></div>
@@ -308,6 +323,7 @@ function StatementList({ loan }: { loan: SuLoanSettings }) {
       const d = r.valuationIds ? removeStatement(x, l.accountId, r) : x;
       return withSuAuto({ ...d, su: { ...d.su!, loan: { ...l, statements: (l.statements ?? []).filter((s) => s !== r && s.id !== r.id) } } }, today()).data;
     });
+    if (r.attachment) void deleteFile(r.attachment);
   };
   return (
     <div className="table-wrap" style={{ marginTop: 10 }}>
@@ -323,7 +339,10 @@ function StatementList({ loan }: { loan: SuLoanSettings }) {
                 <td>{r.valuationIds ? <>{r.valuationIds.length} restgælder som facit · {r.split} SU-betalinger delt op{r.unmatched ? <span className="neg"> · {r.unmatched} udbetalinger ikke i banken</span> : ''}</> : <span className="muted">ældre import</span>}</td>
                 <td>{r.checks ? (r.checks.every((c) => c.ok) ? <span className="pos">✓ Ja</span> : <button className="linkish neg" onClick={() => setOpen(open === r.id ? undefined : r.id)}>⚠ Nej – se hvorfor</button>) : '–'}
                   <div>{r.interestTxIds?.length ? <span className="muted">{r.interestTxIds.length} renter tilføjet</span> : r.interestLines?.length ? <button className="linkish" onClick={() => setOpen(open === `i-${r.id}` ? undefined : `i-${r.id}`)}>Tilføj renter ({r.interestLines.length})</button> : null}</div></td>
-                <td className="num"><button className="btn sm ghost" onClick={() => remove(r)}>Fjern</button></td>
+                <td className="num">
+                  {r.attachment && <button className="btn sm ghost" onClick={() => viewAttachment(r.attachment!)} title="Se kontoudtoget">📄 Vis</button>}
+                  <button className="btn sm ghost" onClick={() => remove(r)}>Fjern</button>
+                </td>
               </tr>
               {open === r.id && r.checks && <tr><td colSpan={6}><CheckList checks={r.checks} /></td></tr>}
               {open === `i-${r.id}` && <tr><td colSpan={6}><InterestConfirm recId={r.id} /></td></tr>}
