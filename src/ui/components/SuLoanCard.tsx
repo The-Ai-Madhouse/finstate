@@ -229,7 +229,7 @@ function CheckList({ checks }: { checks: StatementRecord['checks'] }) {
     <div className="stmt-checks">
       {checks.map((c) => (
         <div key={c.loan} className={`small ${c.ok ? 'pos' : 'neg'}`}>
-          {c.ok ? '✓' : '⚠'} {c.loan}: {c.ok ? (c.issues.length ? 'linjerne går op (sumlinjen ikke fundet)' : 'går op – linje for linje og mod sumlinjen') : 'går ikke op'}
+          {c.ok ? '✓' : '⚠'} {c.loan}: {c.ok ? (c.loan === 'Opsummering' ? 'renter, nyt lån og afdrag stemmer med posteringerne' : 'restgælden går op linje for linje') : 'går ikke op'}
           {!c.ok && <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>{c.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
         </div>
       ))}

@@ -20,8 +20,8 @@ const LINES = [
   '47.676,63  0,00  47.676,63',
   '1 af 2  17/12/2026, 15.04',
   'Kr.  Kr.',
-  'Tilskrevne renter i alt  458,00  Betalte renter i alt  0,00',
-  'Heraf fradragsberettigede  458,00  Heraf fradragsberettigede  0,00',
+  'Tilskrevne renter i alt  457,96  Betalte renter i alt  0,00',
+  'Heraf fradragsberettigede  457,96  Heraf fradragsberettigede  0,00',
   'Nyt lån / krav  7.252,00  Betalte afdrag  0,00',
   'Gebyrer', 'Gebyrer tilskrevet i perioden  0,00', 'Betalte gebyrer i perioden  0,00', 'Gebyrsaldo efter perioden  0,00',
   '2 af 2  17/12/2026, 15.04',
@@ -36,7 +36,7 @@ describe('kontoudtog for studiegæld', () => {
     const s = parseStudyDebt(LINES);
     expect(s.year).toBe(2026);
     expect(s.loans.map((l) => l.name)).toEqual(['SU-lån 06', 'Slutlån 01']);
-    expect(s.totals).toEqual({ interest: 458_00, paidInterest: 0, interestDeductible: 458_00, paidInterestDeductible: 0, newLoan: 7_252_00, paidAfdrag: 0, fees: 0, paidFees: 0, feeBalance: 0 });
+    expect(s.totals).toEqual({ interest: 457_96, paidInterest: 0, interestDeductible: 457_96, paidInterestDeductible: 0, newLoan: 7_252_00, paidAfdrag: 0, fees: 0, paidFees: 0, feeBalance: 0 });
     expect(s.loans[0].entries[0]).toEqual({ date: '2026-01-01', text: 'Videreført', kind: 'opening', amount: 40_000_00, balance: 40_000_00 });
     expect(s.loans[0].entries.filter((e) => e.kind === 'payout')).toHaveLength(3);
     expect(entryKind('Indbetaling')).toBe('payment');
@@ -70,15 +70,17 @@ describe('kontoudtog for studiegæld', () => {
 });
 
 describe('kontrol og fjern', () => {
-  it('går op linje for linje og mod sumlinjen – og opdager fejl', () => {
+  it('går op linje for linje og mod opsummeringen – og opdager fejl', () => {
     const s = parseStudyDebt(LINES);
-    expect(s.loans[0].totals).toEqual({ up: 47_676_63, down: 0, balance: 47_676_63 });
-    expect(checkStudyDebt(s).every((c) => c.ok)).toBe(true);
+    const ok = checkStudyDebt(s);
+    expect(ok.map((c) => c.loan)).toEqual(['SU-lån 06', 'Slutlån 01', 'Opsummering']);
+    expect(ok.every((c) => c.ok)).toBe(true);
     // En manglende linje (fx en side, der ikke kom med) opdages.
     const bad = parseStudyDebt(LINES.filter((l) => !l.startsWith('01.03.26')));
-    const c = checkStudyDebt(bad)[0];
+    const [c, , sum] = checkStudyDebt(bad);
     expect(c.ok).toBe(false);
-    expect(c.issues.join(' ')).toMatch(/15\.03\.26 Rentetilskrivning|Opskrivninger i alt/);
+    expect(c.issues.join(' ')).toMatch(/15\.03\.2026 Rentetilskrivning/);
+    expect(sum.issues.join(' ')).toMatch(/Nyt lån \/ krav: posteringerne giver 3\.626,00, opsummeringen siger 7\.252,00/);
   });
 
   it('fjern sætter betalingerne tilbage og fjerner restgælderne', () => {

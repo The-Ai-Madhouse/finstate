@@ -16,8 +16,6 @@ export interface DebtEntry { date: string; text: string; kind: DebtEntryKind; am
 export interface DebtLoan {
   name: string;
   entries: DebtEntry[];
-  /** Sumlinjen nederst i lånets tabel: Opskrivning i alt, Nedskrivning i alt og restgælden. */
-  totals?: { up: number; down?: number; balance?: number };
 }
 /** Opsummeringen nederst i kontoudtoget (øre). */
 export interface DebtTotals {
@@ -54,16 +52,8 @@ export function parseStudyDebt(lines: string[]): StudyDebtStatement {
     if (y && !out.year) out.year = Number(y[1]);
     if (LOAN_HEAD.test(line)) { cur = out.loans.find((l) => l.name === line) ?? (out.loans.push({ name: line, entries: [] }), out.loans[out.loans.length - 1]); continue; }
     const m = line.match(ROW);
-    if (!m) {
-      // Sumlinjen under tabellen: kun beløb (Opskrivning · Nedskrivning · Restgæld).
-      const only = line.replace(/kr\.?/gi, '').trim();
-      if (cur?.entries.length && /^[-\d.,\s]+$/.test(only)) {
-        const v = [...only.matchAll(AMOUNT)].map((a) => Math.abs(toOre(a[0])));
-        if (v.length >= 3) cur.totals = { up: v[0], down: v[1], balance: v[2] };
-        else if (v.length === 2) cur.totals = { up: v[0], balance: v[1] };
-      }
-      continue;
-    }
+    // Linjer uden dato (fx sumlinjen under tabellen) bruges ikke – restgælden på sidste linje er gælden pr. datoen.
+    if (!m) continue;
     const amounts = [...m[4].matchAll(AMOUNT)].map((a) => toOre(a[0]));
     if (!amounts.length) continue;
     const text = m[4].replace(AMOUNT, '').replace(/\s+/g, ' ').trim();
@@ -185,11 +175,12 @@ export interface DebtCheck { loan: string; ok: boolean; issues: string[] }
 const fmt = (v: number) => (v / 100).toLocaleString('da-DK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /**
- * Går udregningerne op? Linje for linje (forrige restgæld + opskrivning − nedskrivning = restgæld) og mod sumlinjen
- * nederst (summen af opskrivninger og nedskrivninger og den sidste restgæld).
+ * Går udregningerne op? Linje for linje pr. lån (forrige restgæld + opskrivning − nedskrivning = restgæld) og mod
+ * opsummeringen nederst, der gælder for perioden: rentetilskrivningerne skal give "Tilskrevne renter i alt",
+ * udbetalingerne "Nyt lån / krav" og indbetalingerne "Betalte afdrag".
  */
 export function checkStudyDebt(s: StudyDebtStatement): DebtCheck[] {
-  return s.loans.map((l) => {
+  const out: DebtCheck[] = s.loans.map((l) => {
     const issues: string[] = [];
     let bal: number | undefined;
     for (const e of l.entries) {
@@ -198,16 +189,24 @@ export function checkStudyDebt(s: StudyDebtStatement): DebtCheck[] {
       if (next !== undefined && e.balance !== undefined && Math.abs(next - e.balance) > 1) issues.push(`${e.date.split('-').reverse().join('.')} ${e.text}: ${fmt(bal!)} ${e.kind === 'payment' ? '−' : '+'} ${fmt(e.amount)} giver ${fmt(next)}, men restgælden er ${fmt(e.balance)}`);
       bal = e.balance ?? next;
     }
-    const t = l.totals;
-    if (t) {
-      const up = l.entries.filter((e) => e.kind !== 'payment').reduce((a, e) => a + e.amount, 0);
-      const down = l.entries.filter((e) => e.kind === 'payment').reduce((a, e) => a + e.amount, 0);
-      if (Math.abs(up - t.up) > 1) issues.push(`Opskrivninger i alt: Finstate fandt ${fmt(up)}, sumlinjen siger ${fmt(t.up)} – mangler der en side?`);
-      if (t.down !== undefined && Math.abs(down - t.down) > 1) issues.push(`Nedskrivninger i alt: Finstate fandt ${fmt(down)}, sumlinjen siger ${fmt(t.down)}`);
-      if (t.balance !== undefined && bal !== undefined && Math.abs(bal - t.balance) > 1) issues.push(`Restgæld: sidste linje giver ${fmt(bal)}, sumlinjen siger ${fmt(t.balance)}`);
-    } else issues.push('Sumlinjen nederst i tabellen blev ikke fundet – kun linjerne er tjekket.');
-    return { loan: l.name, ok: !issues.some((x) => !x.startsWith('Sumlinjen')), issues };
+    return { loan: l.name, ok: !issues.length, issues };
   });
+  const t = s.totals;
+  if (t) {
+    const all = s.loans.flatMap((l) => l.entries);
+    const sumOf = (k: DebtEntryKind) => all.filter((e) => e.kind === k).reduce((a, e) => a + e.amount, 0);
+    const issues: string[] = [];
+    const cmp = (label: string, mine: number, theirs?: number) => {
+      if (theirs !== undefined && Math.abs(mine - theirs) > 1) issues.push(`${label}: posteringerne giver ${fmt(mine)}, opsummeringen siger ${fmt(theirs)} – mangler der en side?`);
+    };
+    cmp('Tilskrevne renter i alt', sumOf('interest'), t.interest);
+    cmp('Nyt lån / krav', sumOf('payout'), t.newLoan);
+    // Indbetalinger kan dække både afdrag og renter – det går op, hvis det ene eller begge tilsammen passer.
+    const paid = sumOf('payment');
+    if (t.paidAfdrag !== undefined && Math.abs(paid - t.paidAfdrag) > 1 && Math.abs(paid - t.paidAfdrag - (t.paidInterest ?? 0)) > 1) cmp('Betalte afdrag', paid, t.paidAfdrag);
+    out.push({ loan: 'Opsummering', ok: !issues.length, issues });
+  }
+  return out;
 }
 
 /** Det, en import gjorde – så den kan vises og fjernes igen. */
