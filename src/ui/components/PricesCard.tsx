@@ -16,6 +16,7 @@ import { useStore } from '../../store/store';
 import { fetchIntraday, pricesAvailable, searchPapers, type Intraday, type Security } from '../priceApi';
 import { DEMO } from '../../demo';
 import { InfoBox, SearchCombo } from './common';
+import { DepotTypePicker, PaperTypePicker } from './DepotTax';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const fmtQty = (q: number) => q.toLocaleString('da-DK', { maximumFractionDigits: 4 });
@@ -91,6 +92,7 @@ export function PricesCard() {
               </div>
               {depot && (
                 <>
+                  <DepotTypePicker depot={depot} />
                   {holdings.length > 0 && (
                     <div className="table-wrap">
                       <table className="small prices-table">
@@ -161,6 +163,7 @@ function HoldingRow({ h, data, onLinked }: { h: Holding; data: AppData; onLinked
             : <div className="prices-name">{h.name ?? h.symbol}</div>}
           <div className="muted">{unresolved ? <>ISIN {h.isin} · <span className="neg">ingen kurser endnu</span></> : <>{h.symbol}{s && s.currency !== 'DKK' ? ` · ${s.currency} omregnet til kr.` : ''}</>}</div>
           {unresolved && <button className="btn sm" style={{ marginTop: 4 }} onClick={() => setFinding(!finding)}>{finding ? 'Luk' : 'Find papiret'}</button>}
+          <PaperTypePicker h={h} data={data} />
         </td>
         <td className="num">{fmtQty(q)}</td>
         <td className="num prices-kurs">{p ? <>{kr(p.price)}<div className="muted">{dateShort(p.date)}</div></> : '–'}{cost !== undefined && <div className="muted" title="Gennemsnitlig købspris pr. stk. ud fra handlerne i eksporten">købt til {kr(cost)}</div>}</td>

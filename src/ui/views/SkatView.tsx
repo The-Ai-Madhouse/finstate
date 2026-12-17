@@ -7,7 +7,9 @@ import { useMemo, useState } from 'react';
 import { dateDa, kr } from '../../domain/format';
 import { befordring, deductionTotal, findDeductions, kmPerDay, type DedInfo, type DedKey } from '../../domain/fradrag';
 import { suPaymentMonths } from '../../domain/su';
-import { defaultTaxSettings, guessTaxKind, reopenDeadline, taxCategories, taxSteps, taxStatus, type TaxExtra, type TaxKind, type TaxSettings, type TaxStatus, type TaxYear } from '../../domain/tax';
+import { DEPOT_LABEL, paperIncome, paperTaxYear, type DepotYear } from '../../domain/paperTax';
+import { defaultTaxSettings, reopenDeadline, TAX_KIND_HINT, TAX_KIND_LABEL, taxCategories, taxKindOf, taxKindSource, taxSteps, missingRecommended, withRecommendedCategories, taxStatus, type TaxExtra, type TaxKind, type TaxSettings, type TaxStatus, type TaxYear } from '../../domain/tax';
+import { uid } from '../../domain/util';
 import { useEngine, usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { InfoBox } from '../components/common';
@@ -15,7 +17,7 @@ import { usePayslipRefresh } from '../payslipRefresh';
 
 type Tab = 'aar' | 'forskud' | 'fradrag';
 const TAB_KEY = 'finstate:ui:skatTab';
-const KIND_LABEL: Record<TaxKind, string> = { loen: 'Løn', kapital: 'Renter', aktie: 'Udbytte', off: 'Tæller ikke' };
+const KINDS: TaxKind[] = ['loen', 'b', 'overforsel', 'kapital', 'aktie', 'off'];
 const today = () => new Date().toISOString().slice(0, 10);
 const readTab = (): Tab => { try { const v = localStorage.getItem(TAB_KEY); return v === 'forskud' || v === 'fradrag' ? v : 'aar'; } catch { return 'aar'; } };
 /** "12.345,67" / "12345" → øre. */
@@ -38,7 +40,8 @@ export function SkatView() {
   const setYear = (f: (y: TaxYear) => TaxYear) => setTax((s) => ({ ...s, years: { ...s.years, [year]: f(s.years[String(year)] ?? {}) } }));
 
   const deds = useMemo(() => findDeductions(data, e.ledger, tax, year), [data, e.ledger, tax, year]);
-  const st = useMemo(() => taxStatus(data, e.ledger, tax, year, today(), deductionTotal(deds)), [data, e.ledger, tax, year, deds]);
+  const depots = useMemo(() => paperTaxYear(data, year, today()), [data, year]);
+  const st = useMemo(() => taxStatus(data, e.ledger, tax, year, today(), deductionTotal(deds), paperIncome(depots)), [data, e.ledger, tax, year, deds, depots]);
   const openCount = deds.filter((x) => !x.state && !x.info && (x.found > 0 || (x.key === 'befordring' && !yr.km))).length;
 
   return (
@@ -49,7 +52,7 @@ export function SkatView() {
         <button role="tab" aria-selected={tab === 'forskud'} className={tab === 'forskud' ? 'on plain' : ''} onClick={() => setTab('forskud')}>Forskud</button>
         <button role="tab" aria-selected={tab === 'fradrag'} className={tab === 'fradrag' ? 'on plain' : ''} onClick={() => setTab('fradrag')}>Glemte fradrag{openCount ? <span className="tab-count">{openCount}</span> : null}</button>
       </div>
-      {tab === 'aar' && <YearTab st={st} tax={tax} yr={yr} setYear={setYear} setTax={setTax} goFradrag={() => setTab('fradrag')} />}
+      {tab === 'aar' && <YearTab st={st} tax={tax} yr={yr} depots={depots} setYear={setYear} setTax={setTax} goFradrag={() => setTab('fradrag')} />}
       {tab === 'forskud' && <ForskudTab st={st} yr={yr} deds={deds} setYear={setYear} />}
       {tab === 'fradrag' && <FradragTab st={st} yr={yr} deds={deds} setYear={setYear} />}
     </div>
@@ -81,7 +84,7 @@ function DataNotes({ st, goFradrag }: { st: TaxStatus; goFradrag?: () => void })
   const notes: React.ReactNode[] = [];
   if (s.netOnly.count) notes.push(<><b>{s.netOnly.count} lønudbetalinger ({kr(s.netOnly.amount)}) har ingen lønseddel.</b> Finstate har regnet lønnen før skat ud fra det udbetalte og går ud fra, at skatten er trukket korrekt – så de giver hverken restskat eller penge tilbage. Tilføj lønsedlerne for et præcist tal. <button className="linkish" onClick={() => setView('payslips')}>Gå til Lønsedler →</button></>);
   if (s.splitOnly) notes.push(<>{s.splitOnly} lønninger er opdelt uden lønseddel – AM-bidraget er sat til 8 % af lønnen, og resten af skatten regnes som A-skat.</>);
-  if (su.total > 0 && !hasSuLine) notes.push(<>Der er SU i dine bankdata ({kr(su.total)} udbetalt). SU er skattepligtig – skriv SU før skat og den trukne skat under <b>Anden indkomst</b> (tallene står på minSU).</>);
+  if (su.total > 0 && !hasSuLine && !st.overforsel.count) notes.push(<>Der er SU i dine bankdata ({kr(su.total)} udbetalt), men den står ikke i en kategori med skattetypen <b>Overførsel</b>. SU er skattepligtig – sæt SU-kategoriens skattetype under Indstillinger nederst, så regner Finstate skatten af den.</>);
   if (!s.slips && !s.splitOnly && !s.netOnly.count) notes.push(<>Der er ingen løn i {st.year}. Har du løn, så tjek under Indstillinger nederst, at lønkategorien tæller som løn.</>);
   if (!st.exactRates) notes.push(<>Skattesatserne for {st.year} kendes ikke i Finstate – nærmeste kendte år er brugt.</>);
   if (goFradrag && st.deductions === 0) notes.push(<>Ingen fradrag er regnet med endnu. <button className="linkish" onClick={goFradrag}>Gennemgå glemte fradrag →</button></>);
@@ -89,7 +92,7 @@ function DataNotes({ st, goFradrag }: { st: TaxStatus; goFradrag?: () => void })
   return <div className="banner info tax-notes"><ul>{notes.map((n, i) => <li key={i}>{n}</li>)}</ul></div>;
 }
 
-function YearTab({ st, tax, yr, setYear, setTax, goFradrag }: { st: TaxStatus; tax: TaxSettings; yr: TaxYear; setYear: (f: (y: TaxYear) => TaxYear) => void; setTax: (f: (s: TaxSettings) => TaxSettings) => void; goFradrag: () => void }) {
+function YearTab({ st, tax, yr, depots, setYear, setTax, goFradrag }: { st: TaxStatus; tax: TaxSettings; yr: TaxYear; depots: DepotYear[]; setYear: (f: (y: TaxYear) => TaxYear) => void; setTax: (f: (s: TaxSettings) => TaxSettings) => void; goFradrag: () => void }) {
   const rest = st.result > 0;
   return (
     <>
@@ -111,6 +114,7 @@ function YearTab({ st, tax, yr, setYear, setTax, goFradrag }: { st: TaxStatus; t
         <div className="viz-tile"><div className="small ink2">Kapitalindkomst</div><div className={`viz-tile-v ${st.kapital.net < 0 ? 'neg' : ''}`}>{kr(st.kapital.net)}</div><div className="small muted">renter ind {kr(st.kapital.income)} · ud {kr(st.kapital.expense)}</div></div>
       </div>
 
+      {st.b.income > 0 && <HonorarCard st={st} />}
       <StepsCard st={st} />
 
       <div className="card">
@@ -123,7 +127,9 @@ function YearTab({ st, tax, yr, setYear, setTax, goFradrag }: { st: TaxStatus; t
             <tr className="sub-h"><td colSpan={2}>Allerede trukket{st.running && st.projected.monthsAdded ? ` (inkl. ${st.projected.monthsAdded} mdr. mere som de seneste)` : ''}</td></tr>
             <tr><td>AM-bidrag</td><td className="num">{kr(st.paid.am)}</td></tr>
             <tr><td>A-skat af løn</td><td className="num">{kr(st.paid.aSkat)}</td></tr>
+            {st.paid.overforsel > 0 && <tr><td>Skat af overførsler (SU, dagpenge …)<span className="muted small"> · {kr(st.overforsel.net)} udbetalt ≈ {kr(st.overforsel.gross)} før skat</span></td><td className="num">{kr(st.paid.overforsel)}</td></tr>}
             {st.paid.extras > 0 && <tr><td>Skat af anden indkomst</td><td className="num">{kr(st.paid.extras)}</td></tr>}
+            {st.b.income > 0 && <tr><td>Honorarer (B-indkomst)<span className="muted small"> · {kr(st.b.income)} – intet trukket</span></td><td className="num">{kr(0)}</td></tr>}
             {st.paid.udbytte > 0 && <tr><td>Udbytteskat (27 %)</td><td className="num">{kr(st.paid.udbytte)}</td></tr>}
             <tr className="sum"><td>Trukket i alt</td><td className="num">{kr(st.paid.total)}</td></tr>
             <tr className="sum"><td>{rest ? 'Restskat' : 'Tilbage'}</td><td className={`num ${rest ? 'neg' : 'pos'}`}>{kr(Math.abs(st.result))}</td></tr>
@@ -131,6 +137,7 @@ function YearTab({ st, tax, yr, setYear, setTax, goFradrag }: { st: TaxStatus; t
         </table>
       </div>
 
+      {depots.length > 0 && <DepotTaxCard depots={depots} year={st.year} />}
       <ExtrasCard yr={yr} setYear={setYear} udbytte={st.udbytte} />
       <TaxSettingsCard tax={tax} year={st.year} setTax={setTax} />
 
@@ -223,8 +230,32 @@ function KrInput({ value, onChange, label, allowNegative }: { value?: number; on
 
 function TaxSettingsCard({ tax, year, setTax }: { tax: TaxSettings; year: number; setTax: (f: (s: TaxSettings) => TaxSettings) => void }) {
   const e = useEngine();
+  const update = useStore((s) => s.update);
   const cats = taxCategories(e.data, e.ledger, year);
+  const missing = missingRecommended(e.data.categories);
   const pct = (s: string) => Number(s.replace(',', '.')) || 0;
+  const setKind = (id: string, k: TaxKind | undefined) => setTax((s) => {
+    const c = { ...s.cats };
+    if (k) c[id] = k; else delete c[id];
+    return { ...s, cats: c };
+  });
+  const row = (id: string, name: string, amount: number, sub: boolean) => {
+    const k = taxKindOf(e.data, tax, id);
+    const src = taxKindSource(e.data, tax, id);
+    return (
+      <tr key={id} className={sub ? 'tax-sub' : ''}>
+        <td>
+          <b>{name}</b>
+          <div className="muted">{kr(amount)} i {year} · {src === 'own' ? <>valgt af dig · <button className="linkish" onClick={() => setKind(id, undefined)}>{sub ? 'arv fra hovedkategorien' : 'gæt igen'}</button></> : src === 'parent' ? 'arvet fra hovedkategorien' : 'gættet ud fra navnet'}</div>
+        </td>
+        <td className="num">
+          <div className="seg sm tax-kind-seg" role="radiogroup" aria-label={`${name} – skattetype`}>
+            {KINDS.map((x) => <button key={x} role="radio" aria-checked={k === x} title={TAX_KIND_HINT[x]} className={k === x ? 'on plain' : ''} onClick={() => setKind(id, x)}>{TAX_KIND_LABEL[x]}</button>)}
+          </div>
+        </td>
+      </tr>
+    );
+  };
   return (
     <div className="card">
       <h2>Indstillinger</h2>
@@ -238,28 +269,84 @@ function TaxSettingsCard({ tax, year, setTax }: { tax: TaxSettings; year: number
         <label className="row small" style={{ gap: 6, paddingBottom: 8 }}><input type="checkbox" checked={tax.church} onChange={(ev) => setTax((s) => ({ ...s, church: ev.target.checked }))} /> Medlem af folkekirken</label>
       </div>
       <p className="small muted" style={{ marginTop: 6 }}>Din kommune- og kirkeskat står på din forskudsopgørelse og årsopgørelse. Standard er cirka landsgennemsnittet (25,0 % og 0,7 %).</p>
-      <h3 className="md-h" style={{ marginTop: 16 }}>Hvordan tæller dine kategorier?</h3>
+
+      <h3 className="md-h" style={{ marginTop: 16 }}>Skattetype for dine indtægter</h3>
+      <p className="small muted" style={{ marginTop: 2 }}>
+        Skattetypen afgør, hvordan Finstate regner: <b>Løn</b> – skatten er trukket · <b>Honorar (B)</b> – intet er trukket, AM-bidrag og skat betales bagefter ·
+        {' '}<b>Overførsel</b> – SU, dagpenge, pension (skat trukket, intet AM-bidrag) · <b>Renter</b> · <b>Udbytte</b> · <b>Skattefri</b> – gaver, refusioner, salg af egne brugte ting.
+        En underkategori arver hovedkategoriens type, medmindre du vælger en anden.
+      </p>
+      {missing.length > 0 && (
+        <div className="banner info small tax-rec">
+          <div>Forslag: opret {missing.map((m) => (m.parent ? `${m.parent} › ${m.name}` : m.name)).join(', ')} – så kan løn, honorarer og SU holdes adskilt, og skatten regnes rigtigt.</div>
+          <button className="btn sm" onClick={() => update((d) => withRecommendedCategories(d))}>Opret dem</button>
+        </div>
+      )}
       {!cats.length ? <p className="small muted">Ingen indtægter eller renter i {year} endnu.</p> : (
-        <table className="small su-cats">
+        <table className="small su-cats tax-cats">
           <tbody>
-            {cats.map((c) => {
-              const cat = e.data.categories.find((x) => x.id === c.id);
-              const k = tax.cats?.[c.id] ?? (cat ? guessTaxKind(cat) : 'off');
-              return (
-                <tr key={c.id}>
-                  <td><b>{c.name}</b><div className="muted">{kr(c.amount)} i {year}</div></td>
-                  <td className="num">
-                    <div className="seg sm" role="radiogroup" aria-label={`${c.name} tæller som`}>
-                      {(['loen', 'kapital', 'aktie', 'off'] as const).map((x) => <button key={x} role="radio" aria-checked={k === x} className={k === x ? 'on plain' : ''} onClick={() => setTax((s) => ({ ...s, cats: { ...s.cats, [c.id]: x } }))}>{KIND_LABEL[x]}</button>)}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+            {cats.flatMap((c) => [row(c.id, c.name, c.amount, false), ...c.children.map((ch) => row(ch.id, ch.name, ch.amount, true))])}
           </tbody>
         </table>
       )}
-      <p className="small muted">Renter på lån tæller med, når lånet er en gældspost på din balance, og dets kategori tæller som renter.</p>
+      <p className="small muted">Renter på lån tæller med, når lånet er en gældspost på din balance, og dets kategori har typen Renter.</p>
+    </div>
+  );
+}
+
+function HonorarCard({ st }: { st: TaxStatus }) {
+  const goals = useStore((s) => s.data.goals ?? []);
+  const update = useStore((s) => s.update);
+  const setView = useStore((s) => s.setView);
+  const name = `Skat af honorarer ${st.year}`;
+  const goal = goals.find((g) => g.name === name);
+  const pct = Math.round(st.b.rate * 100);
+  return (
+    <div className="card honorar-card">
+      <div className="card-head"><h2>Honorarer og freelance (B-indkomst)</h2><span className="chip ded-status todo">Skat ikke trukket</span></div>
+      <div className="viz-tiles">
+        <div className="viz-tile"><div className="small ink2">Honorarer i {st.year}</div><div className="viz-tile-v">{kr(st.b.income)}</div><div className="small muted">{st.b.count} {st.b.count === 1 ? 'indbetaling' : 'indbetalinger'} · før skat</div></div>
+        <div className="viz-tile"><div className="small ink2">Skat af dem</div><div className="viz-tile-v neg">{kr(st.b.tax)}</div><div className="small muted">AM-bidrag + skat – med i restskatten</div></div>
+        <div className="viz-tile"><div className="small ink2">Læg til side</div><div className="viz-tile-v">{pct} %</div><div className="small muted">af hvert honorar – ud fra din skat</div></div>
+      </div>
+      <p className="small ink2" style={{ marginBottom: 8 }}>
+        Der er ikke trukket skat af honorarer, så pengene skal betales bagefter. Skriv dem på forskudsopgørelsen (felt for honorarer/B-indkomst), så betaler du løbende i stedet for at få restskat – eller sæt {pct} % til side, hver gang der kommer et honorar ind.
+      </p>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        {goal ? (
+          <button className="btn sm ghost" onClick={() => setView('goals')}>Se målet "{name}" →</button>
+        ) : (
+          <button className="btn sm" onClick={() => update((d) => ({ ...d, goals: [...(d.goals ?? []), { id: uid('goal'), name, kind: 'other', target: st.b.tax, saved: 0, deadline: `${st.year + 1}-06-30`, priority: 1, note: `${pct} % af hvert honorar – til restskatten for ${st.year}. Oprettet fra Skat.`, createdAt: new Date().toISOString() }] }))}>
+            + Opret et mål: spar {kr(st.b.tax)} op til skatten
+          </button>
+        )}
+        <a className="btn sm ghost" href="https://skat.dk/borger/forskudsopgoerelse" target="_blank" rel="noreferrer noopener">Ret forskudsopgørelsen ↗</a>
+      </div>
+    </div>
+  );
+}
+
+function DepotTaxCard({ depots, year }: { depots: DepotYear[]; year: number }) {
+  const setView = useStore((s) => s.setView);
+  return (
+    <div className="card">
+      <div className="card-head"><h2>Værdipapirer i {year}</h2><button className="btn sm ghost" onClick={() => setView('securities')}>Ret typer under Værdipapirer →</button></div>
+      <table className="small tax-table">
+        <tbody>
+          {depots.map((dp) => (
+            <tr key={dp.account.id}>
+              <td><b>{dp.account.name}</b> <span className="chip">{DEPOT_LABEL[dp.type]}{dp.guessed ? ' · gættet' : ''}</span>
+                <div className="muted">{dp.type === 'frit'
+                  ? `Aktieindkomst ${kr(dp.aktie)}${dp.kapital ? ` · kapitalindkomst ${kr(dp.kapital)}` : ''} – med i beregningen ovenfor`
+                  : dp.type === 'ask' ? `Årets stigning ${kr(dp.lagerGain)} · 17 % skat ≈ ${kr(dp.bankTax)} – trækkes af banken på kontoen`
+                  : dp.type === 'pension' ? `Årets stigning ${kr(dp.lagerGain)} · pensionsafkastskat ≈ ${kr(dp.bankTax)} – trækkes af pensionsselskabet`
+                  : 'Skattefri'}{dp.papers.some((p) => p.missing) ? ' · mangler kurser for nogle papirer' : ''}</div>
+              </td>
+              <td className="num">{dp.type === 'frit' ? kr(dp.aktie + dp.kapital) : kr(dp.bankTax)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -270,9 +357,10 @@ function ForskudTab({ st, yr, deds, setYear }: { st: TaxStatus; yr: TaxYear; ded
   const f = yr.forskud ?? {};
   const setF = (patch: Partial<NonNullable<TaxYear['forskud']>>) => setYear((y) => ({ ...y, forskud: { ...y.forskud, ...patch } }));
   // Finstates tal i samme form som forskudsopgørelsen.
-  const mine = { loen: st.projected.gross - st.salary.pensionOwn - st.salary.atp, fradrag: st.deductions, kapital: st.kapital.net };
+  const mine = { loen: st.projected.gross - st.salary.pensionOwn - st.salary.atp, b: st.b.income, fradrag: st.deductions, kapital: st.kapital.net };
   const rows: { key: keyof typeof mine; label: string; hint: string; neg?: boolean }[] = [
     { key: 'loen', label: 'Lønindkomst (før AM-bidrag)', hint: 'Personlig indkomst · lønindkomst – A-indkomst, hvoraf der betales AM-bidrag' },
+    { key: 'b', label: 'Honorarer (B-indkomst)', hint: 'Personlig indkomst · honorarer, freelance m.v., hvor der ikke er trukket skat' },
     { key: 'fradrag', label: 'Fradrag (kørsel, fagforening, a-kasse, gaver, service)', hint: 'Ligningsmæssige fradrag – uden beskæftigelsesfradrag' },
     { key: 'kapital', label: 'Kapitalindkomst (renter ind − renter ud)', hint: 'Renteudgifter skrives med minus', neg: true },
   ];
@@ -284,7 +372,7 @@ function ForskudTab({ st, yr, deds, setYear }: { st: TaxStatus; yr: TaxYear; ded
       <ResultHero st={st} label={st.result > 0 ? `Trækkes der for lidt? Forventet restskat ${st.year}` : `Trækkes der for meget? Forventet tilbage ${st.year}`} />
       <div className="card">
         <h2>Tjek din forskudsopgørelse</h2>
-        <p className="small ink2" style={{ marginTop: 0 }}>Forskudsopgørelsen er Skats gæt på dit år – den bestemmer din trækprocent og dit fradrag. Skriv de tre tal fra din forskudsopgørelse (skat.dk → Forskudsopgørelse), så sammenligner Finstate med det, dine data viser{st.running ? ' for hele året' : ''}.</p>
+        <p className="small ink2" style={{ marginTop: 0 }}>Forskudsopgørelsen er Skats gæt på dit år – den bestemmer din trækprocent og dit fradrag. Skriv tallene fra din forskudsopgørelse (skat.dk → Forskudsopgørelse), så sammenligner Finstate med det, dine data viser{st.running ? ' for hele året' : ''}.</p>
         <table className="tax-table forskud-table">
           <thead><tr><th /><th className="num">Forskudsopgørelsen</th><th className="num">Finstate</th><th className="num">Forskel</th></tr></thead>
           <tbody>

@@ -6,6 +6,7 @@ import { dateShort, dateTimeDa, kr } from '../../domain/format';
 import { anchorOffset, depotIds, depotValueAt } from '../../domain/prices';
 import { useStore } from '../../store/store';
 import { PricesCard } from '../components/PricesCard';
+import { SecuritiesTaxCard } from '../components/DepotTax';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -46,6 +47,7 @@ export function SecuritiesView() {
         </div>
       </div>
       <PricesCard />
+      <SecuritiesTaxCard />
     </div>
   );
 }

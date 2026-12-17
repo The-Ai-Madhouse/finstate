@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { demoData } from './demo';
 import { buildEngine } from './engine';
 import { befordring, deductionTotal, findDeductions, kmPerDay } from './fradrag';
-import { calcTax, defaultTaxSettings, grossFromNet, guessTaxKind, reopenDeadline, salaryIn, taxRatesFor, taxStatus, taxSteps, TAX_RATES } from './tax';
+import { calcTax, defaultTaxSettings, missingRecommended, taxKindOf, withRecommendedCategories, grossFromNet, guessTaxKind, reopenDeadline, salaryIn, taxRatesFor, taxStatus, taxSteps, TAX_RATES } from './tax';
 
 const base = { pension: 0, otherPersonal: 0, kapital: 0, aktie: 0, deductions: 0, kommune: 25, kirke: 0.7 };
 
@@ -59,7 +59,10 @@ describe('skatteberegning', () => {
     expect(guessTaxKind({ name: 'Løn', kind: 'income' })).toBe('loen');
     expect(guessTaxKind({ name: 'Renter & afkast', kind: 'both' })).toBe('kapital');
     expect(guessTaxKind({ name: 'Udbytte', kind: 'income' })).toBe('aktie');
-    expect(guessTaxKind({ name: 'SU', kind: 'income' })).toBe('off');
+    expect(guessTaxKind({ name: 'SU', kind: 'income' })).toBe('overforsel');
+    expect(guessTaxKind({ name: 'Honorar & freelance', kind: 'income' })).toBe('b');
+    expect(guessTaxKind({ name: 'Gaver modtaget', kind: 'income' })).toBe('off');
+    expect(guessTaxKind({ name: 'Feriepenge', kind: 'income' })).toBe('loen');
     expect(guessTaxKind({ name: 'Dagligvarer', kind: 'expense' })).toBe('off');
   });
 });
@@ -147,5 +150,63 @@ describe('glemte fradrag', () => {
     expect(l2.find((x) => x.key === 'service')!.amount).toBe(8_000_00);
     expect(l2.find((x) => x.key === 'gaver')!.amount).toBe(0);
     expect(l2.find((x) => x.key === 'befordring')!.amount).toBe(Math.round(36 * 2.23 * 200 * 100));
+  });
+});
+
+describe('skattetyper', () => {
+  it('underkategorier arver hovedkategoriens type – medmindre navnet eller du siger andet', () => {
+    const categories = [
+      { id: 'l', name: 'Løn', kind: 'income' as const },
+      { id: 'l-fast', name: 'Fast løn', kind: 'income' as const, parentId: 'l' },
+      { id: 'l-div', name: 'Diverse', kind: 'income' as const, parentId: 'l' },
+      { id: 'l-hon', name: 'Honorar', kind: 'income' as const, parentId: 'l' },
+    ];
+    const s = defaultTaxSettings();
+    expect(taxKindOf({ categories }, s, 'l-div')).toBe('loen');   // arvet (navnet siger intet)
+    expect(taxKindOf({ categories }, s, 'l-hon')).toBe('b');      // navnet
+    s.cats = { l: 'b' };
+    expect(taxKindOf({ categories }, s, 'l-fast')).toBe('b');     // din indstilling på hovedkategorien
+    s.cats = { l: 'b', 'l-fast': 'loen' };
+    expect(taxKindOf({ categories }, s, 'l-fast')).toBe('loen');  // din egen på underkategorien
+  });
+
+  it('honorarer (B-indkomst) giver AM-bidrag og skat, der ikke er trukket', () => {
+    const d = demoData();
+    d.txs = d.txs.map((t) => (/^Faktura/.test(t.text) ? { ...t, manual: { type: 'income', categoryId: 'in-honorar-freelance' } } : t));
+    const e = buildEngine(d);
+    const s = defaultTaxSettings();
+    const base = taxStatus(d, e.ledger, { ...s, cats: { 'in-honorar-freelance': 'off' } }, 2025, '2026-01-10', 0);
+    const withB = taxStatus(d, e.ledger, s, 2025, '2026-01-10', 0);
+    expect(withB.b.income).toBe(4 * 3_800_00);
+    expect(withB.paid.total).toBe(base.paid.total);
+    expect(withB.result - base.result).toBe(withB.b.tax);
+    expect(withB.b.rate).toBeGreaterThan(0.35);
+    expect(withB.b.rate).toBeLessThan(0.6);
+  });
+
+  it('overførsler (SU) regnes om til før skat – og skatten antages trukket korrekt', () => {
+    const d = demoData();
+    const s = defaultTaxSettings();
+    const before = taxStatus(d, buildEngine(d).ledger, s, 2025, '2026-01-10', 0);
+    for (let m = 1; m <= 12; m++) d.txs.push({ ...d.txs[0], id: `su${m}`, date: `2025-${String(m).padStart(2, '0')}-27`, text: 'SU', amount: 5_000_00, manual: { type: 'income', categoryId: 'in-su-overfoersler--su' }, splits: undefined });
+    const st = taxStatus(d, buildEngine(d).ledger, s, 2025, '2026-01-10', 0);
+    expect(st.overforsel.net).toBe(60_000_00);
+    expect(st.overforsel.gross).toBeGreaterThan(60_000_00);
+    expect(st.paid.overforsel).toBe(st.overforsel.gross - 60_000_00);
+    expect(Math.abs(st.result - before.result)).toBeLessThan(300_00);
+  });
+
+  it('foreslår og opretter de anbefalede indtægtskategorier med skattetype', () => {
+    const d = demoData();
+    d.categories = d.categories.filter((c) => !/feriepenge|bonus|honorar|\bsu\b|dagpenge|overførsler/i.test(c.name));
+    const miss = missingRecommended(d.categories).map((m) => m.name);
+    expect(miss).toContain('Feriepenge');
+    const d2 = withRecommendedCategories(d);
+    expect(missingRecommended(d2.categories)).toEqual([]);
+    const fp = d2.categories.find((c) => c.name === 'Feriepenge')!;
+    expect(d2.categories.find((c) => c.id === fp.parentId)?.name).toMatch(/^Løn/);
+    expect(d2.tax?.cats?.[fp.id]).toBe('loen');
+    const su = d2.categories.find((c) => c.name === 'SU');
+    if (su) expect(taxKindOf(d2, d2.tax!, su.id)).toBe('overforsel');
   });
 });

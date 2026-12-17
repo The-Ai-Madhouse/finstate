@@ -7,6 +7,7 @@ import { kr, kr2f, parseAmount } from '../../domain/format';
 import { type Account, type Category, type Classification, type Period, type Tx, type TxType } from '../../domain/types';
 import { newCategoryId } from '../../domain/defaults';
 import { useData, useStore, type LinkPick, type View } from '../../store/store';
+import { TAX_KIND_HINT, TAX_KIND_LABEL, taxKindOf } from '../../domain/tax';
 import { setMemo, useEngine, usePeriod } from '../../store/actions';
 import { balancesAt, isTransitRef, transitName } from '../../domain/ledger';
 import { linkedWith, unlinkTx } from '../../domain/links';
@@ -293,7 +294,7 @@ export function CategoryCombo({ value, onChange, onCommit, onTypeKey, primaryKin
   placeholder?: string;
   ariaLabel?: string;
 }) {
-  const { categories } = useData();
+  const { categories, tax } = useData();
   const [creating, setCreating] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -303,11 +304,13 @@ export function CategoryCombo({ value, onChange, onCommit, onTypeKey, primaryKin
     for (const k of kinds) {
       const group = k === 'both' ? 'Begge veje' : primaryKind && k !== primaryKind ? (k === 'expense' ? 'Refusion af udgift' : 'Tilbagebetaling af indtægt') : k === 'income' ? 'Indtægter' : 'Udgifter';
       for (const { cat, depth } of flattenTree(categories, categories.filter((c) => !c.parentId && c.kind === k))) {
-        out.push({ id: cat.id, label: depth ? categoryPath(categories, cat.id) : cat.name, group, sub: depth > 0, depth });
+        // Indtægter: vis skattetypen (løn, honorar, overførsel), så du kan se, hvordan skatten regnes.
+        const tk = k === 'income' ? taxKindOf({ categories }, tax ?? { cats: {} }, cat.id) : undefined;
+        out.push({ id: cat.id, label: depth ? categoryPath(categories, cat.id) : cat.name, group, sub: depth > 0, depth, hint: tk && tk !== 'off' ? `· ${TAX_KIND_LABEL[tk].toLowerCase()}` : undefined });
       }
     }
     return out;
-  }, [categories, primaryKind]);
+  }, [categories, primaryKind, tax]);
 
   if (creating !== null) {
     const cur = categories.find((c) => c.id === value);
@@ -529,8 +532,9 @@ export function internalTargetName(accounts: Account[], l: Pick<Classification, 
 }
 
 /** Én sætning om, hvad valget betyder for regnskabet – især for udlæg/gæld. */
-function ClassHint({ value, amount }: { value: Classification; amount: number; txId?: string }) {
-  const { categories, accounts } = useData();
+function ClassHint({ value, amount, txId }: { value: Classification; amount: number; txId?: string }) {
+  const { categories, accounts, tax, txs } = useData();
+  const txText = txId ? txs.find((t) => t.id === txId)?.text : undefined;
   if (value.type === 'internal' && value.transitRef) {
     return <div className="class-hint">Pengene {amount < 0 ? 'går til' : 'kommer fra'} <b>{transitName({ accounts }, value.transitRef).replace(/^Undervejs/, 'penge undervejs')}</b> fra forrige periode – beløbet trækkes fra det, der stod undervejs. Hverken indtægt eller udgift.</div>;
   }
@@ -541,6 +545,10 @@ function ClassHint({ value, amount }: { value: Classification; amount: number; t
     return <div className="class-hint">Pengene flytter {dir} <b>{t.name}</b>. Hverken indtægt eller udgift.</div>;
   }
   const cat = categories.find((c) => c.id === value.categoryId);
+  if (cat?.kind === 'income' && amount > 0) {
+    const tk = taxKindOf({ categories }, tax ?? { cats: {} }, cat.id);
+    return <div className="class-hint">Skat: <b>{TAX_KIND_LABEL[tk]}</b> – {TAX_KIND_HINT[tk]}.{tk === 'loen' && /honorar|freelance|faktura/i.test(txText ?? '') ? ' Er det et honorar? Så vælg en kategori med typen Honorar (B).' : ''}</div>;
+  }
   if (cat?.kind === 'both') return <div className="class-hint"><b>{cat.name}</b> går begge veje – her en {amount >= 0 ? 'indtægt' : 'udgift'}.</div>;
   if (cat && amount !== 0 && (cat.kind === 'expense') !== amount < 0) {
     return <div className="class-hint">{amount > 0 ? <>Refusion – <b>trækkes fra udgiften</b> {cat.name}.</> : <>Tilbagebetaling – <b>trækkes fra indtægten</b> {cat.name}.</>}</div>;

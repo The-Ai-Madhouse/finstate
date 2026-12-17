@@ -46,6 +46,8 @@ export interface Account {
   aliases: string[];
   /** For værdikonti: hvor ændringer, der ikke er forklaret af overførsler, bogføres (fx afkast eller renter). */
   defaultCategoryId?: string;
+  /** Depot: hvilken slags konto (frit depot, aktiesparekonto, pension, børneopsparing) – afgør beskatningen. */
+  depotType?: import('./paperTax').DepotType;
   /** Brugerens kommentar pr. periode (periodId → tekst). Kopieres til en ny periode fra den forrige. */
   notes?: Record<string, string>;
   /** Ældre: med i afstemningen i alle perioder – migreres til Period.settle (afstemning vælges nu pr. periode). */
@@ -205,6 +207,8 @@ export interface Holding {
   accountId: string;
   /** Papirets ISIN, når det kendes (fx fra en Nordnet-eksport). */
   isin?: string;
+  /** Hvilken slags papir (afgør beskatningen – se paperTax.ts). Undefined = gættet ud fra navnet. */
+  paperType?: import('./paperTax').PaperType;
   /** Navnet fra eksporten – vises, indtil der er hentet kurser. */
   name?: string;
   /** Køb (+) og salg (−) i stk.; brøkdele er tilladt (fx månedsopsparing i en forening). */

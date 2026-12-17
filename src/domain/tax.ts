@@ -8,6 +8,7 @@
  * ingen ægtefælle, ingen virksomhed – Skats årsopgørelse er facit.
  */
 import type { AppData, Category } from './types';
+import { newCategoryId } from './defaults';
 import type { Ledger } from './ledger';
 
 export interface TaxStep { name: string; rate: number; limit: number }
@@ -66,8 +67,24 @@ export function taxRatesFor(year: number): { rates: TaxRates; exact: boolean } {
   return { rates: TAX_RATES[near], exact: false };
 }
 
-/** loen: løn (AM-pligtig) · kapital: renter (+/−) · aktie: udbytte (efter 27 % udbytteskat) · off: tæller ikke. */
-export type TaxKind = 'loen' | 'kapital' | 'aktie' | 'off';
+/**
+ * Skattetype for en kategori:
+ * loen: løn (A-indkomst – skat og AM-bidrag er trukket) · b: honorar/freelance (B-indkomst – beløbet er før skat, intet er
+ * trukket: AM-bidrag og skat betales bagefter) · overforsel: SU, dagpenge, pension (skat trukket, intet AM-bidrag) ·
+ * kapital: renter (+/−) · aktie: udbytte (efter 27 % udbytteskat) · off: skattefri / tæller ikke.
+ */
+export type TaxKind = 'loen' | 'b' | 'overforsel' | 'kapital' | 'aktie' | 'off';
+
+export const TAX_KIND_LABEL: Record<TaxKind, string> = { loen: 'Løn', b: 'Honorar (B)', overforsel: 'Overførsel', kapital: 'Renter', aktie: 'Udbytte', off: 'Skattefri' };
+/** Kort forklaring – vises fx, når du kategoriserer en indtægt. */
+export const TAX_KIND_HINT: Record<TaxKind, string> = {
+  loen: 'løn – skat og AM-bidrag er trukket af arbejdsgiveren',
+  b: 'B-indkomst – der er ikke trukket skat, så AM-bidrag og skat skal betales bagefter',
+  overforsel: 'overførsel (fx SU, dagpenge) – skatten er trukket, intet AM-bidrag',
+  kapital: 'renter – kapitalindkomst',
+  aktie: 'udbytte – aktieindkomst (27 % er trukket)',
+  off: 'skattefri – tæller ikke i skatten',
+};
 
 /** En indtægt, hvor skatten allerede er trukket, og som ikke står i Finstate før skat (fx SU, dagpenge, B-indkomst). */
 export interface TaxExtra { id: string; label: string; /** Før skat (øre). */ gross: number; /** Trukket A-skat (øre). */ tax: number; /** AM-pligtig (fx B-indkomst, honorar). */ am?: boolean }
@@ -84,7 +101,7 @@ export interface TaxYear {
   km?: number;
   days?: number;
   /** Tal fra din forskudsopgørelse (øre). */
-  forskud?: { loen?: number; fradrag?: number; kapital?: number };
+  forskud?: { loen?: number; b?: number; fradrag?: number; kapital?: number };
 }
 
 export interface TaxSettings {
@@ -98,20 +115,39 @@ export interface TaxSettings {
 
 export const defaultTaxSettings = (): TaxSettings => ({ kommune: 25.0, kirke: 0.7, church: true, years: {} });
 
-/** Hvordan en hovedkategori tæller i skatten, gættet ud fra navnet. */
-export function guessTaxKind(c: Pick<Category, 'name' | 'kind'>): TaxKind {
+/** Skattetypen gættet ud fra navnet – undefined, hvis navnet ikke siger noget (så arves fra hovedkategorien). */
+export function guessTaxKindStrong(c: Pick<Category, 'name' | 'kind'>): TaxKind | undefined {
   const n = c.name.toLowerCase();
   if (/udbytte/.test(n)) return 'aktie';
   if (/rente/.test(n)) return 'kapital';
   if (c.kind === 'expense') return 'off';
-  if (/\bsu\b|stipendi|gave|arv|refusion|tilbagebetal|skat|dagpenge|kontanthjælp/.test(n)) return 'off';
-  if (/løn|freelance|honorar|feriepenge|bonus|b-indkomst|overarbejde/.test(n)) return 'loen';
-  return 'off';
+  if (/honorar|freelance|b-indkomst|foredrag|konsulent|faktura|selvstændig/.test(n)) return 'b';
+  if (/\bsu\b|stipendi|dagpenge|kontanthjælp|sygedagpenge|barselsdagpenge|folkepension|pension udbetal|efterløn|overførsel(sindkomst)?$|uddannelseshjælp|ydelse/.test(n)) return 'overforsel';
+  if (/gave|arv|refusion|tilbagebetal|skat|børnepenge|børne- og ungeydelse|boligstøtte|salg af|lommepenge/.test(n)) return 'off';
+  if (/løn|feriepenge|bonus|overarbejde|tillæg|provision/.test(n)) return 'loen';
+  return undefined;
 }
 
+/** Hvordan en kategori tæller i skatten, gættet ud fra navnet (Diverse og lignende tæller ikke). */
+export const guessTaxKind = (c: Pick<Category, 'name' | 'kind'>): TaxKind => guessTaxKindStrong(c) ?? 'off';
+
+/**
+ * Skattetypen for en kategori (også en underkategori): din egen indstilling for kategorien → din indstilling for
+ * hovedkategorien → gættet ud fra underkategoriens navn → gættet ud fra hovedkategoriens navn.
+ */
 export function taxKindOf(d: Pick<AppData, 'categories'>, s: Pick<TaxSettings, 'cats'>, catId: string): TaxKind {
   const c = d.categories.find((x) => x.id === catId);
-  return s.cats?.[catId] ?? (c ? guessTaxKind(c) : 'off');
+  if (!c) return s.cats?.[catId] ?? 'off';
+  const parent = c.parentId ? d.categories.find((x) => x.id === c.parentId) : undefined;
+  return s.cats?.[c.id] ?? (parent && s.cats?.[parent.id]) ?? guessTaxKindStrong(c) ?? (parent ? guessTaxKind(parent) : 'off');
+}
+
+/** Er skattetypen din egen (sat for kategorien), arvet fra hovedkategorien, eller gættet? */
+export function taxKindSource(d: Pick<AppData, 'categories'>, s: Pick<TaxSettings, 'cats'>, catId: string): 'own' | 'parent' | 'guess' {
+  const c = d.categories.find((x) => x.id === catId);
+  if (s.cats?.[catId]) return 'own';
+  if (c?.parentId && s.cats?.[c.parentId]) return 'parent';
+  return 'guess';
 }
 
 export const rootCat = (cats: Category[], id: string) => {
@@ -244,13 +280,7 @@ export interface SalaryInfo {
 export function salaryIn(d: AppData, ledger: Ledger, s: TaxSettings, year: number): SalaryInfo {
   const y = String(year);
   const out: SalaryInfo = { gross: 0, aSkat: 0, am: 0, atp: 0, pensionOwn: 0, pensionEmployer: 0, slips: 0, splitOnly: 0, netOnly: { count: 0, amount: 0 }, months: [], byMonth: Array.from({ length: 12 }, () => ({ gross: 0, withheld: 0, amBase: 0, pension: 0, am: 0, aSkat: 0 })) };
-  const kinds = new Map<string, TaxKind>();
-  const kind = (catId: string) => {
-    const root = rootCat(d.categories, catId);
-    let k = kinds.get(root);
-    if (!k) { k = taxKindOf(d, s, root); kinds.set(root, k); }
-    return k;
-  };
+  const kind = kindCache(d, s);
   const byTx = new Map<string, { ref: string; amount: number }[]>();
   for (const p of ledger.postings) {
     if (!p.txId || !p.ref.startsWith('cat:')) continue;
@@ -314,6 +344,31 @@ export function salaryIn(d: AppData, ledger: Ledger, s: TaxSettings, year: numbe
   return out;
 }
 
+/** Skattetype pr. kategori (husket under én beregning). */
+export function kindCache(d: AppData, s: TaxSettings): (catId: string) => TaxKind {
+  const kinds = new Map<string, TaxKind>();
+  return (catId: string) => {
+    let k = kinds.get(catId);
+    if (!k) { k = taxKindOf(d, s, catId); kinds.set(catId, k); }
+    return k;
+  };
+}
+
+/** Summen af transaktioner i året i kategorier med skattetypen (øre, med fortegn). */
+export function incomeOfKind(d: AppData, ledger: Ledger, s: TaxSettings, year: number, k: TaxKind): { total: number; count: number } {
+  const y = String(year);
+  const kind = kindCache(d, s);
+  let total = 0;
+  const txs = new Set<string>();
+  for (const p of ledger.postings) {
+    if (!p.txId || !p.ref.startsWith('cat:') || p.date.slice(0, 4) !== y) continue;
+    if (kind(p.ref.slice(4)) !== k) continue;
+    total += p.amount;
+    txs.add(p.txId);
+  }
+  return { total, count: txs.size };
+}
+
 /** Nettokapitalindkomst: renter på bankkonti (transaktioner) og renter på lån (værdiændringer på gæld) i kapital-kategorier. */
 export function kapitalIn(d: AppData, ledger: Ledger, s: TaxSettings, year: number): { income: number; expense: number; net: number } {
   const y = String(year);
@@ -323,7 +378,7 @@ export function kapitalIn(d: AppData, ledger: Ledger, s: TaxSettings, year: numb
   for (const p of ledger.postings) {
     if (!p.ref.startsWith('cat:') || p.date.slice(0, 4) !== y) continue;
     if (!p.txId && !(p.valuationId && liab.has(valAcc.get(p.valuationId) ?? ''))) continue;
-    if (taxKindOf(d, s, rootCat(d.categories, p.ref.slice(4))) !== 'kapital') continue;
+    if (taxKindOf(d, s, p.ref.slice(4)) !== 'kapital') continue;
     if (p.amount > 0) income += p.amount; else expense -= p.amount;
   }
   return { income, expense, net: income - expense };
@@ -335,23 +390,37 @@ export function udbytteIn(d: AppData, ledger: Ledger, s: TaxSettings, year: numb
   let v = 0;
   for (const p of ledger.postings) {
     if (!p.txId || !p.ref.startsWith('cat:') || p.date.slice(0, 4) !== y) continue;
-    if (taxKindOf(d, s, rootCat(d.categories, p.ref.slice(4))) === 'aktie') v += p.amount;
+    if (taxKindOf(d, s, p.ref.slice(4)) === 'aktie') v += p.amount;
   }
   return v;
 }
 
-/** Hovedkategorier med bevægelser i året (til indstillingerne) – indtægter og renter først. */
-export function taxCategories(d: AppData, ledger: Ledger, year: number): { id: string; name: string; amount: number }[] {
+export interface TaxCatRow { id: string; name: string; amount: number; children: { id: string; name: string; amount: number }[] }
+
+/**
+ * Indtægtskategorier (og renter/udbytte) med bevægelser i året – til indstillingerne. Hovedkategorier med deres
+ * underkategorier; sorteret efter beløb.
+ */
+export function taxCategories(d: AppData, ledger: Ledger, year: number): TaxCatRow[] {
   const m = new Map<string, number>();
   for (const x of ledger.postings) {
     if (!x.ref.startsWith('cat:') || x.date.slice(0, 4) !== String(year)) continue;
-    const root = rootCat(d.categories, x.ref.slice(4));
-    const c = d.categories.find((k) => k.id === root);
-    if (!c || (c.kind === 'expense' && !/rente|udbytte/i.test(c.name))) continue;
-    if (!x.txId && x.amount > 0 && c.kind !== 'both') continue;
-    m.set(root, (m.get(root) ?? 0) + x.amount);
+    const id = x.ref.slice(4);
+    const root = d.categories.find((k) => k.id === rootCat(d.categories, id));
+    if (!root || (root.kind === 'expense' && !/rente|udbytte/i.test(root.name))) continue;
+    if (!x.txId && x.amount > 0 && root.kind !== 'both') continue;
+    m.set(id, (m.get(id) ?? 0) + x.amount);
   }
-  return [...m].map(([id, amount]) => ({ id, name: d.categories.find((c) => c.id === id)?.name ?? id, amount })).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  const rows = new Map<string, TaxCatRow>();
+  for (const [id, amount] of m) {
+    const rid = rootCat(d.categories, id);
+    const row = rows.get(rid) ?? { id: rid, name: d.categories.find((c) => c.id === rid)?.name ?? rid, amount: 0, children: [] };
+    row.amount += amount;
+    if (id !== rid) row.children.push({ id, name: d.categories.find((c) => c.id === id)?.name ?? id, amount });
+    rows.set(rid, row);
+  }
+  for (const r of rows.values()) r.children.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  return [...rows.values()].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -369,10 +438,14 @@ export interface TaxStatus {
   udbytte: number;
   aktie: number;
   extras: TaxExtra[];
+  /** Honorar/freelance (B-indkomst) fra kategorierne: før skat, intet trukket. tax = den skat, det giver (marginalt). */
+  b: { income: number; count: number; tax: number; rate: number };
+  /** Overførsler (SU, dagpenge …) fra kategorierne: udbetalt, regnet om til før skat, og den trukne skat. */
+  overforsel: { net: number; gross: number; withheld: number; count: number };
   deductions: number;
   calc: TaxCalc;
-  /** Trukket i alt: AM-bidrag + A-skat + skat af anden indkomst + udbytteskat. */
-  paid: { am: number; aSkat: number; extras: number; udbytte: number; total: number };
+  /** Trukket i alt: AM-bidrag + A-skat + skat af overførsler og anden indkomst + udbytteskat. */
+  paid: { am: number; aSkat: number; overforsel: number; extras: number; udbytte: number; total: number };
   /** Positiv = restskat, negativ = penge tilbage. */
   result: number;
 }
@@ -381,7 +454,7 @@ export interface TaxStatus {
  * Hele året: løn (med prognose for resten af et igangværende år), anden indkomst, kapital, aktier og fradrag → skat,
  * trukket skat og resultatet. deductions = ligningsmæssige fradrag ud over beskæftigelses- og jobfradrag (fra fradrag.ts).
  */
-export function taxStatus(d: AppData, ledger: Ledger, s: TaxSettings, year: number, today: string, deductions: number): TaxStatus {
+export function taxStatus(d: AppData, ledger: Ledger, s: TaxSettings, year: number, today: string, deductions: number, extra?: { aktie?: number; kapital?: number; aktiePaid?: number }): TaxStatus {
   const { rates, exact } = taxRatesFor(year);
   const yr = s.years[String(year)] ?? {};
   const salary = salaryIn(d, ledger, s, year);
@@ -407,17 +480,40 @@ export function taxStatus(d: AppData, ledger: Ledger, s: TaxSettings, year: numb
   const kapital = kapitalIn(d, ledger, s, year);
   const udbytte = udbytteIn(d, ledger, s, year);
   const udbytteGross = Math.round(udbytte / (1 - rates.aktieLow));
-  const aktie = udbytteGross + (yr.aktieGain ?? 0);
+  const aktie = udbytteGross + (yr.aktieGain ?? 0) + (extra?.aktie ?? 0);
   const kirke = s.church ? s.kirke : 0;
-  // AM-bidrag: det faktiske fra lønsedlerne + 8 % af AM-pligtig anden indkomst (fx B-indkomst).
-  const am = p.am + Math.round(extraAm * rates.am);
-  const calc = calcTax({ amBase: p.amBase + extraAm, am, pension: p.pension, otherPersonal: extraPlain, kapital: kapital.net, aktie, deductions, kommune: s.kommune, kirke }, rates);
+  const bIn = incomeOfKind(d, ledger, s, year, 'b');
+  const bIncome = Math.max(0, bIn.total);
+  const ov = incomeOfKind(d, ledger, s, year, 'overforsel');
+  const input = (bGross: number, ovGross: number): TaxInput => ({
+    amBase: p.amBase + extraAm + bGross,
+    // AM-bidrag: det faktiske fra lønsedlerne + 8 % af honorarer og anden AM-pligtig indkomst (betales over årsopgørelsen).
+    am: p.am + Math.round((extraAm + bGross) * rates.am),
+    pension: p.pension, otherPersonal: extraPlain + ovGross, kapital: kapital.net + (extra?.kapital ?? 0), aktie, deductions, kommune: s.kommune, kirke,
+  });
+  // Overførsler (fx SU) står udbetalt i banken: find beløbet før skat, så skatten af dem er trukket korrekt oven i resten.
+  let ovGross = 0;
+  if (ov.total > 0) {
+    const without = calcTax(input(bIncome, 0), rates).total;
+    let lo = ov.total, hi = ov.total * 3;
+    for (let k = 0; k < 50; k++) {
+      const mid = (lo + hi) / 2;
+      if (mid - (calcTax(input(bIncome, mid), rates).total - without) < ov.total) lo = mid; else hi = mid;
+    }
+    ovGross = Math.round(hi);
+  }
+  const calc = calcTax(input(bIncome, ovGross), rates);
+  const bTax = bIncome ? calc.total - calcTax(input(0, ovGross), rates).total : 0;
+  const ovWithheld = Math.max(0, ovGross - ov.total);
   const paidExtras = extras.reduce((a, x) => a + x.tax, 0);
-  const udbytteTax = udbytteGross - udbytte;
-  // AM-bidrag af B-indkomst betales over årsopgørelsen – det er ikke trukket.
-  const paid = { am: p.am, aSkat: p.aSkat, extras: paidExtras, udbytte: udbytteTax, total: p.am + p.aSkat + paidExtras + udbytteTax };
+  const udbytteTax = udbytteGross - udbytte + (extra?.aktiePaid ?? 0);
+  // AM-bidrag af honorarer betales over årsopgørelsen – det er ikke trukket.
+  const paid = { am: p.am, aSkat: p.aSkat, overforsel: ovWithheld, extras: paidExtras, udbytte: udbytteTax, total: p.am + p.aSkat + ovWithheld + paidExtras + udbytteTax };
   return {
-    year, running, exactRates: exact, rates, salary, projected: { ...p, monthsAdded }, kapital, udbytte, aktie, extras, deductions, calc, paid,
+    year, running, exactRates: exact, rates, salary, projected: { ...p, monthsAdded }, kapital, udbytte, aktie, extras,
+    b: { income: bIncome, count: bIn.count, tax: bTax, rate: bIncome ? bTax / bIncome : 0 },
+    overforsel: { net: ov.total, gross: ovGross, withheld: ovWithheld, count: ov.count },
+    deductions, calc, paid,
     result: calc.total - paid.total,
   };
 }
@@ -431,3 +527,45 @@ export function taxSteps(st: TaxStatus): { name: string; limit: number; reached:
 
 /** Seneste frist for at ændre årsopgørelsen (ordinær genoptagelse): 1. maj i det 4. år efter indkomståret. */
 export const reopenDeadline = (year: number) => `${year + 4}-05-01`;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Anbefalede indtægtskategorier (så skatten kan regnes rigtigt)
+
+export interface RecommendedCat { name: string; parent?: string; tax: TaxKind; why: string }
+
+/** De anbefalede kategorier, du ikke har endnu (fundet på navnet). */
+export function missingRecommended(categories: Category[]): RecommendedCat[] {
+  const has = (re: RegExp) => categories.some((c) => c.kind !== 'expense' && re.test(c.name));
+  const loen = categories.find((c) => !c.parentId && c.kind === 'income' && /^løn\b|^løn$/i.test(c.name));
+  const out: RecommendedCat[] = [];
+  if (!loen) out.push({ name: 'Løn', tax: 'loen', why: 'løn fra din arbejdsgiver' });
+  if (!has(/bonus/i)) out.push({ name: 'Bonus', parent: 'Løn', tax: 'loen', why: 'trækkes i lønnen' });
+  if (!has(/feriepenge/i)) out.push({ name: 'Feriepenge', parent: 'Løn', tax: 'loen', why: 'skat og AM-bidrag er trukket' });
+  if (!has(/honorar|freelance|b-indkomst/i)) out.push({ name: 'Honorar & freelance', tax: 'b', why: 'B-indkomst – skatten er ikke trukket' });
+  if (!has(/\bsu\b/i)) out.push({ name: 'SU', parent: 'SU & overførsler', tax: 'overforsel', why: 'skat trukket, intet AM-bidrag' });
+  if (!has(/dagpenge/i)) out.push({ name: 'Dagpenge', parent: 'SU & overførsler', tax: 'overforsel', why: 'skat trukket, intet AM-bidrag' });
+  return out;
+}
+
+/** Opretter de anbefalede kategorier, der mangler, og sætter deres skattetype. */
+export function withRecommendedCategories(d: AppData): AppData {
+  const categories = [...d.categories];
+  const cats: Record<string, TaxKind> = { ...d.tax?.cats };
+  const root = (name: string, tax?: TaxKind) => {
+    let c = categories.find((x) => !x.parentId && x.kind !== 'expense' && x.name.toLowerCase() === name.toLowerCase());
+    if (!c) {
+      c = { id: newCategoryId(categories, 'income', name), name, kind: 'income' };
+      categories.push(c);
+      if (tax) cats[c.id] = tax;
+    }
+    return c;
+  };
+  for (const r of missingRecommended(d.categories)) {
+    if (!r.parent) { root(r.name, r.tax); continue; }
+    const p = r.parent === 'Løn' ? (categories.find((c) => !c.parentId && c.kind === 'income' && /^løn\b|^løn$/i.test(c.name)) ?? root('Løn', 'loen')) : root(r.parent);
+    const c: Category = { id: newCategoryId(categories, p.kind, r.name, p.id), name: r.name, kind: p.kind, parentId: p.id };
+    categories.push(c);
+    cats[c.id] = r.tax;
+  }
+  return { ...d, categories, tax: { ...(d.tax ?? defaultTaxSettings()), cats } };
+}

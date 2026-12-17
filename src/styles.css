@@ -1448,3 +1448,17 @@ li.bud-row { cursor: default; }
   .tax-mark span { font-size: 10px; }
 }
 @media (max-width: 520px) { .tax-mark span { font-size: 9.5px; } .tax-mark:nth-of-type(n+4) span { transform: translateY(26px); } }
+.tax-cats tr.tax-sub td:first-child { padding-left: 22px; }
+.tax-cats tr.tax-sub b { font-weight: 600; }
+.tax-kind-seg { flex-wrap: wrap; justify-content: flex-end; }
+.tax-rec { align-items: center; gap: 12px; margin: 8px 0; }
+.tax-rec > div { flex: 1; }
+.honorar-card { box-shadow: inset 4px 0 0 var(--butter), var(--shadow, none); }
+.paper-type { margin-top: 4px; max-width: 240px; }
+.dt-depot { padding: 12px 0; border-top: 1px solid var(--line); }
+.dt-depot:first-of-type { border-top: 0; }
+.dt-table { width: 100%; margin: 8px 0 6px; }
+.dt-table td, .dt-table th { padding: 5px 4px; }
+@media (max-width: 720px) { .tax-rec { flex-direction: column; align-items: flex-start; } .tax-kind-seg { justify-content: flex-start; } .tax-cats td { display: block; } .tax-cats td.num { text-align: left; } }
+.depot-type { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.depot-type .seg { flex-wrap: wrap; }
