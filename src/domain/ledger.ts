@@ -18,6 +18,7 @@ import type { Resolved } from './classify';
 import { orderChain, bankBalanceAt, type ChainBreak } from './reconcile';
 import type { Account, AppData, Category, Period, Tx } from './types';
 import { addDays, groupBy } from './util';
+import { isValuationAny, kindAt } from './accountTypes';
 
 /** Advarsel om en post (værdikonto) – med posten, så "Gå til" kan finde den. */
 export interface LedgerWarning { accountId: string; kind: 'no-value' | 'first-after-bookstart'; text: string }
@@ -123,7 +124,10 @@ export function buildLedger(data: AppData, resolved: Map<string, Resolved>): Led
 
   // --- Værdikonti: værdiændring minus overførsler = afkast/renter m.m.
   const direct = postings.filter((p) => p.txId && p.ref.startsWith('acc:'));
-  for (const acc of data.accounts.filter((a) => a.kind === 'valuation')) {
+  for (const acc of data.accounts.filter((a) => a.kind !== 'bank' && a.kindByPeriod && Object.keys(a.kindByPeriod).length && isValuationAny(a))) {
+    mixedKindPostings(data, acc, postings, pl);
+  }
+  for (const acc of data.accounts.filter((a) => a.kind === 'valuation' && !(a.kindByPeriod && Object.keys(a.kindByPeriod).length))) {
     const ref = `acc:${acc.id}`;
     const vals = data.valuations.filter((v) => v.accountId === acc.id).sort((a, b) => (a.date < b.date ? -1 : 1));
     const transfers = direct.filter((p) => p.ref === ref);
@@ -154,6 +158,42 @@ export function buildLedger(data: AppData, resolved: Map<string, Resolved>): Led
 
   postings.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   return { postings, cpLabels, chains, warnings };
+}
+
+/**
+ * En post, hvis type er ændret for ét eller flere år (tast selv ↔ følger overførsler). I år, hvor den tastes selv, er
+ * værdiændringen ud over overførslerne afkast/renter; i år, hvor den følger overførsler, tæller værdierne ikke.
+ * Skiftet til "tast selv" bogføres i det år, du har ændret (fra årets første dag) – så andre års regnskaber er uændrede.
+ */
+function mixedKindPostings(data: AppData, acc: Account, postings: Posting[], pl: (date: string, ref: string, amount: number, extra?: Partial<Posting>) => unknown) {
+  const { bookStart } = data.settings;
+  const ref = `acc:${acc.id}`;
+  const vals = data.valuations.filter((v) => v.accountId === acc.id).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const balance = (date: string) => postings.reduce((s, p) => (p.ref === ref && p.date <= date ? s + p.amount : s), 0);
+  const at = (date: string) => kindAt(data, acc, date);
+  let i = 0;
+  // Åbning: tastes posten selv i første år, er første værdi åbningen (som for en almindelig værdipost).
+  if (at(addDays(bookStart, 1)) === 'valuation' && vals.length) {
+    const first = vals[0];
+    const transfersBefore = postings.filter((p) => p.ref === ref && p.txId && p.date > bookStart && p.date <= first.date).reduce((s, p) => s + p.amount, 0);
+    const openVal = first.value - transfersBefore;
+    pl(bookStart, ref, openVal, { valuationId: first.id });
+    pl(bookStart, 'opening', openVal, { valuationId: first.id });
+    i = 1;
+  }
+  for (; i < vals.length; i++) {
+    const v = vals[i];
+    const inYear = at(v.date) === 'valuation';
+    // Ultimo i et år, der følger overførsler, er primo i et år, der tastes selv: bogføres i det nye år.
+    const date = inYear ? v.date : at(addDays(v.date, 1)) === 'valuation' ? addDays(v.date, 1) : undefined;
+    if (!date) continue;
+    const residual = v.value - balance(date);
+    const x = { valuationId: v.id };
+    pl(date, ref, residual, x);
+    let rest = residual;
+    if (inYear) for (const adj of v.adjustments) { pl(date, `cat:${adj.categoryId}`, adj.amount, x); rest -= adj.amount; }
+    pl(date, acc.defaultCategoryId ? `cat:${acc.defaultCategoryId}` : rest >= 0 ? 'uncat:income' : 'uncat:expense', rest, x);
+  }
 }
 
 export function balancesAt(ledger: Ledger, date: string): Map<string, number> {
@@ -203,6 +243,12 @@ export interface Statement {
   equityClose: number;
   income: CatTotal[];
   expense: CatTotal[];
+  /**
+   * Hovedkategorier, der kan vises netto (de deler transaktion med andre indtægter/udgifter, fx løn og skat i en opdeling),
+   * og hvor meget der er modregnet for dem, der vises netto (præsentationsbeløb, kategori-id → beløb).
+   */
+  nettable: string[];
+  netted: Record<string, number>;
   incomeTotal: number;
   expenseTotal: number;
   result: number;
@@ -271,6 +317,7 @@ export function statement(data: AppData, ledger: Ledger, period: Period): Statem
     if (p.ref === 'opening') openingInPeriod += p.amount;
     else plSum.set(p.ref, (plSum.get(p.ref) ?? 0) + p.amount);
   }
+  const { nettable, netted } = applyNetting(data, ledger, period, plSum);
   const { income, expense } = categoryTotals(data.categories, plSum);
   const uncategorized = { income: plSum.get('uncat:income') ?? 0, expense: 0 - (plSum.get('uncat:expense') ?? 0) };
   const incomeTotal = income.reduce((t, c) => t + c.amount, 0) + uncategorized.income;
@@ -287,12 +334,65 @@ export function statement(data: AppData, ledger: Ledger, period: Period): Statem
     equityClose: [...after.values()].reduce((t, v) => t + v, 0),
     income,
     expense,
+    nettable,
+    netted,
     incomeTotal,
     expenseTotal,
     result: incomeTotal - expenseTotal,
     openingInPeriod,
     uncategorized,
   };
+}
+
+/** Hovedkategorien for en kategori (øverste forælder). */
+function rootOf(categories: Category[], id: string): string {
+  let cur = categories.find((c) => c.id === id);
+  for (let i = 0; cur?.parentId && i < 20; i++) {
+    const parent = categories.find((c) => c.id === cur!.parentId);
+    if (!parent) break;
+    cur = parent;
+  }
+  return cur?.id ?? id;
+}
+
+/**
+ * Netto i stedet for brutto: for de hovedkategorier, brugeren har valgt (settings.netCategories), flyttes de andre
+ * indtægter/udgifter på samme transaktion over i kategorien – fx bliver løn (37.400) og skat (9.500) i én opdeling til
+ * løn netto 27.900. Kun beløb mellem resultatposter flyttes, så resultatet og balancen er uændrede.
+ * Retter plSum direkte og fortæller, hvilke kategorier der kan vises netto, og hvor meget der er modregnet.
+ */
+function applyNetting(data: AppData, ledger: Ledger, period: Period, plSum: Map<string, number>) {
+  const isCat = (ref: string) => ref.startsWith('cat:');
+  const byTx = new Map<string, Posting[]>();
+  for (const p of ledger.postings) {
+    if (!p.txId || !isCat(p.ref) || p.date < period.start || p.date > period.end) continue;
+    const list = byTx.get(p.txId);
+    if (list) list.push(p); else byTx.set(p.txId, [p]);
+  }
+  const want = new Set(data.settings.netCategories ?? []);
+  const root = new Map<string, string>();
+  const rootRef = (ref: string) => { let r = root.get(ref); if (!r) { r = rootOf(data.categories, ref.slice(4)); root.set(ref, r); } return r; };
+  const nettable = new Set<string>();
+  const moved = new Map<string, number>();
+  for (const ps of byTx.values()) {
+    const roots = new Set(ps.map((p) => rootRef(p.ref)));
+    if (roots.size < 2) continue;
+    for (const r of roots) nettable.add(r);
+    const host = ps.find((p) => want.has(rootRef(p.ref)));
+    if (!host) continue;
+    const hostRoot = rootRef(host.ref);
+    for (const p of ps) {
+      if (rootRef(p.ref) === hostRoot) continue;
+      plSum.set(host.ref, (plSum.get(host.ref) ?? 0) + p.amount);
+      plSum.set(p.ref, (plSum.get(p.ref) ?? 0) - p.amount);
+      moved.set(hostRoot, (moved.get(hostRoot) ?? 0) + p.amount);
+    }
+  }
+  // Præsentationsbeløb: hvor meget kategoriens beløb er blevet mindre (fx skatten, der er trukket fra lønnen).
+  const kindOf = (id: string) => data.categories.find((c) => c.id === id)?.kind;
+  const netted: Record<string, number> = {};
+  for (const [r, v] of moved) netted[r] = kindOf(r) === 'expense' ? v : -v;
+  return { nettable: [...nettable], netted };
 }
 
 /**

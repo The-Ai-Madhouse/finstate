@@ -1,12 +1,14 @@
+import { ModalLayer } from './common';
 import { TRANSFER_LABEL, transferInfo, type TransferInfo } from '../../domain/transfers';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { moveKey, openMoves } from '../../domain/openMoves';
 import { addDays } from '../../domain/util';
 import { dateShort, kr } from '../../domain/format';
-import { balanceSources, plSources } from '../../domain/ledger';
+import { balanceSources, isTransitRef, plSources, transitAccountId } from '../../domain/ledger';
 import type { Period } from '../../domain/types';
-import { useEngine } from '../../store/actions';
+import { setManual, useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
-import { Money, categoryLabel } from './common';
+import { AccountSelect, Money, categoryLabel } from './common';
 
 /**
  * "Hvor kommer beløbet fra?" – transaktioner, værdiændringer på aktiver/passiver og manuelle poster,
@@ -36,6 +38,7 @@ export function SourcesDialog({ title, refs, kind, period, onClose }: {
   }, [onClose]);
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal card" role="dialog" aria-label={title} onMouseDown={(ev) => ev.stopPropagation()}>
         <div className="card-head">
@@ -128,6 +131,7 @@ export function SourcesDialog({ title, refs, kind, period, onClose }: {
         </div>
       </div>
     </div>
+    </ModalLayer>
   );
 }
 
@@ -158,6 +162,14 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
     : balanceSources(e.ledger, refKey, period);
   const sign = side === 'asset' ? 1 : -1;
   const ownAccountId = refKey.startsWith('acc:') ? refKey.slice(4) : undefined;
+  // "Det, der er tilbage": bevægelser, der ikke er parret/går op (afstemte poster) – eller overførsler uden modpost (bankkonti).
+  const om = view === 'period' ? openMoves(data, e.ledger, e.resolved, e.txById, refKey, period) : undefined;
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const isOpen = (p: { txId?: string; openItemId?: string }) => { const k = moveKey(p); return !!k && !!om?.keys.has(k); };
+  const openCount = om ? new Set(src.moves.filter(isOpen).map(moveKey)).size + (om.primo ? 1 : 0) : 0;
+  const filtering = !!om && onlyOpen;
+  const shownMoves = filtering ? src.moves.filter(isOpen) : src.moves;
+  const openLabel = om?.mode === 'transfers' ? 'Mangler modpost' : 'Går ikke op';
   const acc = (id?: string) => data.accounts.find((a) => a.id === id);
 
   useEffect(() => {
@@ -182,11 +194,13 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
       if (p.date === bookStart) return { text: `Værdi pr. ${dateShort(v?.date ?? bookStart)} (dit tal)${v && v.date !== bookStart ? ' minus overførsler indtil da' : ''}`, where: 'åbning' };
       return { text: 'Værdiændring ud over dine overførsler (afkast/renter)', where: '' };
     }
+    if (p.date === bookStart && isTransitRef(refKey)) return { text: 'Penge undervejs ved bogføringsstart – tastet af dig under Åbningsbalance', where: 'åbning' };
     if (p.date === bookStart) return { text: 'Åbningssaldo (fra bankens saldo)', where: 'åbning' };
     return { text: 'Åbningssaldo', where: '' };
   };
 
   return (
+    <ModalLayer>
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal card" role="dialog" aria-label={label} onMouseDown={(ev) => ev.stopPropagation()}>
         <div className="card-head">
@@ -199,27 +213,47 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
             : <>{period.name} · {dateShort(period.start)} – {dateShort(period.end)}</>}
         </p>
 
-        {view === 'period' && (
+        {isTransitRef(refKey) && <TransitGuide refKey={refKey} period={period} onClose={onClose} />}
+
+        {om && (
+          <div className="row" style={{ marginBottom: 10, gap: 10 }}>
+            <div className="seg" role="radiogroup" aria-label="Vis">
+              <button role="radio" aria-checked={!onlyOpen} className={!onlyOpen ? 'on plain' : ''} onClick={() => setOnlyOpen(false)}>Alle</button>
+              <button role="radio" aria-checked={onlyOpen} className={onlyOpen ? 'on plain' : ''} onClick={() => setOnlyOpen(true)}>{openLabel} ({openCount})</button>
+            </div>
+            <span className="small ink2">{om.mode === 'transfers'
+              ? 'Interne overførsler, hvor den anden side ikke er fundet.'
+              : 'Det, der ikke er parret – eller er parret, men ikke går op. Det, der går op, er sorteret fra.'}</span>
+          </div>
+        )}
+
+        {view === 'period' && !filtering && (
           <div className="row" style={{ padding: '6px 0', borderBottom: '1px solid var(--line-strong)' }}>
             <b>Primo</b><span className="muted small">pr. {dateShort(primoDate)}</span><span className="spacer" /><b><Money precise v={sign * src.primo} /></b>
           </div>
         )}
+        {filtering && om?.primo !== undefined && (
+          <div className="row" style={{ padding: '6px 0', borderBottom: '1px solid var(--line-strong)' }}>
+            <b>Primo – ikke afklaret</b><span className="muted small">fra før perioden</span><span className="spacer" /><b><Money precise v={sign * om.primo} /></b>
+          </div>
+        )}
 
         <section className="modal-section" style={{ marginTop: 10 }}>
-          <div className="section-label">{view === 'primo' ? `Posteringer til og med ${dateShort(primoDate)}` : 'Bevægelser i perioden'} ({src.moves.length})</div>
-          {!src.moves.length ? <p className="muted small">{view === 'primo' ? 'Ingen posteringer før perioden – primo er 0.' : 'Ingen bevægelser i perioden.'}</p> : (
+          <div className="section-label">{view === 'primo' ? `Posteringer til og med ${dateShort(primoDate)}` : filtering ? `${openLabel} i perioden` : 'Bevægelser i perioden'} ({shownMoves.length})</div>
+          {!shownMoves.length ? <p className="muted small">{view === 'primo' ? 'Ingen posteringer før perioden – primo er 0.' : filtering ? (om!.primo !== undefined ? 'Ingen af periodens bevægelser – kun primo er ikke afklaret.' : `Alt går op ✓ – ${om!.mode === 'transfers' ? 'alle overførsler har en modpost' : 'intet er tilbage'}.`) : 'Ingen bevægelser i perioden.'}</p> : (
             <div className="modal-scroll">
               <table>
                 <thead><tr><th>Dato</th><th>Tekst</th><th>Fra/til</th><th>Overførsel</th><th className="num">Beløb</th><th /></tr></thead>
                 <tbody>
-                  {[...src.moves].sort((a, b) => (a.date < b.date ? -1 : 1)).map((p, i) => {
+                  {[...shownMoves].sort((a, b) => (a.date < b.date ? -1 : 1)).map((p, i) => {
                     const d = describe(p);
                     return (
                       <tr key={i}>
                         <td className="small">{dateShort(p.date)}</td>
                         <td className="ellipsis" style={{ maxWidth: 340 }} title={d.text}>{d.text}{d.note && <div className="small muted ellipsis">✎ {d.note}</div>}</td>
                         <td className="small muted">{d.where}</td>
-                        <td className="small">{'xfer' in d && d.xfer && <XferChip info={d.xfer} />}</td>
+                        <td className="small">{'xfer' in d && d.xfer && <XferChip info={d.xfer} />}
+                          {om?.mode === 'settle' && moveKey(p) && (om.carried.has(moveKey(p)!) ? <span className="chip" title="Tages med til næste periode">tages med</span> : isOpen(p) ? <span className="chip review" title="Ikke parret – eller i en gruppe, der ikke går op">går ikke op</span> : null)}</td>
                         <td className="num"><Money precise signed colored v={sign * p.amount} /></td>
                         <td className="num" style={{ whiteSpace: 'nowrap' }}>
                           {'xfer' in d && d.xfer && <button className="btn sm ghost" title="Se overførslen på Overførsler-siden – par, ophæv eller ret" onClick={() => { onClose(); useStore.getState().showTransfers({ txId: d.txId }); }}>Overførsler →</button>}
@@ -242,14 +276,26 @@ export function BalanceSourcesDialog({ refKey, label, side, period, view = 'peri
           </div>
         )}
 
+        {filtering && om ? (
+          <div className="row" style={{ marginTop: 12, borderTop: '1.5px solid var(--ink)', paddingTop: 10, gap: 8 }}>
+            <b>Tilbage i alt</b>
+            <span className="muted small">{om.mode === 'transfers' ? 'overførsler uden modpost' : `af ultimo ${kr(Math.abs(src.ultimo))} – resten går op`}</span>
+            <span className="spacer" />
+            {ownAccountId && <button className="btn sm ghost" onClick={() => { onClose(); useStore.getState().showTransfers(om.mode === 'transfers' ? { accountId: ownAccountId, status: 'missing' } : { settle: true, postId: ownAccountId }); }}>
+              {om.mode === 'transfers' ? 'Find modposterne →' : 'Afstem posten →'}</button>}
+            <b><Money precise v={sign * om.remaining} /></b>
+          </div>
+        ) : (
         <div className="row" style={{ marginTop: 12, borderTop: '1.5px solid var(--ink)', paddingTop: 10 }}>
           <b>{view === 'primo' ? 'Primo' : 'Ultimo'}</b>
           <span className="muted small">{view === 'primo' ? `pr. ${dateShort(primoDate)}` : `pr. ${dateShort(period.end)} = primo ${sign * (src.ultimo - src.primo) >= 0 ? '+' : '−'} ${kr(Math.abs(src.ultimo - src.primo))}`}</span>
           <span className="spacer" />
           <b><Money precise v={sign * src.ultimo} /></b>
         </div>
+        )}
       </div>
     </div>
+    </ModalLayer>
   );
 }
 
@@ -262,4 +308,81 @@ export function XferChip({ info }: { info: TransferInfo }) {
     : 'Den anden side af overførslen er ikke fundet';
   if (info.transitRef) return <span className="chip" title="Bogført mod penge undervejs fra forrige periode">Fra undervejs</span>;
   return <span className={`chip ${cls}`} title={tip}>{info.kind === 'pair' ? '⇄ ' : ''}{TRANSFER_LABEL[info.kind]}</span>;
+}
+
+/**
+ * Penge undervejs: hvad er det, hvor kommer beløbet fra – og hvordan løser man det? Med rettelser direkte her.
+ * "Ukendt modtager" = en intern overførsel, hvor der ikke er valgt, hvilken af dine konti pengene gik til
+ * (eller et beløb tastet ved bogføringsstart). "Undervejs til X" = pengene er sendt, men ikke fundet på X endnu.
+ */
+function TransitGuide({ refKey, period, onClose }: { refKey: string; period: Period; onClose: () => void }) {
+  const e = useEngine();
+  const { data } = e;
+  const update = useStore((st) => st.update);
+  const { bookStart } = data.settings;
+  const receiver = transitAccountId(refKey);
+  const receiverName = receiver ? data.accounts.find((a) => a.id === receiver)?.name ?? 'en slettet konto' : undefined;
+  const upTo = e.ledger.postings.filter((p) => p.ref === refKey && p.date <= period.end);
+  const total = upTo.reduce((sum, p) => sum + p.amount, 0);
+  const opening = refKey === 'transit' ? data.settings.openingTransit : 0;
+  const byTx = new Map<string, number>();
+  for (const p of upTo) if (p.txId) byTx.set(p.txId, (byTx.get(p.txId) ?? 0) + p.amount);
+  const rows = [...byTx].filter(([, v]) => v).map(([id, v]) => ({ tx: e.txById.get(id)!, v })).filter((x) => x.tx)
+    .sort((a, b) => (a.tx.date < b.tx.date ? 1 : -1));
+  // Kun transaktioner med én linje (intern uden modtager) kan rettes her – opdelte åbnes i Kategorisér.
+  const fixable = (id: string) => {
+    const r = e.resolved.get(id);
+    return !!r && r.lines.length === 1 && r.lines[0].type === 'internal' && !r.lines[0].targetAccountId && !r.lines[0].transitRef;
+  };
+  if (!total && !rows.length && !opening) return null;
+  return (
+    <div className="transit-guide">
+      <div className="transit-guide-head">
+        <b>{receiver ? `Penge sendt til ${receiverName}, som ikke er fundet dér` : 'Penge undervejs uden kendt modtager'}</b>
+        <span className="small">I alt <b><Money precise v={total} /></b> pr. {dateShort(period.end)}</span>
+      </div>
+      {receiver ? (
+        <p className="small">
+          Pengene er gået fra en af dine konti til <b>{receiverName}</b>, men indsætningen på {receiverName} er ikke fundet. Det er helt normalt ved årsskiftet
+          (overførslen lander først i det nye år). Ellers: mangler der data på {receiverName} (se <b>Importér</b>), eller er indsætningen bogført som noget andet?
+        </p>
+      ) : (
+        <p className="small">
+          Beløbet stammer fra <b>interne overførsler, hvor der ikke er valgt, hvilken af dine konti pengene gik til</b>{opening ? <> – og et beløb, der er tastet ved bogføringsstart</> : ''}.
+          Løs det ved at vælge modtagerkontoen herunder. Gik pengene til en anden person eller et firma, er det ikke en intern overførsel: åbn transaktionen og vælg en udgift (eller et udlæg).
+          Er det din egen konto, som ikke er i Finstate endnu (fx en opsparing), så tilføj den under <b>Aktiver &amp; passiver</b> først.
+        </p>
+      )}
+      <ol className="transit-steps small">
+        {opening !== 0 && (
+          <li>
+            <span className="grow"><b>Startbeløb {kr(opening)}</b> tastet som "penge undervejs" pr. {dateShort(bookStart)} (Åbningsbalance). Var der ikke penge på vej mellem dine konti ved start, skal det være 0.</span>
+            <button className="btn sm" onClick={() => update((d) => ({ ...d, settings: { ...d.settings, openingTransit: 0 } }))}>Sæt til 0</button>
+            <button className="btn sm ghost" onClick={() => { onClose(); useStore.getState().goTo({ view: 'balance', key: 'balance:bookstart' }); }}>Åbningsbalance →</button>
+          </li>
+        )}
+        {rows.slice(0, 25).map(({ tx, v }) => (
+          <li key={tx.id}>
+            <span className="small muted transit-date">{dateShort(tx.date)}</span>
+            <span className="grow ellipsis" title={tx.text}>{tx.text}<span className="muted"> · {data.accounts.find((a) => a.id === tx.accountId)?.name}</span></span>
+            <b className="num"><Money precise v={v} /></b>
+            {!receiver && fixable(tx.id) && (
+              <span className="transit-fix" title="Vælg den af dine konti, pengene gik til">
+                <AccountSelect className="sm" filter={(a) => a.id !== tx.accountId && !a.archived} placeholder="— gik til konto —"
+                  onChange={(id) => id && setManual([tx.id], { type: 'internal', targetAccountId: id })} />
+              </span>
+            )}
+            <button className="btn sm ghost" title="Åbn i Kategorisér – fx hvis det ikke er en intern overførsel" onClick={() => { onClose(); useStore.getState().showTx(tx.id); }}>Vis →</button>
+          </li>
+        ))}
+        {rows.length > 25 && <li className="muted">… og {rows.length - 25} til</li>}
+      </ol>
+      {receiver && (
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn sm" onClick={() => { onClose(); useStore.getState().showTransfers({ status: 'transit' }); }}>Se overførslerne, der er undervejs →</button>
+          <button className="btn sm ghost" onClick={() => { onClose(); useStore.getState().goTo({ view: 'import', key: `import:cover:${receiver}` }); }}>Mangler data på {receiverName}? →</button>
+        </div>
+      )}
+    </div>
+  );
 }

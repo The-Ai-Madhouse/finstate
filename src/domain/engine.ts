@@ -1,3 +1,5 @@
+import { kindIn } from './accountTypes';
+import { coverageIn } from './coverage';
 import { coveredRange } from './imports';
 import { isSettled, settleState } from './settle';
 import { compareFor, elapsedEnd, inProgress, yearPeriod } from './periods';
@@ -113,7 +115,7 @@ export function periodChecks(e: Engine, p: Period): Check[] {
     // To kilder: transaktioner uden kategori – og værdiposter, hvis uforklarede ændring ikke har en kategori.
     const uncatTx = txs.filter((t) => hasUncategorized(resolved.get(t.id)!));
     const valIds = new Set(ledger.postings.filter((x) => x.ref.startsWith('uncat:') && x.valuationId && x.amount && x.date >= p.start && x.date <= p.end).map((x) => x.valuationId!));
-    const uncatPosts = data.accounts.filter((a) => a.kind === 'valuation' && data.valuations.some((v) => v.accountId === a.id && valIds.has(v.id)));
+    const uncatPosts = data.accounts.filter((a) => kindIn(a, p) === 'valuation' && data.valuations.some((v) => v.accountId === a.id && valIds.has(v.id)));
     const detail = `Indtægter ${kr(st.uncategorized.income)}, udgifter ${kr(st.uncategorized.expense)}`;
     if (uncatTx.length) out.push(withTarget({ id: 'uncat', level: 'warn', title: `${uncatTx.length} ${uncatTx.length === 1 ? 'transaktion' : 'transaktioner'} uden kategori`, detail }, { view: 'ledger', key: 'ledger:uncat', first: true, ctx: { ledgerFilter: { status: 'uncat' } } }));
     for (const a of uncatPosts) out.push(withTarget({ id: `uncat-post-${a.id}`, level: 'warn', title: `${a.name}: den uforklarede ændring har ingen kategori`, detail: 'Vælg, hvad den bogføres som (fx afkast eller renter).' }, { view: 'balance', key: `post:${a.id}:category`, ctx: { open: a.id } }));
@@ -145,7 +147,7 @@ export function periodChecks(e: Engine, p: Period): Check[] {
   }
 
   // 5. Værdier
-  for (const acc of data.accounts.filter((a) => a.kind === 'valuation' && listed(a))) {
+  for (const acc of data.accounts.filter((a) => kindIn(a, p) === 'valuation' && listed(a))) {
     const has = data.valuations.some((v) => v.accountId === acc.id && v.date === p.end);
     if (!has) out.push(inProgress(p)
       ? withTarget({ id: `val-${acc.id}`, level: 'info', title: `${acc.name}: angiv værdi pr. ${p.end}, når året er slut` }, { view: 'balance', key: `post:${acc.id}:ultimo` })
@@ -209,6 +211,8 @@ export interface Coverage {
   coversEnd: boolean;
   /** Brugeren har accepteret, at data ikke dækker hele perioden – ingen advarsel. */
   accepted: boolean;
+  /** Huller i data inden for perioden (fra–til). */
+  gaps: [string, string][];
 }
 
 /** Dækker de importerede bankdata perioden – for hver bankkonto? */
@@ -218,15 +222,17 @@ export function importCoverage(data: AppData, p: Period, today = new Date().toIS
     // Samme konti som periodens kontroller: periodens liste – ellers alle ikke-arkiverede.
     .filter((a) => a.kind === 'bank' && (p.accountIds ? p.accountIds.includes(a.id) : !a.archived))
     .map((a) => {
-      const { first, last } = coveredRange(data, a.id);
+      // Kun data inden for perioden tæller (et 2024-regnskab skal ikke se 2026-data – og omvendt).
+      const c = coverageIn(data, a.id, p, today);
       return {
         accountId: a.id,
         name: a.name,
-        first,
-        last,
-        coversStart: !!first && !!last && first <= addDays(p.start, 14) && last >= addDays(p.start, -1),
-        coversEnd: !!last && last >= addDays(effectiveEnd, -14),
+        first: c.first,
+        last: c.last,
+        coversStart: !!c.first && !c.gaps.some(([f]) => f === p.start),
+        coversEnd: !!c.last && !c.gaps.some(([, t]) => t === effectiveEnd),
         accepted: !!p.coverageOk?.includes(a.id),
+        gaps: c.gaps,
       };
     });
 }

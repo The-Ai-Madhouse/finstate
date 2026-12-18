@@ -1,3 +1,4 @@
+import { isValuationAny } from '../../domain/accountTypes';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { childrenOf, descendants, flattenTree, categoryPath, moveCategory } from '../../domain/categories';
 import { defaultCategories, newCategoryId } from '../../domain/defaults';
@@ -48,7 +49,7 @@ export function CategoriesSettings() {
   // Poster, du taster selv, hvor kategorien tager den uforklarede ændring (fx afkast eller renter).
   const unexplained = useMemo(() => {
     const m = new Map<string, string[]>();
-    for (const a of data.accounts) if (a.kind === 'valuation' && a.defaultCategoryId && !a.archived) m.set(a.defaultCategoryId, [...(m.get(a.defaultCategoryId) ?? []), a.name]);
+    for (const a of data.accounts) if (isValuationAny(a) && a.defaultCategoryId && !a.archived) m.set(a.defaultCategoryId, [...(m.get(a.defaultCategoryId) ?? []), a.name]);
     return m;
   }, [data.accounts]);
 
@@ -116,7 +117,7 @@ export function CategoriesSettings() {
         </div>
         {vals.length > 0 && (
           <div className="cat-meta">
-            {data.accounts.filter((a) => a.kind === 'valuation' && a.defaultCategoryId === c.id && !a.archived).map((a) => (
+            {data.accounts.filter((a) => isValuationAny(a) && a.defaultCategoryId === c.id && !a.archived).map((a) => (
               <button key={a.id} className="cat-unexplained" title="Kategorien tager den del af postens værdiændring, som dine overførsler ikke forklarer – klik for at se posten i Aktiver & passiver"
                 onClick={() => showPost(a.id, 'category')}>
                 ↻ Uforklaret ændring på {a.name}

@@ -1,0 +1,8 @@
+<!-- Finstates ikon "fs." – kilden til scripts/mac/icon-1024.png (Mac-appen) og public/favicon.png.
+     Teksten er sat med Plus Jakarta Sans 800 (appens skrifttype); PNG-filerne er tegnet med den, så de ser ens ud overalt. -->
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs><linearGradient id="fg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#21493a"></stop><stop offset="1" stop-color="#173a2a"></stop></linearGradient>
+  <filter id="sh" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.28"></feDropShadow></filter></defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#fg)" filter="url(#sh)"></rect>
+  <g id="mark" transform="translate(275.2376403808594,691.5)"><text id="t" x="0" y="0" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="440" letter-spacing="-22" fill="#f4f8f1">fs</text><circle id="dot" r="44" fill="#3fcf6a" cx="429.52471923828125" cy="-44"></circle></g>
+</svg>
