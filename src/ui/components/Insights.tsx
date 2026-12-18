@@ -330,8 +330,118 @@ export function Insights({ period, equityOpen, result, incomeTotal, expenseTotal
           )}
         </div>
       </div>
+      <AssetStack posts={posts} primo={primo} rows={rows} months={months} withYear={withYear} />
       <CategoryTrend period={period} months={months} withYear={withYear} defaultIds={top.filter((id) => id !== 'uncat').slice(0, 1)} onSelect={setDetail} />
     </section>
+  );
+}
+
+const ASSET_KEY = 'finstate:ui:assetStack';
+const STACK_MAX = 6;
+
+/**
+ * Fordelingen af aktiverne gennem perioden: ét lag pr. post (de største hver for sig, resten som "Andre"), stablet oven
+ * på hinanden ved primo og hver måneds udgang. Beløb eller andel (100 %). Negative saldi (fx et overtrukket kort) tæller
+ * som 0 i stakken og nævnes i tooltippen.
+ */
+function AssetStack({ posts, primo, rows, months, withYear }: { posts: BsRow[]; primo: Map<string, number>; rows: MonthRow[]; months: string[]; withYear: boolean }) {
+  const [state, setState] = useState<{ share?: boolean; table?: boolean }>(() => { try { return JSON.parse(localStorage.getItem(ASSET_KEY) ?? '{}'); } catch { return {}; } });
+  const set = (p: Partial<typeof state>) => { const n = { ...state, ...p }; setState(n); try { localStorage.setItem(ASSET_KEY, JSON.stringify(n)); } catch { /* ok */ } };
+  const [hover, setHover] = useState<number>();
+  const points = [primo, ...rows.map((r) => r.balances)];
+  const labels = ['Primo', ...months.map((m) => mLabel(m, withYear))];
+  const full = ['primo', ...months.map((m) => `ultimo ${mLabel(m, true)}`)];
+  const assets = posts.filter((p) => p.side === 'asset' || points.some((b) => (b.get(p.ref) ?? 0) > 0));
+  const peak = (ref: string) => Math.max(0, ...points.map((b) => b.get(ref) ?? 0));
+  const sorted = assets.filter((p) => peak(p.ref) > 0).sort((a, b) => peak(b.ref) - peak(a.ref));
+  if (sorted.length === 0) return null;
+  const COLORS = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)', 'var(--series-6)'];
+  const own = sorted.length > STACK_MAX ? sorted.slice(0, STACK_MAX - 1) : sorted;
+  const rest = sorted.slice(own.length);
+  const val = (b: Map<string, number>, ref: string) => Math.max(0, b.get(ref) ?? 0);
+  const layers = [
+    ...own.map((p, i) => ({ key: p.ref, label: p.label, color: COLORS[i], values: points.map((b) => val(b, p.ref)) })),
+    ...(rest.length ? [{ key: 'rest', label: `Andre (${rest.length})`, color: 'var(--series-other)', values: points.map((b) => rest.reduce((a, p) => a + val(b, p.ref), 0)) }] : []),
+  ];
+  const totals = points.map((_, i) => layers.reduce((a, l) => a + l.values[i], 0));
+  const shown = (l: (typeof layers)[number], i: number) => (state.share ? (totals[i] ? l.values[i] / totals[i] : 0) : l.values[i]);
+  // Kun poster, der er aktiver i perioden (fx et overtrukket kort) – ikke lån.
+  const negatives = (i: number) => sorted.filter((p) => (points[i].get(p.ref) ?? 0) < 0);
+
+  const tk = state.share ? [0, 0.25, 0.5, 0.75, 1] : ticks(0, Math.max(1, ...totals));
+  const y1 = tk[tk.length - 1];
+  const iw = W - PAD.l - PAD.r, ih = H - PAD.t - PAD.b;
+  const y = (v: number) => PAD.t + ih - (v / (y1 || 1)) * ih;
+  const n = points.length;
+  const x = (i: number) => PAD.l + (n === 1 ? iw / 2 : (iw * i) / (n - 1));
+  // Lagene stables nedefra: den største post nederst.
+  const acc = points.map(() => 0);
+  const areas = layers.map((l) => {
+    const lo = acc.slice();
+    points.forEach((_, i) => { acc[i] += shown(l, i); });
+    const top = points.map((_, i) => `${x(i)},${y(acc[i])}`);
+    const bottom = points.map((_, i) => `${x(i)},${y(lo[i])}`).reverse();
+    return { ...l, d: `M${top.join(' L')} L${bottom.join(' L')} Z` };
+  });
+  const fmt = (v: number) => (state.share ? `${Math.round(v * 100)} %` : krs(v));
+  const pct = (v: number, i: number) => (totals[i] ? `${Math.round((v / totals[i]) * 100)} %` : '–');
+  const tipLeft = hover === undefined ? 0 : Math.min(85, Math.max(15, (x(hover) / W) * 100));
+  return (
+    <div className="asset-stack">
+      <div className="row" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+        <h3 className="viz-title grow asset-stack-title">Fordelingen af dine aktiver gennem perioden</h3>
+        <div className="seg" role="radiogroup" aria-label="Vis som">
+          <button role="radio" aria-checked={!state.share} className={!state.share ? 'on plain' : ''} onClick={() => set({ share: false })}>Beløb</button>
+          <button role="radio" aria-checked={!!state.share} className={state.share ? 'on plain' : ''} onClick={() => set({ share: true })}>Andel</button>
+        </div>
+        <button className="btn sm ghost" onClick={() => set({ table: !state.table })}>{state.table ? 'Vis som graf' : 'Vis som tabel'}</button>
+      </div>
+      <div className="viz-legend">{layers.slice().reverse().map((l) => <span key={l.key}><i style={{ background: l.color }} />{l.label}</span>)}<span className="muted">· aktiver i alt ultimo {kr(totals[n - 1])}</span></div>
+      {state.table ? (
+        <div className="table-wrap">
+          <table className="small viz-table">
+            <thead><tr><th>Post</th>{labels.map((m) => <th key={m} className="num">{m}</th>)}</tr></thead>
+            <tbody>
+              {layers.map((l) => <tr key={l.key}><td><i className="viz-swatch" style={{ background: l.color }} />{l.label}</td>{l.values.map((v, i) => <td key={i} className="num">{state.share ? pct(v, i) : v ? krs(v) : '–'}</td>)}</tr>)}
+              <tr><td><b>I alt</b></td>{totals.map((v, i) => <td key={i} className="num"><b>{krs(v)}</b></td>)}</tr>
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="viz-wrap" onMouseLeave={() => setHover(undefined)}>
+          <svg viewBox={`0 0 ${W} ${H}`} className="viz" role="img" aria-label={`Aktiver fordelt på ${layers.map((l) => l.label).join(', ')}`}>
+            {tk.map((v) => (
+              <g key={v}>
+                <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className={v === 0 ? 'viz-zero' : 'viz-grid'} />
+                <text x={PAD.l - 6} y={y(v) + 4} className="viz-tick" textAnchor="end">{fmt(v)}</text>
+              </g>
+            ))}
+            {areas.map((a) => <path key={a.key} d={a.d} fill={a.color} className="viz-area" />)}
+            {hover !== undefined && <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={PAD.t + ih} className="viz-cross strong" />}
+            {labels.map((m, i) => {
+              const every = Math.ceil(n / 13);
+              const w = n === 1 ? iw : iw / (n - 1);
+              return (
+                <g key={m}>
+                  {(i % every === 0 || i === n - 1) && <text x={x(i)} y={H - 8} className="viz-tick" textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}>{m}</text>}
+                  <rect x={x(i) - w / 2} y={PAD.t} width={w} height={ih} fill="transparent" tabIndex={0} aria-label={full[i]} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} />
+                </g>
+              );
+            })}
+          </svg>
+          {hover !== undefined && (
+            <div className="viz-tip" style={{ left: `${tipLeft}%` }}>
+              <div className="viz-tip-title">{full[hover][0].toUpperCase() + full[hover].slice(1)}</div>
+              {layers.slice().reverse().filter((l) => l.values[hover] > 0).map((l) => (
+                <div key={l.key} className="viz-tip-row"><span><i style={{ background: l.color }} />{l.label}</span><b>{kr(l.values[hover])}</b><span className="muted">{pct(l.values[hover], hover)}</span></div>
+              ))}
+              <div className="viz-tip-row sep"><span>Aktiver i alt</span><b>{kr(totals[hover])}</b></div>
+              {negatives(hover).length > 0 && <div className="viz-tip-hint">Negativ saldo tæller som 0: {negatives(hover).map((p) => p.label).join(', ')}</div>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
