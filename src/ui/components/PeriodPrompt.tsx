@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { inPeriod } from '../../domain/engine';
 import { dateDa } from '../../domain/format';
+import { addDays } from '../../domain/util';
 import type { Period } from '../../domain/types';
 import { withNewPeriod } from '../../domain/accountTypes';
 export { withNewPeriod };
@@ -41,7 +42,11 @@ export function PeriodForm({ onDone, submitLabel = 'Start', onCancel, secondary 
   const data = useStore((s) => s.data);
   const years = [...new Set(data.txs.map((t) => Number(t.date.slice(0, 4))))];
   const thisYear = new Date().getFullYear();
-  const yearOptions = [...new Set([...years, thisYear, thisYear - 1, thisYear - 2])].sort((a, b) => b - a);
+  // Alle år fra næste år og 15 år tilbage (og længere, hvis du har data fra før) – også år uden data endnu.
+  const oldest = Math.min(thisYear - 15, ...years);
+  const yearOptions = Array.from({ length: thisYear + 1 - oldest + 1 }, (_, i) => thisYear + 1 - i);
+  const has = new Set(years);
+  const made = new Set(data.periods.map((p) => Number(p.start.slice(0, 4))));
   // Standard: er der gået et halvt år, starter man på i år (og kan vise 1. halvår i Regnskab) – ellers sidste år.
   const defaultYear = new Date().getMonth() >= 6 ? thisYear : thisYear - 1;
   const [year, setYear] = useState<number>(defaultYear);
@@ -52,7 +57,11 @@ export function PeriodForm({ onDone, submitLabel = 'Start', onCancel, secondary 
   const exists = data.periods.find((p) => p.start === candidate.start && p.end === candidate.end);
   const txCount = data.txs.filter((t) => inPeriod(t, candidate)).length;
   const running = inProgress(candidate);
+  // Har du selv sat bogføringsstart, og ligger året før den, flyttes den, så året kommer med.
+  const { bookStart, bookStartSet } = data.settings;
+  const moveStart = !exists && bookStartSet && candidate.start <= bookStart ? addDays(candidate.start, -1) : undefined;
   const submit = () => {
+    if (moveStart) useStore.getState().update((d) => ({ ...d, settings: { ...d.settings, bookStart: moveStart } }));
     startStatement(exists ?? candidate);
     onDone?.();
   };
@@ -61,18 +70,19 @@ export function PeriodForm({ onDone, submitLabel = 'Start', onCancel, secondary 
     <div className="period-form" onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}>
       <div className="row">
         <label className="field">År
-          <SearchCombo className="combo-narrow" options={yearOptions.map((y) => ({ id: String(y), label: String(y) }))} value={String(year)}
+          <SearchCombo className="combo-narrow" options={yearOptions.map((y) => ({ id: String(y), label: String(y), hint: made.has(y) ? '· findes' : has.has(y) ? '· har data' : undefined }))} value={String(year)}
             onChange={(v) => { if (v) setYear(Number(v)); }} searchPlaceholder="Søg år…" ariaLabel="År" />
         </label>
         <label className="field grow">Navn
           <input value={name} placeholder={preset.name} onChange={(e) => setName(e.target.value)} />
         </label>
       </div>
-      <div className="row small" style={{ marginTop: 12, flexWrap: 'nowrap' }}>
-        <span className="ink2 ellipsis">
+      <div className="row small" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+        <span className="ink2" style={{ flex: '1 1 220px' }}>
           {dateDa(candidate.start)} – {dateDa(candidate.end)}{data.txs.length ? ` · ${txCount} transaktioner` : ''}
           {running && !exists && <> · året er i gang</>}
           {exists && <> · <b>findes allerede</b></>}
+          {moveStart && <div className="muted">Bogføringsstart flyttes fra {dateDa(bookStart)} til {dateDa(moveStart)}, så året kommer med.</div>}
         </span>
         <span className="spacer" />
         {onCancel && <button className="btn sm ghost" onClick={onCancel}>Annullér</button>}
@@ -130,7 +140,10 @@ export function StatementSwitcher() {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!pop.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Element;
+      // Listerne fra et valgfelt (fx År) ligger oven på siden, ikke inde i popoveren – et klik dér er ikke "udenfor".
+      if (t.closest?.('.combo-list')) return;
+      if (!pop.current?.contains(t) && !btn.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onDown);

@@ -4,7 +4,10 @@ import { emptyData } from '../domain/defaults';
 import { inPeriod, withAutoBookStart } from '../domain/engine';
 import { VIEW_LABEL, decodeHash, encodeHash, sameRoute, type NavTarget, type Route, type View } from '../domain/nav-target';
 import type { TxFilter } from '../domain/txfilter';
-import type { AppData } from '../domain/types';
+import type { AppData, Classification } from '../domain/types';
+import { clientBackend, type ClientKind } from './clientStore';
+import { PHONE, onPhone } from '../phone';
+import type { DriveStatus } from '../../server/drive';
 
 export type { View, NavTarget } from '../domain/nav-target';
 
@@ -25,11 +28,22 @@ interface State {
   /** Hvad der skal fremhæves på siden, man lige er kommet til ("Gå til", "Vis →" …). */
   focus?: Focus;
   navNotice?: NavNotice;
+  /** Kan der gås tilbage/frem i historikken (frem/tilbage-knapperne)? */
+  navBack?: boolean;
+  navForward?: boolean;
   setNavNotice: (n?: NavNotice) => void;
   storageError?: string;
   saveStatus: SaveStatus;
+  /** Google Drev: status fra serveren (se src/store/drive.ts). */
+  drive?: DriveStatus;
+  /** En anden enhed (eller fane) har gemt noget nyere, mens der er ændringer her: brugeren vælger. */
+  saveConflict?: boolean;
+  /** Telefonen: tæller op, når man prøver noget, der kun kan gøres på computeren. */
+  readOnlyNotice?: number;
   /** Login udløbet/logget ud – vis login igen. */
   authLost?: boolean;
+  /** Mac-appens applås: låst (Touch ID / Mac-adgangskode for at låse op). Ændringer gemmes, når der er låst op igen. */
+  appLocked?: boolean;
   /** Kategorisér: søgning og filtre huskes, når man går væk og kommer tilbage. */
   ledgerFilter: LedgerFilter;
   setLedgerFilter: (patch: Partial<LedgerFilter>) => void;
@@ -37,6 +51,11 @@ interface State {
   resetLedgerFilter: () => void;
   update: (recipe: (d: AppData) => AppData) => void;
   replaceAll: (d: AppData) => void;
+  /** Fortryd/gentag (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z) – kun i denne session. */
+  undoStack: UndoEntry[];
+  redoStack: UndoEntry[];
+  undo: () => UndoEntry | undefined;
+  redo: () => UndoEntry | undefined;
   markExported: () => void;
   /** Gå til en side (en ny post i browserens historik, så Tilbage virker). */
   setView: (v: View, settingsTab?: string) => void;
@@ -51,8 +70,8 @@ interface State {
   linkPick?: LinkPick;
   setLinkPick: (pick?: LinkPick) => void;
   /** Valgt par, der venter på at blive bekræftet (og evt. hvor resten skal hen). */
-  pairDraft?: { pick: LinkPick; otherId: string };
-  setPairDraft: (draft?: { pick: LinkPick; otherId: string }) => void;
+  pairDraft?: { pick: LinkPick; otherIds: string[] };
+  setPairDraft: (draft?: { pick: LinkPick; otherIds: string[] }) => void;
   /** Skift financial statement. replace: automatisk skift (fx efter sletning) – ingen ny post i historikken. */
   setPeriod: (id?: string, opts?: { replace?: boolean }) => void;
 }
@@ -61,7 +80,13 @@ interface State {
  * Vælg en anden transaktion (søg eller klik i listen):
  *  plain = almindelige transaktioner (fx udlæg og indbetaling) · post = par på en afstemt post (fx udlæg ↔ tilbagebetaling) · bank = find modposten til en overførsel mellem dine konti
  */
-export type LinkPick = { txId: string; mode: 'plain' | 'post' | 'bank'; postId?: string; periodId?: string };
+export type LinkPick = {
+  txId: string; mode: 'plain' | 'post' | 'bank'; postId?: string; periodId?: string;
+  /** De valgte (klik for at vælge/fravælge, Enter for at parre). En overførsel mellem dine konti har kun én modpost. */
+  others?: string[];
+  /** Det, man allerede har valgt i parringsvinduet (fx Intern → en post) – huskes, når man går tilbage og vælger videre. */
+  cls?: Classification;
+};
 
 export type LedgerFilter = TxFilter;
 export const DEFAULT_LEDGER_FILTER: LedgerFilter = { q: '', type: 'all', status: 'all', withNote: false, sort: 'date-asc' };
@@ -69,7 +94,11 @@ export const DEFAULT_LEDGER_FILTER: LedgerFilter = { q: '', type: 'all', status:
 const KEY = 'finstate:v1';
 
 /** Hvor gemmes der lige nu? file = krypteret i datafilen (via serveren); error = serveren kunne ikke gemme. */
-export interface SaveStatus { mode: 'loading' | 'file' | 'error'; dir?: string; savedAt?: string; error?: string }
+export interface SaveStatus {
+  mode: 'loading' | 'file' | 'error'; dir?: string; savedAt?: string; error?: string; /** Kører lokalt uden login. */ local?: boolean;
+  /** Demo: data ligger kun i hukommelsen i fanen (npm run demo). */
+  client?: ClientKind;
+}
 
 let hydrated = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -84,19 +113,45 @@ const setStatus = (patch: Partial<SaveStatus>) => {
 };
 
 /** Login er udløbet (eller logget ud et andet sted): vis login igen – data bliver liggende til bagefter. */
-const lost = () => useStore.setState({ authLost: true });
+const lost = (appLocked = false) => useStore.setState(appLocked ? { appLocked: true } : { authLost: true });
+/** Svarede serveren "låst" (applåsen) i stedet for "ikke logget ind"? */
+const isAppLocked = async (r: Response) => ((await r.clone().json().catch(() => ({}))) as { appLocked?: boolean }).appLocked === true;
 
 /** Kun én gemning ad gangen – så en ældre gemning aldrig kan lande efter en nyere. */
 let inFlight = false;
 
-async function putFile(text: string) {
+/** Udgaven på serveren, som data her bygger på – så en gammel fane aldrig overskriver ændringer fra en anden enhed. */
+let rev: string | undefined;
+/** Data, som de sidst så ud på serveren (samme objekt = intet ændret siden). */
+let syncedData: AppData | undefined;
+const TAB = Math.random().toString(36).slice(2);
+const dataUrl = (extra = '') => `/api/data?tab=${TAB}${rev === undefined ? '' : `&base=${rev}`}${extra}`;
+
+async function putFile(text: string, force = false) {
   inFlight = true;
+  const sent = useStore.getState().data;
   try {
-    const r = await fetch('/api/data', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
+    // Demo: data ligger kun i hukommelsen – intet sendes til serveren.
+    const client = clientBackend();
+    if (client) {
+      await client.write(text);
+      setStatus({ mode: 'file', savedAt: new Date().toISOString(), error: undefined });
+      return;
+    }
+    const r = await fetch(dataUrl(force ? '&force' : ''), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
     // Gem altid den NYESTE tilstand igen (lastWritten) – aldrig den, der fejlede, hvis der er kommet nyere ændringer.
-    if (r.status === 401) { pending = lastWritten ?? text; if (timer) clearTimeout(timer); timer = undefined; lost(); return; }
+    if (r.status === 401) { pending = lastWritten ?? text; if (timer) clearTimeout(timer); timer = undefined; lost(await isAppLocked(r)); return; }
+    if (r.status === 409) {
+      // Er data her ikke ændret (kun fx valgt periode), hentes den nyeste udgave bare.
+      if (useStore.getState().data === syncedData) { pending = undefined; await refreshFromServer(); }
+      else { pending = lastWritten ?? text; useStore.setState({ saveConflict: true }); }
+      return;
+    }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
-    setStatus({ mode: 'file', savedAt: new Date().toISOString(), error: undefined });
+    const ok = (await r.json()) as { rev: string; savedAt: string };
+    rev = ok.rev;
+    syncedData = sent;
+    setStatus({ mode: 'file', savedAt: ok.savedAt, error: undefined });
   } catch (e) {
     pending = lastWritten ?? text;
     // Prøv igen om lidt – også selvom intet ændres i mellemtiden.
@@ -106,7 +161,8 @@ async function putFile(text: string) {
   } finally {
     inFlight = false;
     // Kom der ændringer, mens vi gemte, så gem dem nu (medmindre en genforsøg/debounce allerede venter).
-    if (pending !== undefined && !timer && !useStore.getState().authLost) flushSave();
+    if (pending !== undefined && !timer && !useStore.getState().authLost && !useStore.getState().appLocked) flushSave();
+    else if (pending === undefined) onSaved?.();
   }
 }
 
@@ -114,13 +170,70 @@ export function flushSave() {
   if (timer) clearTimeout(timer);
   timer = undefined;
   if (inFlight) return; // putFile gemmer det ventende, når den er færdig
+  if (useStore.getState().saveConflict) return; // brugeren skal vælge først
   if (pending !== undefined) { const t = pending; pending = undefined; void putFile(t); }
 }
+
+/** Kaldes, når alt er gemt på serveren (Google Drev-status opdateres kort efter). */
+let onSaved: (() => void) | undefined;
+export const setOnSaved = (f?: () => void) => { onSaved = f; };
+
+/** Er alt her gemt på serveren? */
+export const isSaved = () => pending === undefined && !inFlight && !timer;
+export const currentRev = () => rev;
+
+/** Vent, til alt er gemt (højst nogle sekunder). false: der er stadig noget, der ikke er gemt. */
+export async function saveNow(): Promise<boolean> {
+  flushSave();
+  for (let i = 0; i < 100 && !isSaved() && !useStore.getState().saveConflict; i++) await new Promise((r) => setTimeout(r, 100));
+  return isSaved();
+}
+
+/** Hent udgaven fra serveren (fx ændret på en anden enhed). Siden og den valgte periode bliver stående. */
+export async function refreshFromServer(discardMine = false): Promise<void> {
+  const before = useStore.getState().data;
+  const r = await fetch('/api/data', { cache: 'no-store' });
+  if (r.status === 401) { lost(await isAppLocked(r)); return; }
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const next = JSON.parse(await r.text()) as { state?: { data?: AppData } };
+  if (!next.state?.data) return;
+  // Er der rettet noget, mens vi hentede, så lad gemningen opdage det og spørge.
+  if (!discardMine && useStore.getState().data !== before) return;
+  if (timer) clearTimeout(timer);
+  timer = undefined; pending = undefined;
+  rev = r.headers.get('X-Finstate-Rev') ?? undefined;
+  const data = loaded(next.state.data);
+  syncedData = data;
+  receiving = true;
+  try { // Fortryd ville ellers rulle den anden enheds ændringer tilbage.
+    useStore.setState({ data, saveConflict: false, undoStack: [], redoStack: [] }); } finally { receiving = false; }
+}
+
+/** Konflikt ved gemning: behold data her (den anden udgave gemmes som automatisk version). */
+export async function keepMine() {
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+  const t = pending ?? lastWritten;
+  pending = undefined;
+  useStore.setState({ saveConflict: false });
+  if (t !== undefined) await putFile(t, true);
+}
+
+/** Telefonen: vis en nyere udgave fra Google Drev. Siden og den valgte periode bliver stående. */
+export function receiveData(text: string) {
+  const next = JSON.parse(text) as { state?: { data?: AppData } };
+  if (next.state?.data) useStore.setState({ data: loaded(next.state.data), undoStack: [], redoStack: [] });
+}
+
+let receiving = false;
+/** Nye felter i fremtidige versioner får standardværdier. */
+const loaded = (d: Partial<AppData>): AppData => withAutoBookStart({ ...emptyData(), ...d, settings: { ...emptyData().settings, ...d.settings } });
 
 // Gem det sidste, når fanen lukkes (sendBeacon overlever, at siden forsvinder – cookien følger med).
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
-    if (pending !== undefined) navigator.sendBeacon('/api/data', new Blob([pending], { type: 'application/json' }));
+    if (clientBackend()) { flushSave(); return; }
+    if (pending !== undefined) navigator.sendBeacon(dataUrl('&last'), new Blob([pending], { type: 'application/json' }));
     pending = undefined;
   });
 }
@@ -135,16 +248,28 @@ const dropLegacy = () => { try { localStorage.removeItem(LEGACY_KEY); } catch { 
  */
 const fileStorage: StateStorage = {
   getItem: async () => {
+    const client = clientBackend();
+    if (client) {
+      setStatus({ mode: 'file', dir: client.label, error: undefined, client: client.kind });
+      lastWritten = undefined;
+      return client.read();
+    }
     const info = await fetch('/api/storage', { cache: 'no-store' });
-    if (info.status === 401) { lost(); throw new Error('Ikke logget ind'); }
+    if (info.status === 401) { const locked = await isAppLocked(info); lost(locked); throw new Error(locked ? 'Finstate er låst' : 'Ikke logget ind'); }
     if (!info.ok) throw new Error((await info.json().catch(() => ({}))).error ?? `HTTP ${info.status}`);
-    const meta = (await info.json()) as { dir: string; exists: boolean; savedAt?: string };
-    setStatus({ mode: 'file', dir: meta.dir, savedAt: meta.savedAt, error: undefined });
+    let meta = (await info.json()) as { dir: string; exists: boolean; savedAt?: string; local?: boolean; drive?: boolean };
+    if (meta.drive) {
+      // Hent først det nyeste fra Google Drev – men vent ikke længe (fx uden internet).
+      const s = await fetch('/api/drive/sync', { method: 'POST', body: '{}', signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() as Promise<DriveStatus> : undefined)).catch(() => undefined);
+      if (s) { useStore.setState({ drive: s }); meta = { ...meta, exists: meta.exists || s.rev !== '' }; }
+    }
+    setStatus({ mode: 'file', dir: meta.dir, savedAt: meta.savedAt, error: undefined, local: !!meta.local });
     const local = legacyLocal();
     if (meta.exists) {
       const r = await fetch('/api/data', { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const text = await r.text();
+      rev = r.headers.get('X-Finstate-Rev') ?? undefined;
       dropLegacy();
       return text;
     }
@@ -159,12 +284,26 @@ const fileStorage: StateStorage = {
     // og uden dette ville hver gemning udløse en ny gemning i ring.
     if (v === lastWritten) return;
     lastWritten = v;
+    if (receiving) return; // kommer lige fra serveren
     pending = v;
     if (timer) clearTimeout(timer);
     timer = setTimeout(flushSave, 400);
   },
   removeItem: () => {},
 };
+
+/** En tilstand, man kan fortryde tilbage til – og hvor man stod (så man kan føres derhen igen). */
+export interface UndoEntry { data: AppData; focusTx?: string; view?: View }
+const UNDO_MAX = 100;
+const stamp = (d: AppData): AppData => ({ ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } });
+/** På telefonen kan data kun ses. */
+const blocked = (s: { readOnlyNotice?: number }) => ({ readOnlyNotice: (s.readOnlyNotice ?? 0) + 1 });
+/** Husk den nuværende tilstand før en ændring. Data er uforanderlige, så det koster kun en reference. */
+function pushUndo(s: { data: AppData; undoStack: UndoEntry[]; view: View }): Pick<State, 'undoStack' | 'redoStack'> {
+  const row = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-txrow],[data-ledgerrow]') : null;
+  const focusTx = row?.dataset.txrow ?? row?.dataset.ledgerrow;
+  return { undoStack: [...s.undoStack.slice(-(UNDO_MAX - 1)), { data: s.data, focusTx, view: s.view }], redoStack: [] };
+}
 
 export const useStore = create<State>()(
   persist(
@@ -177,12 +316,32 @@ export const useStore = create<State>()(
       resetLedgerFilter: () => set((s) => ({ ledgerFilter: { ...DEFAULT_LEDGER_FILTER, sort: s.ledgerFilter.sort } })),
       update: (recipe) =>
         set((s) => {
-          const d = withAutoBookStart(recipe(s.data));
-          return { data: { ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } } };
+          if (PHONE) return blocked(s);
+          const r = recipe(s.data);
+          if (r === s.data) return {};
+          const d = withAutoBookStart(r);
+          return { data: { ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } }, ...pushUndo(s) };
         }),
       replaceAll: (raw) => {
+        if (PHONE) { set(blocked); return; }
         const d = withAutoBookStart(raw);
-        set({ data: { ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } } });
+        set((s) => ({ data: { ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } }, ...pushUndo(s) }));
+      },
+      undoStack: [],
+      redoStack: [],
+      undo: () => {
+        const s = get();
+        const prev = s.undoStack[s.undoStack.length - 1];
+        if (!prev) return undefined;
+        set({ data: stamp(prev.data), undoStack: s.undoStack.slice(0, -1), redoStack: [...s.redoStack, { data: s.data, focusTx: prev.focusTx, view: prev.view }] });
+        return prev;
+      },
+      redo: () => {
+        const s = get();
+        const next = s.redoStack[s.redoStack.length - 1];
+        if (!next) return undefined;
+        set({ data: stamp(next.data), redoStack: s.redoStack.slice(0, -1), undoStack: [...s.undoStack, { data: s.data, focusTx: next.focusTx, view: next.view }] });
+        return next;
       },
       markExported: () => set((s) => ({ data: { ...s.data, settings: { ...s.data.settings, lastExportAt: new Date().toISOString() } } })),
       setNavNotice: (navNotice) => set({ navNotice }),
@@ -222,15 +381,14 @@ export const useStore = create<State>()(
       storage: createJSONStorage(() => fileStorage),
       // Data indlæses først efter login (se main.tsx).
       skipHydration: true,
-      onRehydrateStorage: () => (_state, error) => { if (!error) hydrated = true; },
+      onRehydrateStorage: () => (state, error) => { if (!error) { hydrated = true; syncedData = state?.data; } },
       // Siden står i adresselinjen (frem/tilbage og genindlæsning) – kun data og valgt financial statement gemmes.
       partialize: (s) => ({ data: s.data, periodId: s.periodId }),
-      // Nye felter i fremtidige versioner får standardværdier.
       merge: (persisted, current) => {
         const p = persisted as Partial<State> | undefined;
         if (!p?.data) return current;
         // Ældre filer har også gemt siden (view) – den kommer nu fra adresselinjen.
-        return { ...current, periodId: p.periodId, data: withAutoBookStart({ ...emptyData(), ...p.data, settings: { ...emptyData().settings, ...p.data.settings } }) };
+        return { ...current, periodId: p.periodId, data: loaded(p.data) };
       },
     },
   ),
@@ -247,7 +405,20 @@ export const update = (recipe: (d: AppData) => AppData) => useStore.getState().u
 
 // ------------------------------------------------------------------ Browserhistorik (frem/tilbage)
 
-interface HistState { v: 1; id?: string; route: Route; focus?: NavTarget; scroll?: number }
+interface HistState { v: 1; id?: string; route: Route; focus?: NavTarget; scroll?: number; /** Plads i historikken (til frem/tilbage-knapperne). */ idx?: number }
+
+/** Hvor langt frem der kan gås (den højeste plads, der er besøgt efter den aktuelle gren). */
+let maxIdx = 0;
+const curIdx = () => (history.state as HistState | null)?.idx ?? 0;
+function syncNav() {
+  const i = curIdx();
+  const s = useStore.getState();
+  const back = i > 0, forward = i < maxIdx;
+  if (s.navBack !== back || s.navForward !== forward) useStore.setState({ navBack: back, navForward: forward });
+}
+/** Frem/tilbage-knapperne (også i Mac-appen, der ikke har browserens knapper). */
+export const goBack = () => { if (curIdx() > 0) history.back(); };
+export const goForward = () => { if (curIdx() < maxIdx) history.forward(); };
 
 let nonce = 0;
 let historyOn = false;
@@ -270,6 +441,7 @@ const titleFor = (r: Route) => `Finstate – ${VIEW_LABEL[r.view]}`;
  * samme side med et nyt mål → erstat posten; samme side uden mål → ingenting.
  */
 function navigate(next: Route, focus?: NavTarget, replace = false) {
+  if (PHONE && !onPhone(next.view)) { useStore.setState(blocked); return; }
   const s = useStore.getState();
   const cur: Route = { view: s.view, tab: s.settingsTab, periodId: s.periodId };
   if (next.view !== 'settings') next = { ...next, tab: undefined };
@@ -293,9 +465,12 @@ function navigate(next: Route, focus?: NavTarget, replace = false) {
   });
   if (!historyOn) return;
   const prevId = (history.state as HistState | null)?.id;
-  const st: HistState = { v: 1, id: push ? newEntryId() : prevId ?? newEntryId(), route: next, focus: focus && JSON.parse(JSON.stringify(focus)) };
+  const idx = push ? curIdx() + 1 : curIdx();
+  if (push) maxIdx = idx;
+  const st: HistState = { v: 1, id: push ? newEntryId() : prevId ?? newEntryId(), route: next, focus: focus && JSON.parse(JSON.stringify(focus)), idx };
   if (push) history.pushState(st, '', encodeHash(next));
   else history.replaceState(st, '', encodeHash(next));
+  syncNav();
   document.title = titleFor(next);
   // Ny side starter øverst – medmindre der er et mål, som der rulles hen til.
   if (push && !focus?.key) requestAnimationFrame(() => scroller().scrollTo(0, 0));
@@ -340,6 +515,7 @@ function onPop(ev: PopStateEvent) {
     navNotice: undefined, linkPick: undefined,
   });
   document.title = titleFor(st.route);
+  syncNav();
   restoreScroll((st.id ? scrollById.get(st.id) : undefined) ?? st.scroll ?? 0);
 }
 
@@ -351,9 +527,13 @@ export function initHistory() {
   const s = useStore.getState();
   const url = decodeHash(location.hash);
   const periodId = url?.periodId && s.data.periods.some((p) => p.id === url.periodId) ? url.periodId : s.periodId;
-  const route: Route = { view: url?.view ?? 'overview', tab: url?.tab, periodId };
+  const route: Route = { view: url && (!PHONE || onPhone(url.view)) ? url.view : 'overview', tab: url?.tab, periodId };
   useStore.setState({ view: route.view, settingsTab: route.tab, periodId: route.periodId });
-  history.replaceState({ v: 1, id: newEntryId(), route } satisfies HistState, '', encodeHash(route));
+  // Genindlæst midt i historikken: behold pladsen (fremad kendes ikke længere).
+  const prevIdx = (history.state as HistState | null)?.idx ?? 0;
+  maxIdx = prevIdx;
+  history.replaceState({ v: 1, id: newEntryId(), route, idx: prevIdx } satisfies HistState, '', encodeHash(route));
+  syncNav();
   document.title = titleFor(route);
   window.addEventListener('popstate', onPop);
   document.addEventListener('scroll', onScroll, { capture: true, passive: true });

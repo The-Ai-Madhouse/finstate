@@ -1,5 +1,6 @@
 node_modules
 dist
+dist-phone
 *.local
 # Bankdata og backups skal aldrig i git
 data/

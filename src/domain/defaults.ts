@@ -4,8 +4,10 @@ type Kind = Category['kind'];
 
 /** Et neutralt eksempeltræ – indsættes kun, hvis brugeren selv vælger det. */
 const tree: [string, Kind, string[]][] = [
-  ['Løn', 'income', ['Fast løn', 'Overarbejde']],
-  ['Freelance', 'income', []],
+  ['Løn', 'income', ['Fast løn', 'Overarbejde', 'Bonus', 'Feriepenge']],
+  // Honorarer er B-indkomst (der er ikke trukket skat) – og SU/dagpenge er overførsler. Det betyder noget for skatten.
+  ['Honorar & freelance', 'income', []],
+  ['SU & overførsler', 'income', ['SU', 'Dagpenge']],
   ['Renter & afkast', 'both', []],
   ['Gaver modtaget', 'income', []],
   ['Diverse indtægter', 'income', []],

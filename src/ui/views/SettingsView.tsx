@@ -4,15 +4,17 @@ import { deleteStatement, withNewPeriod } from '../components/PeriodPrompt';
 import { useEffect, useMemo, useState } from 'react';
 import { applyBackup, parseBackup } from '../../domain/backup';
 import { ruleMatches } from '../../domain/classify';
-import { demoData } from '../../domain/demo';
+import { showcaseData } from '../../domain/showcase';
 import { emptyData } from '../../domain/defaults';
 import { normalizeText } from '../../domain/normalize';
 import { TX_TYPE_LABEL, bankKey, type Account, type Rule, type TxType } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { deleteRule, setBankMap, upsertRule, useEngine } from '../../store/actions';
-import { flushSave, useStore } from '../../store/store';
+import { saveNow, useStore } from '../../store/store';
 import { exportBackup } from '../backup';
 import { authStatus, logout, newRecoveryCodes, type AuthStatus } from '../components/AuthGate';
+import { DEMO } from '../../demo';
+import { DriveCard } from '../components/DriveSync';
 import { AccountSelect, AmountInput, CategoryCombo, ClassEditor, Empty, SearchCombo, TypeSelect, InfoBox } from '../components/common';
 import { KIND_LABEL, NO_TYPE, addAccountType } from '../../domain/accountTypes';
 
@@ -371,6 +373,7 @@ function DataTab() {
     <div className="stack">
       {msg && <div className={`banner ${msg.level}`}>{msg.text}</div>}
       <SecurityCard />
+      {!DEMO && <DriveCard />}
       <div className="grid2">
         <div className="card">
           <h2>Eksportér (ukrypteret)</h2>
@@ -397,10 +400,10 @@ function DataTab() {
         <div className="row" style={{ marginTop: 8 }}>
           <button className="btn" onClick={() => {
             if (data.txs.length && !confirm('Demodata erstatter dine nuværende data. Har du taget backup?')) return;
-            replaceAll(demoData()); setPeriod('p-2026', { replace: true }); setMsg({ level: 'info', text: 'Fiktive demodata indlæst.' });
+            replaceAll(showcaseData()); setPeriod('p-2026', { replace: true }); setMsg({ level: 'info', text: 'Fiktive demodata indlæst.' });
           }}>Indlæs fiktive demodata</button>
           <button className="btn danger" onClick={() => {
-            if (!confirm('Slet ALLE data i denne browser? Det kan ikke fortrydes uden backup.')) return;
+            if (!confirm('Slet ALLE data? Det gælder også dine andre enheder, hvis Google Drev er forbundet. Gemte versioner bevares.')) return;
             replaceAll(emptyData()); setPeriod(undefined, { replace: true }); setMsg({ level: 'info', text: 'Alle data er slettet.' });
           }}>Slet alle data</button>
           <button className="btn" onClick={() => {
@@ -421,7 +424,38 @@ function SecurityCard() {
   const [codes, setCodes] = useState<string[]>();
   const [asking, setAsking] = useState<'all' | 'codes'>();
   useEffect(() => { authStatus().then(setSt).catch(() => {}); }, []);
-  const out = async (everywhere: boolean) => { flushSave(); await logout(everywhere); location.reload(); };
+  const out = async (everywhere: boolean) => { await saveNow(); await logout(everywhere); location.reload(); };
+  if (save.client === 'demo') {
+    return (
+      <div className="card">
+        <h2>Sikkerhed</h2>
+        <div className="small ink2">
+          Dette er <b>demoen</b> (<code>npm run demo</code>): alle tal og navne er opdigtede, og de ligger kun i hukommelsen i denne fane.
+          Intet gemmes, intet sendes nogen steder hen, og dine rigtige data i datamappen bliver ikke læst eller ændret. Genindlæs siden for at starte forfra.
+        </div>
+      </div>
+    );
+  }
+  if (st?.local || save.local) {
+    return (
+      <div className="card">
+        <h2>Sikkerhed</h2>
+        <div className="col" style={{ gap: 10 }}>
+          <div className="small ink2">
+            🔒 Finstate kører kun på din computer, så der er intet login. Dine data er krypteret (AES-256) i <code>{save.dir ?? '…'}</code>,
+            og nøglen ligger i <code>local.key</code> i samme mappe – kun din bruger på computeren kan læse den.
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <a className="btn primary" href="/api/backup" download>Download backup</a>
+          </div>
+          <InfoBox label="Backup til din computer">
+            Backuppen indeholder dine krypterede data <b>og nøglen</b> – opbevar den lige så sikkert som dine kontoudtog.
+            Pak den ud med <code>node scripts/unpack-backup.mjs fil.json ~/Documents/FinstateBackup</code> og åbn den med <code>FINSTATE_DIR=~/Documents/FinstateBackup npm start</code>.
+          </InfoBox>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="card">
       <h2>Sikkerhed</h2>
@@ -449,8 +483,7 @@ function SecurityCard() {
         )}
         <InfoBox label="Backup til din computer">
           Den krypterede backup kan kun åbnes med din adgangskode og 2FA. Pak den ud med <code>node scripts/unpack-backup.mjs fil.json ~/Documents/FinstateBackup</code>
-          og åbn den med <code>FINSTATE_DIR=~/Documents/FinstateBackup npm start</code>. Kører Finstate på en Raspberry Pi, kan du også hente hele den krypterede mappe
-          med <code>scripts/backup-from-pi.sh</code> (se <code>deploy/RASPBERRY-PI.md</code>).
+          og åbn den med <code>FINSTATE_DIR=~/Documents/FinstateBackup npm start</code>.
         </InfoBox>
       </div>
     </div>

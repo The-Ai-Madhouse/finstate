@@ -1,3 +1,4 @@
+import { hasEstimates, withDepotValues } from './prices';
 import type { Account, AccountTypeDef, AppData, Category, Period } from './types';
 import { uid } from './util';
 
@@ -114,14 +115,68 @@ export function switchKind(d: AppData, accountId: string, kind: Account['kind'])
   };
 }
 
+/** Postens type i en periode (bankkonti er altid bank). */
+export function kindIn(acc: Pick<Account, 'kind' | 'kindByPeriod'>, period?: { id: string }): Account['kind'] {
+  if (acc.kind === 'bank' || !period) return acc.kind;
+  return acc.kindByPeriod?.[period.id] ?? acc.kind;
+}
+
+/** Postens type på en dato: typen for den periode, datoen ligger i (ellers postens grundtype). */
+export function kindAt(d: Pick<AppData, 'periods'>, acc: Pick<Account, 'kind' | 'kindByPeriod'>, date: string): Account['kind'] {
+  if (acc.kind === 'bank' || !acc.kindByPeriod) return acc.kind;
+  const p = d.periods.find((x) => x.start <= date && date <= x.end && acc.kindByPeriod![x.id]);
+  return p ? acc.kindByPeriod[p.id] : acc.kind;
+}
+
+/** Tastes posten selv i mindst ét år? */
+export const isValuationAny = (acc: Pick<Account, 'kind' | 'kindByPeriod'>) =>
+  acc.kind === 'valuation' || Object.values(acc.kindByPeriod ?? {}).includes('valuation');
+
+/**
+ * Skift postens type kun for ét regnskabsår. Er det det første år (bogføringsstart), flyttes åbningen med som ved et
+ * almindeligt skift. Får alle år samme type igen, samles det til postens grundtype.
+ */
+export function switchKindIn(d: AppData, accountId: string, kind: 'tracked' | 'valuation', periodId: string): AppData {
+  const acc = d.accounts.find((a) => a.id === accountId);
+  const period = d.periods.find((p) => p.id === periodId);
+  if (!acc || acc.kind === 'bank' || !period) return d;
+  // Kun én periode – eller posten findes kun i denne: så er det et almindeligt skift.
+  const others = d.periods.filter((p) => p.id !== periodId && (!p.accountIds || p.accountIds.includes(accountId)));
+  if (!others.length) return switchKind({ ...d, accounts: d.accounts.map((a) => (a.id === accountId ? { ...a, kindByPeriod: undefined } : a)) }, accountId, kind);
+  const byPeriod = { ...acc.kindByPeriod, [periodId]: kind };
+  for (const [pid, k] of Object.entries(byPeriod)) if (k === acc.kind && pid !== periodId) delete byPeriod[pid];
+  // Er det første år, flyttes åbningen (åbningspost ↔ værdi pr. bogføringsstart).
+  let out = d;
+  const first = [...d.periods].sort((a, b) => (a.start < b.start ? -1 : 1))[0];
+  if (first?.id === periodId) {
+    const switched = switchKind(d, accountId, kind);
+    out = { ...switched, accounts: switched.accounts.map((a) => (a.id === accountId ? { ...a, kind: acc.kind } : a)) };
+  }
+  const all = [...others.map((p) => byPeriod[p.id] ?? acc.kind), kind];
+  const same = all.every((k) => k === kind);
+  return {
+    ...out,
+    accounts: out.accounts.map((a) => (a.id !== accountId ? a : same
+      ? { ...a, kind, kindByPeriod: undefined, defaultCategoryId: a.defaultCategoryId ?? (kind === 'valuation' ? suggestCategory(d.categories, a.side) : undefined) }
+      : { ...a, kindByPeriod: byPeriod, defaultCategoryId: a.defaultCategoryId ?? (kind === 'valuation' ? suggestCategory(d.categories, a.side) : undefined) })),
+  };
+}
+
 /**
  * Sæt (eller fjern) værdien af en post, der tastes selv, på en dato.
  * Værdien angives med postens naturlige fortegn – gæld som positivt tal.
  */
 export function withValuation(d: AppData, acc: Pick<Account, 'id' | 'side'>, date: string, shown: number | undefined): AppData {
   const ex = d.valuations.find((v) => v.accountId === acc.id && v.date === date);
-  if (shown === undefined) return { ...d, valuations: d.valuations.filter((v) => v !== ex) };
-  const value = acc.side === 'liability' ? -Math.abs(shown) : shown;
-  if (ex) return { ...d, valuations: d.valuations.map((v) => (v === ex ? { ...v, value } : v)) };
-  return { ...d, valuations: [...d.valuations, { id: uid('val'), accountId: acc.id, date, value, adjustments: [] }] };
+  let out: AppData;
+  if (shown === undefined) out = { ...d, valuations: d.valuations.filter((v) => v !== ex) };
+  else {
+    const value = acc.side === 'liability' ? -Math.abs(shown) : shown;
+    // En værdi, du selv taster, er ikke et estimat – den tæller.
+    out = ex
+      ? { ...d, valuations: d.valuations.map((v) => (v === ex ? { ...v, value, auto: undefined } : v)) }
+      : { ...d, valuations: [...d.valuations, { id: uid('val'), accountId: acc.id, date, value, adjustments: [] }] };
+  }
+  // Estimater ud fra kurser rettes ind efter dine egne værdier.
+  return hasEstimates(out, acc.id) ? withDepotValues(out, acc.id, new Date().toISOString().slice(0, 10)).data : out;
 }

@@ -103,6 +103,8 @@ const LEGACY_TYPE_LABEL: Record<string, string | undefined> = {
  */
 export function migrateModel(input: AppData): AppData {
   let d = tidySettle(migrateSettle(migratePeriods(input)));
+  // SU-lån: Finstate regner ikke længere renter selv – tidligere beregnede værdier fjernes (kun dine egne tal tæller).
+  if (d.valuations?.some((v) => v.auto === 'suloan')) d = { ...d, valuations: d.valuations.filter((v) => v.auto !== 'suloan') };
   if (!d.accountTypes || d.accounts.some((a) => a.subtype !== undefined)) {
     const types: { id: string; name: string }[] = [...(d.accountTypes ?? [])];
     const idOf = (name: string) => {

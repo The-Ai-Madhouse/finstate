@@ -1,3 +1,4 @@
+import { kindIn } from '../../domain/accountTypes';
 import type { ReactNode } from 'react';
 import { NEEDS_REVIEW } from '../../domain/classify';
 import { importCoverage, inPeriod, periodChecks, type Engine } from '../../domain/engine';
@@ -41,7 +42,7 @@ function buildSteps(e: Engine, period: Period | undefined, update: ReturnType<ty
   const review = txInPeriod.filter((t) => NEEDS_REVIEW.has(e.resolved.get(t.id)!.source)).length;
   const coverage = period ? importCoverage(data, period) : [];
   const uncovered = coverage.filter((c) => (!c.coversStart || !c.coversEnd) && !c.accepted);
-  const valuations = data.accounts.filter((a) => a.kind === 'valuation' && (period?.accountIds ? period.accountIds.includes(a.id) : !a.archived));
+  const valuations = data.accounts.filter((a) => kindIn(a, period) === 'valuation' && (period?.accountIds ? period.accountIds.includes(a.id) : !a.archived));
   const missingVal = period ? valuations.filter((a) => !data.valuations.some((v) => v.accountId === a.id && v.date === period.end)) : valuations;
   const setPeriodFlag = (patch: Partial<Period>) =>
     period && update((d) => ({ ...d, periods: d.periods.map((p) => (p.id === period.id ? { ...p, ...patch } : p)) }));
@@ -76,7 +77,7 @@ function buildSteps(e: Engine, period: Period | undefined, update: ReturnType<ty
       status: !period ? 'waiting' : coverage.length && !uncovered.length ? 'done' : 'todo',
       detail: !period ? undefined : !coverage.length
         ? 'Ingen bankkonti endnu – de oprettes, når du importerer din første fil.'
-        : uncovered.length ? `Mangler data: ${uncovered.map((c) => `${c.name} (${!c.first ? 'ingen data' : !c.coversStart ? `fra ${c.first}` : `til ${c.last}`})`).join(', ')}` : undefined,
+        : uncovered.length ? `Mangler data: ${uncovered.map((c) => `${c.name} (${!c.first ? 'ingen data' : c.gaps.map(([f, t]) => `${f} – ${t}`).join(', ')})`).join(', ')}` : undefined,
     },
     {
       id: 'ledger',
