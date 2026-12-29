@@ -6,6 +6,7 @@ import { VIEW_LABEL, decodeHash, encodeHash, sameRoute, type NavTarget, type Rou
 import type { TxFilter } from '../domain/txfilter';
 import type { AppData, Classification } from '../domain/types';
 import { clientBackend, type ClientKind } from './clientStore';
+import type { DriveStatus } from '../../server/drive';
 
 export type { View, NavTarget } from '../domain/nav-target';
 
@@ -32,6 +33,10 @@ interface State {
   setNavNotice: (n?: NavNotice) => void;
   storageError?: string;
   saveStatus: SaveStatus;
+  /** Google Drev: status fra serveren (se src/store/drive.ts). */
+  drive?: DriveStatus;
+  /** En anden enhed (eller fane) har gemt noget nyere, mens der er ændringer her: brugeren vælger. */
+  saveConflict?: boolean;
   /** Login udløbet/logget ud – vis login igen. */
   authLost?: boolean;
   /** Mac-appens applås: låst (Touch ID / Mac-adgangskode for at låse op). Ændringer gemmes, når der er låst op igen. */
@@ -112,8 +117,16 @@ const isAppLocked = async (r: Response) => ((await r.clone().json().catch(() => 
 /** Kun én gemning ad gangen – så en ældre gemning aldrig kan lande efter en nyere. */
 let inFlight = false;
 
-async function putFile(text: string) {
+/** Udgaven på serveren, som data her bygger på – så en gammel fane aldrig overskriver ændringer fra en anden enhed. */
+let rev: string | undefined;
+/** Data, som de sidst så ud på serveren (samme objekt = intet ændret siden). */
+let syncedData: AppData | undefined;
+const TAB = Math.random().toString(36).slice(2);
+const dataUrl = (extra = '') => `/api/data?tab=${TAB}${rev === undefined ? '' : `&base=${rev}`}${extra}`;
+
+async function putFile(text: string, force = false) {
   inFlight = true;
+  const sent = useStore.getState().data;
   try {
     // Demo: data ligger kun i hukommelsen – intet sendes til serveren.
     const client = clientBackend();
@@ -122,11 +135,20 @@ async function putFile(text: string) {
       setStatus({ mode: 'file', savedAt: new Date().toISOString(), error: undefined });
       return;
     }
-    const r = await fetch('/api/data', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
+    const r = await fetch(dataUrl(force ? '&force' : ''), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
     // Gem altid den NYESTE tilstand igen (lastWritten) – aldrig den, der fejlede, hvis der er kommet nyere ændringer.
     if (r.status === 401) { pending = lastWritten ?? text; if (timer) clearTimeout(timer); timer = undefined; lost(await isAppLocked(r)); return; }
+    if (r.status === 409) {
+      // Er data her ikke ændret (kun fx valgt periode), hentes den nyeste udgave bare.
+      if (useStore.getState().data === syncedData) { pending = undefined; await refreshFromServer(); }
+      else { pending = lastWritten ?? text; useStore.setState({ saveConflict: true }); }
+      return;
+    }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
-    setStatus({ mode: 'file', savedAt: new Date().toISOString(), error: undefined });
+    const ok = (await r.json()) as { rev: string; savedAt: string };
+    rev = ok.rev;
+    syncedData = sent;
+    setStatus({ mode: 'file', savedAt: ok.savedAt, error: undefined });
   } catch (e) {
     pending = lastWritten ?? text;
     // Prøv igen om lidt – også selvom intet ændres i mellemtiden.
@@ -137,6 +159,7 @@ async function putFile(text: string) {
     inFlight = false;
     // Kom der ændringer, mens vi gemte, så gem dem nu (medmindre en genforsøg/debounce allerede venter).
     if (pending !== undefined && !timer && !useStore.getState().authLost && !useStore.getState().appLocked) flushSave();
+    else if (pending === undefined) onSaved?.();
   }
 }
 
@@ -144,14 +167,64 @@ export function flushSave() {
   if (timer) clearTimeout(timer);
   timer = undefined;
   if (inFlight) return; // putFile gemmer det ventende, når den er færdig
+  if (useStore.getState().saveConflict) return; // brugeren skal vælge først
   if (pending !== undefined) { const t = pending; pending = undefined; void putFile(t); }
 }
+
+/** Kaldes, når alt er gemt på serveren (Google Drev-status opdateres kort efter). */
+let onSaved: (() => void) | undefined;
+export const setOnSaved = (f?: () => void) => { onSaved = f; };
+
+/** Er alt her gemt på serveren? */
+export const isSaved = () => pending === undefined && !inFlight && !timer;
+export const currentRev = () => rev;
+
+/** Vent, til alt er gemt (højst nogle sekunder). false: der er stadig noget, der ikke er gemt. */
+export async function saveNow(): Promise<boolean> {
+  flushSave();
+  for (let i = 0; i < 100 && !isSaved() && !useStore.getState().saveConflict; i++) await new Promise((r) => setTimeout(r, 100));
+  return isSaved();
+}
+
+/** Hent udgaven fra serveren (fx ændret på en anden enhed). Siden og den valgte periode bliver stående. */
+export async function refreshFromServer(discardMine = false): Promise<void> {
+  const before = useStore.getState().data;
+  const r = await fetch('/api/data', { cache: 'no-store' });
+  if (r.status === 401) { lost(await isAppLocked(r)); return; }
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const next = JSON.parse(await r.text()) as { state?: { data?: AppData } };
+  if (!next.state?.data) return;
+  // Er der rettet noget, mens vi hentede, så lad gemningen opdage det og spørge.
+  if (!discardMine && useStore.getState().data !== before) return;
+  if (timer) clearTimeout(timer);
+  timer = undefined; pending = undefined;
+  rev = r.headers.get('X-Finstate-Rev') ?? undefined;
+  const data = loaded(next.state.data);
+  syncedData = data;
+  receiving = true;
+  try { // Fortryd ville ellers rulle den anden enheds ændringer tilbage.
+    useStore.setState({ data, saveConflict: false, undoStack: [], redoStack: [] }); } finally { receiving = false; }
+}
+
+/** Konflikt ved gemning: behold data her (den anden udgave gemmes som automatisk version). */
+export async function keepMine() {
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+  const t = pending ?? lastWritten;
+  pending = undefined;
+  useStore.setState({ saveConflict: false });
+  if (t !== undefined) await putFile(t, true);
+}
+
+let receiving = false;
+/** Nye felter i fremtidige versioner får standardværdier. */
+const loaded = (d: Partial<AppData>): AppData => withAutoBookStart({ ...emptyData(), ...d, settings: { ...emptyData().settings, ...d.settings } });
 
 // Gem det sidste, når fanen lukkes (sendBeacon overlever, at siden forsvinder – cookien følger med).
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
     if (clientBackend()) { flushSave(); return; }
-    if (pending !== undefined) navigator.sendBeacon('/api/data', new Blob([pending], { type: 'application/json' }));
+    if (pending !== undefined) navigator.sendBeacon(dataUrl('&last'), new Blob([pending], { type: 'application/json' }));
     pending = undefined;
   });
 }
@@ -175,13 +248,19 @@ const fileStorage: StateStorage = {
     const info = await fetch('/api/storage', { cache: 'no-store' });
     if (info.status === 401) { const locked = await isAppLocked(info); lost(locked); throw new Error(locked ? 'Finstate er låst' : 'Ikke logget ind'); }
     if (!info.ok) throw new Error((await info.json().catch(() => ({}))).error ?? `HTTP ${info.status}`);
-    const meta = (await info.json()) as { dir: string; exists: boolean; savedAt?: string; local?: boolean };
+    let meta = (await info.json()) as { dir: string; exists: boolean; savedAt?: string; local?: boolean; drive?: boolean };
+    if (meta.drive) {
+      // Hent først det nyeste fra Google Drev – men vent ikke længe (fx uden internet).
+      const s = await fetch('/api/drive/sync', { method: 'POST', body: '{}', signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() as Promise<DriveStatus> : undefined)).catch(() => undefined);
+      if (s) { useStore.setState({ drive: s }); meta = { ...meta, exists: meta.exists || s.rev !== '' }; }
+    }
     setStatus({ mode: 'file', dir: meta.dir, savedAt: meta.savedAt, error: undefined, local: !!meta.local });
     const local = legacyLocal();
     if (meta.exists) {
       const r = await fetch('/api/data', { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const text = await r.text();
+      rev = r.headers.get('X-Finstate-Rev') ?? undefined;
       dropLegacy();
       return text;
     }
@@ -196,6 +275,7 @@ const fileStorage: StateStorage = {
     // og uden dette ville hver gemning udløse en ny gemning i ring.
     if (v === lastWritten) return;
     lastWritten = v;
+    if (receiving) return; // kommer lige fra serveren
     pending = v;
     if (timer) clearTimeout(timer);
     timer = setTimeout(flushSave, 400);
@@ -288,15 +368,14 @@ export const useStore = create<State>()(
       storage: createJSONStorage(() => fileStorage),
       // Data indlæses først efter login (se main.tsx).
       skipHydration: true,
-      onRehydrateStorage: () => (_state, error) => { if (!error) hydrated = true; },
+      onRehydrateStorage: () => (state, error) => { if (!error) { hydrated = true; syncedData = state?.data; } },
       // Siden står i adresselinjen (frem/tilbage og genindlæsning) – kun data og valgt financial statement gemmes.
       partialize: (s) => ({ data: s.data, periodId: s.periodId }),
-      // Nye felter i fremtidige versioner får standardværdier.
       merge: (persisted, current) => {
         const p = persisted as Partial<State> | undefined;
         if (!p?.data) return current;
         // Ældre filer har også gemt siden (view) – den kommer nu fra adresselinjen.
-        return { ...current, periodId: p.periodId, data: withAutoBookStart({ ...emptyData(), ...p.data, settings: { ...emptyData().settings, ...p.data.settings } }) };
+        return { ...current, periodId: p.periodId, data: loaded(p.data) };
       },
     },
   ),

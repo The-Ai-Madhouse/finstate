@@ -59,6 +59,12 @@ export class AppLock {
     return true;
   }
 
+  /** Som touch, men tæller ikke som aktivitet. */
+  peek(id: string | undefined): boolean {
+    const at = id ? this.sessions.get(id) : undefined;
+    return at !== undefined && this.now() - at <= this.idleMs;
+  }
+
   /** Er nogen vinduer låst op lige nu? (Så kan Mac-appen bare vise vinduet igen.) */
   anyUnlocked(): boolean {
     for (const [id, at] of this.sessions) if (this.now() - at > this.idleMs) this.sessions.delete(id);

@@ -27,6 +27,7 @@ import { TransfersView } from './views/TransfersView';
 import { VersionsView } from './views/VersionsView';
 import { BudgetView } from './views/BudgetView';
 import { PairDialog } from './components/PairDialog';
+import { ConflictDialog, DriveChip, useDriveSync } from './components/DriveSync';
 import { NavCallout, useNavFocus } from './components/NavFocus';
 
 /** Små ikoner til arbejdstrinnene (tegnet med currentColor, så de følger lys/mørk og aktiv). */
@@ -70,6 +71,7 @@ export function App() {
   }, []);
   const saveMode = useStore((s) => s.saveStatus.mode);
   const localMode = useStore((s) => s.saveStatus.local);
+  const drive = useStore((s) => s.drive?.connected);
   const view = useStore((s) => s.view);
   const engine = useEngine();
   const period = usePeriod();
@@ -86,9 +88,11 @@ export function App() {
     : 0;
   // "Gå til …": rul hen til målet og markér det tydeligt.
   useNavFocus();
+  useDriveSync();
   return (
     <div className="app">
       <PairDialog />
+      <ConflictDialog />
       <NavCallout />
       <UndoLayer />
       <AttachmentViewer />
@@ -134,7 +138,7 @@ export function App() {
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
         </div>
         <div className="nav-foot">
-          {DEMO ? 'Demo med fiktive data – intet gemmes, og dine rigtige data røres ikke.' : <>Data forlader aldrig din computer. {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : localMode ? 'Krypteret og kører kun på din computer.' : 'Krypteret og kræver login med 2FA.'}</>}
+          {DEMO ? 'Demo med fiktive data – intet gemmes, og dine rigtige data røres ikke.' : <>{drive ? 'Synkroniseres krypteret med dit eget Google Drev.' : 'Data forlader aldrig din computer.'} {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : localMode ? drive ? '' : 'Krypteret og kører kun på din computer.' : 'Krypteret og kræver login med 2FA.'}</>}
           <div className="nav-version" title={VERSION_DETAILS}>{VERSION_LABEL}</div>
         </div>
       </nav>
@@ -207,6 +211,7 @@ function TopBar() {
           : save.mode === 'file'
           ? <span className="chip user" title={`Krypteret (AES-256) i ${save.dir}/finstate.json${save.savedAt ? ` · senest gemt ${new Date(save.savedAt).toLocaleString('da-DK')}` : ''}`}>🔒 Krypteret og gemt</span>
           : save.mode === 'error' ? <span className="chip review" title={save.error}>⚠ Ikke gemt</span> : null}
+        <DriveChip />
         <LockButton />
         <button className="btn sm" onClick={() => setView('versions')} title="Gem en version (milepæl), se ændringer siden – og gå tilbage">🕘 Versioner</button>
       </div>

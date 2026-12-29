@@ -1,3 +1,4 @@
+import { DEMO } from '../../demo';
 import { kindIn } from '../../domain/accountTypes';
 import { suStatus } from '../../domain/su';
 import { tracksPrices, valueSource } from '../../domain/prices';
@@ -35,7 +36,8 @@ export function OverviewView() {
         <NoPeriod />
         {firstTime && (
           <div className="row">
-            <span className="muted small">Vil du bare se, hvordan det ser ud?</span>
+            <span className="muted small">Bruger du allerede Finstate på en anden computer – eller vil du bare se, hvordan det ser ud?</span>
+            {!DEMO && <button className="btn" onClick={() => useStore.getState().setView('settings', 'data')}>Hent dine data fra Google Drev</button>}
             <button className="btn" onClick={() => { replaceAll(showcaseData()); setPeriod('p-2026', { replace: true }); }}>Prøv med fiktive demodata</button>
           </div>
         )}
