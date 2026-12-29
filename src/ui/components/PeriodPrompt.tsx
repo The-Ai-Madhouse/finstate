@@ -135,7 +135,8 @@ export function StatementSwitcher() {
   useLayoutEffect(() => {
     if (!open || !btn.current) return;
     const r = btn.current.getBoundingClientRect();
-    setPos({ top: r.bottom + 6, left: r.left });
+    // På telefonen er listen bredere end pladsen til højre for knappen.
+    setPos({ top: r.bottom + 6, left: Math.max(12, Math.min(r.left, window.innerWidth - (pop.current?.offsetWidth ?? 0) - 12)) });
   }, [open]);
   useEffect(() => {
     if (!open) return;

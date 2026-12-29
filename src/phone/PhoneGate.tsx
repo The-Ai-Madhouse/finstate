@@ -1,20 +1,33 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { initHistory, useStore } from '../store/store';
 import { findCode } from './pairing';
+import { App } from '../ui/App';
 import { PhoneApp } from './PhoneApp';
 import { lock, newCode, saveCode, savedCode, savedKey, unlock } from './source';
 
 /** Åbnet fra hjemmeskærmen (eget vindue) og ikke i browseren? */
 const installed = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+const WIDE = matchMedia('(min-width: 900px)');
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
 
-type Step = 'wait' | 'install' | 'code' | 'password' | 'ready';
+/** Kun én fane ad gangen: to ville skrive oven i hinandens kopi på telefonen. */
+const onlyTab = () => new Promise<boolean>((ok) => {
+  if (!navigator.locks) return ok(true);
+  // Efter en genindlæsning kan den gamle side holde låsen et øjeblik.
+  navigator.locks.request('finstate-phone', { signal: AbortSignal.timeout(3000) }, () => { ok(true); return new Promise(() => {}); }).catch(() => ok(false));
+});
+let tab: Promise<boolean> | undefined;
+
+type Step = 'wait' | 'busy' | 'install' | 'code' | 'password' | 'ready';
 
 /** Telefonens start: kode fra QR → (læg på hjemmeskærmen) → adgangskode til Drev → appen. */
 export function PhoneGate() {
   const [step, setStep] = useState<Step>('wait');
   const [code, setCode] = useState<string>();
   const [error, setError] = useState<string>();
+  /** På en computer eller tablet: den almindelige visning med menuen i siden. */
+  const [wide, setWide] = useState(() => WIDE.matches);
+  useEffect(() => { const f = () => setWide(WIDE.matches); WIDE.addEventListener('change', f); return () => WIDE.removeEventListener('change', f); }, []);
   const enter = async (c: string, by: Parameters<typeof unlock>[1], load: () => Promise<void>) => { await unlock(c, by); await load(); setStep('ready'); };
   const load = async () => {
     await useStore.persist.rehydrate();
@@ -23,6 +36,7 @@ export function PhoneGate() {
   };
   const begin = async () => {
     setError(undefined); setStep('wait');
+    if (!(await (tab ??= onlyTab()))) { tab = undefined; return setStep('busy'); }
     const inUrl = findCode(location.hash);
     const fresh = newCode(inUrl);
     const c = fresh ?? savedCode();
@@ -33,14 +47,16 @@ export function PhoneGate() {
     if (!key) return setStep(inUrl && !installed() ? 'install' : 'password');
     try { await enter(c, { key }, load); } catch (e) { setError((e as Error).message); setStep('password'); }
   };
-  useEffect(() => { void begin(); }, []);
+  const began = useRef(false);
+  useEffect(() => { if (!began.current) { began.current = true; void begin(); } }, []);
 
-  if (step === 'ready') return <PhoneApp />;
+  if (step === 'ready') return wide ? <App /> : <PhoneApp />;
   if (step === 'wait') return <div className="boot">Henter dine data …</div>;
   return (
     <div className="phone-gate">
       <div className="card">
         <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate</div>
+        {step === 'busy' && <><h1>Finstate er åben i en anden fane</h1><p className="ink2">Luk den anden, og prøv igen.</p><button className="btn primary" onClick={() => void begin()}>Prøv igen</button></>}
         {step === 'install' && code && <Install code={code} onGo={() => setStep('password')} />}
         {step === 'code' && <Code onCode={async (c) => { await saveCode(c); setCode(c); setStep('password'); }} />}
         {step === 'password' && code && (

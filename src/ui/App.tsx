@@ -14,6 +14,7 @@ import { useEngine, usePeriod } from '../store/actions';
 import { goBack, goForward, useStore, type View } from '../store/store';
 import { VERSION_DETAILS, VERSION_LABEL } from '../version';
 import { DEMO } from '../demo';
+import { PHONE } from '../phone';
 import { AppLockLayer, LockButton } from './components/AppLock';
 import { ViewHelp, nextStepOf, useGuide } from './components/Guide';
 import { BalanceView } from './views/BalanceView';
@@ -91,15 +92,10 @@ export function App() {
   useDriveSync();
   return (
     <div className="app">
-      <PairDialog />
-      <ConflictDialog />
-      <NavCallout />
-      <UndoLayer />
-      <AttachmentViewer />
-      <OtherYearsGuard />
+      <Layers />
       <AppLockLayer />
       <nav className="nav" aria-label="Hovedmenu">
-        <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate {DEMO ? <small className="demo-tag" title="Fiktive data, der kun ligger i denne fane – intet gemmes">demo</small> : <small>lokalt & privat</small>}</div>
+        <div className="brand"><span className="brand-mark" aria-hidden>fs<i /></span>Finstate {DEMO ? <small className="demo-tag" title="Fiktive data, der kun ligger i denne fane – intet gemmes">demo</small> : <small>{PHONE ? 'i browseren' : 'lokalt & privat'}</small>}</div>
         <StatementSwitcher />
         <NavItem id="overview" label="Overblik" icon={<span className="step">⌂</span>} />
 
@@ -138,32 +134,57 @@ export function App() {
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
         </div>
         <div className="nav-foot">
-          {DEMO ? 'Demo med fiktive data – intet gemmes, og dine rigtige data røres ikke.' : <>{drive ? 'Synkroniseres krypteret med dit eget Google Drev.' : 'Data forlader aldrig din computer.'} {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : localMode ? drive ? '' : 'Krypteret og kører kun på din computer.' : 'Krypteret og kræver login med 2FA.'}</>}
+          {DEMO ? 'Demo med fiktive data – intet gemmes, og dine rigtige data røres ikke.' : <>{drive ? 'Synkroniseres krypteret med dit eget Google Drev.' : 'Data forlader aldrig din computer.'} {saveMode === 'error' ? 'Kunne ikke gemme.' : PHONE ? 'Kopien her er også krypteret.' : localMode ? drive ? '' : 'Krypteret og kører kun på din computer.' : 'Krypteret og kræver login med 2FA.'}</>}
           <div className="nav-version" title={VERSION_DETAILS}>{VERSION_LABEL}</div>
         </div>
       </nav>
       <div className="main">
         <TopBar />
         <div className="content" data-view={view} key={view}>
-          {view !== 'overview' && view !== 'budget' && view !== 'goals' && view !== 'payslips' && view !== 'securities' && view !== 'su' && view !== 'skat' && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
-          {view === 'overview' && <OverviewView />}
-          {view === 'import' && <ImportView />}
-          {view === 'ledger' && <LedgerView />}
-          {view === 'transfers' && <TransfersView />}
-          {view === 'balance' && <BalanceView />}
-          {view === 'statement' && <StatementView />}
-          {view === 'slides' && <SlidesView />}
-          {view === 'settings' && <SettingsView />}
-          {view === 'versions' && <VersionsView />}
-          {view === 'budget' && <BudgetView />}
-          {view === 'goals' && <GoalsView />}
-          {view === 'payslips' && <PayslipsView />}
-          {view === 'securities' && <SecuritiesView />}
-          {view === 'su' && <SuView />}
-          {view === 'skat' && <SkatView />}
+          {hasHelp(view) && <div className="no-print" style={{ marginBottom: 16 }}><ViewHelp view={view} /></div>}
+          <Pages view={view} />
         </div>
       </div>
     </div>
+  );
+}
+
+export const hasHelp = (view: View) => !['overview', 'budget', 'goals', 'payslips', 'securities', 'su', 'skat'].includes(view);
+
+/** Siden selv – ens på computeren og telefonen. */
+export function Pages({ view }: { view: View }) {
+  return (
+    <>
+      {view === 'overview' && <OverviewView />}
+      {view === 'import' && <ImportView />}
+      {view === 'ledger' && <LedgerView />}
+      {view === 'transfers' && <TransfersView />}
+      {view === 'balance' && <BalanceView />}
+      {view === 'statement' && <StatementView />}
+      {view === 'slides' && <SlidesView />}
+      {view === 'settings' && <SettingsView />}
+      {view === 'versions' && <VersionsView />}
+      {view === 'budget' && <BudgetView />}
+      {view === 'goals' && <GoalsView />}
+      {view === 'payslips' && <PayslipsView />}
+      {view === 'securities' && <SecuritiesView />}
+      {view === 'su' && <SuView />}
+      {view === 'skat' && <SkatView />}
+    </>
+  );
+}
+
+/** Dialoger og beskeder, der ligger oven på siden. */
+export function Layers() {
+  return (
+    <>
+      <PairDialog />
+      <ConflictDialog />
+      <NavCallout />
+      <UndoLayer />
+      <AttachmentViewer />
+      <OtherYearsGuard />
+    </>
   );
 }
 
@@ -193,13 +214,13 @@ function TopBar() {
         {view === 'budget'
           ? <span className="crumb">Dagligt budget · <b>Abonnementer & regninger</b> <span className="muted">(adskilt fra financial statementet)</span></span>
           : view === 'skat'
-          ? <span className="crumb">Formue · <b>Skat</b> <span className="muted">(vejledende – regnes på din computer, Skats årsopgørelse er facit)</span></span>
+          ? <span className="crumb">Formue · <b>Skat</b> <span className="muted">(vejledende – regnes på din enhed, Skats årsopgørelse er facit)</span></span>
           : view === 'su'
           ? <span className="crumb">Formue · <b>SU og fribeløb</b> <span className="muted">(vejledende – SU's indkomstkontrol bygger på Skats tal)</span></span>
           : view === 'securities'
           ? <span className="crumb">Formue · <b>Værdipapirer</b> <span className="muted">(kurser er vejledende – dine egne værdier tæller)</span></span>
           : view === 'payslips'
-          ? <span className="crumb">Bilag · <b>Lønsedler</b> <span className="muted">(læses og gemmes kun på din computer)</span></span>
+          ? <span className="crumb">Bilag · <b>Lønsedler</b> <span className="muted">(læses og gemmes krypteret)</span></span>
           : view === 'goals'
           ? <span className="crumb">Dagligt budget · <b>Mål</b> <span className="muted">(planlægning – flytter ingen penge)</span></span>
           : period

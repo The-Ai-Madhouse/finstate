@@ -1,85 +1,92 @@
 import { useEffect, useState } from 'react';
-import { AttachmentViewer } from '../ui/components/AttachmentViewer';
+import { Layers, Pages, hasHelp } from '../ui/App';
+import { useDriveSync } from '../ui/components/DriveSync';
+import { ViewHelp } from '../ui/components/Guide';
 import { useNavFocus } from '../ui/components/NavFocus';
-import { BudgetView } from '../ui/views/BudgetView';
-import { GoalsView } from '../ui/views/GoalsView';
-import { OverviewView } from '../ui/views/OverviewView';
-import { StatementView } from '../ui/views/StatementView';
+import { StatementSwitcher } from '../ui/components/PeriodPrompt';
+import { redo, undo } from '../ui/components/Undo';
 import { usePeriod } from '../store/actions';
-import { useStore, type View } from '../store/store';
+import { goBack, useStore, type View } from '../store/store';
 import { VERSION_LABEL } from '../version';
-import { lock, refresh } from './source';
+import { unsynced } from './source';
 
+/** De faste faner – resten ligger under Mere. */
 const TABS: { id: View; label: string; icon: string }[] = [
   { id: 'overview', label: 'Overblik', icon: '⌂' },
-  { id: 'budget', label: 'Abonnementer', icon: '◷' },
-  { id: 'goals', label: 'Mål', icon: '★' },
+  { id: 'ledger', label: 'Kategorisér', icon: '◇' },
+  { id: 'budget', label: 'Budget', icon: '◷' },
   { id: 'statement', label: 'Regnskab', icon: '≡' },
 ];
-const clock = (d: Date) => d.toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' });
+const MORE: { title: string; items: { id: View; label: string; icon: string }[] }[] = [
+  { title: 'Dagligt budget', items: [{ id: 'budget', label: 'Abonnementer', icon: '◷' }, { id: 'goals', label: 'Mål', icon: '★' }] },
+  { title: 'Arbejdsgang', items: [{ id: 'import', label: 'Importér', icon: '↓' }, { id: 'transfers', label: 'Overførsler', icon: '⇄' }, { id: 'balance', label: 'Aktiver & passiver', icon: '⚖︎' }] },
+  { title: 'Resultat', items: [{ id: 'slides', label: 'Slideshow', icon: '▷' }] },
+  { title: 'Formue og skat', items: [{ id: 'skat', label: 'Skat', icon: '§' }, { id: 'su', label: 'SU', icon: '◈' }, { id: 'securities', label: 'Værdipapirer', icon: '↗' }, { id: 'payslips', label: 'Lønsedler', icon: '▤' }] },
+  { title: 'Finstate', items: [{ id: 'versions', label: 'Versioner', icon: '↺' }, { id: 'settings', label: 'Indstillinger', icon: '⚙︎' }] },
+];
+/** Sider, der kræver et financial statement. */
+const NEEDS_PERIOD: View[] = ['import', 'ledger', 'transfers', 'balance', 'statement', 'slides'];
 
 export function PhoneApp() {
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
-  const setPeriod = useStore((s) => s.setPeriod);
-  const data = useStore((s) => s.data);
-  const notice = useStore((s) => s.readOnlyNotice);
+  const back = useStore((s) => s.navBack);
+  const canUndo = useStore((s) => s.undoStack.length > 0);
+  const canRedo = useStore((s) => s.redoStack.length > 0);
+  const save = useStore((s) => s.saveStatus);
   const period = usePeriod();
-  const [at, setAt] = useState(() => new Date());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [menu, setMenu] = useState(false);
-  const [toast, setToast] = useState(false);
+  const [more, setMore] = useState(false);
   useNavFocus();
-
-  const update = async () => {
-    setBusy(true);
-    try { await refresh(); setAt(new Date()); setError(undefined); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  };
-  // Hent det nyeste, når man vender tilbage til appen.
-  useEffect(() => {
-    const f = () => { if (document.visibilityState === 'visible') void update(); };
-    document.addEventListener('visibilitychange', f);
-    return () => document.removeEventListener('visibilitychange', f);
-  }, []);
-  useEffect(() => {
-    if (!notice) return;
-    setToast(true);
-    const t = setTimeout(() => setToast(false), 3500);
-    return () => clearTimeout(t);
-  }, [notice]);
-
-  const periods = [...data.periods].sort((a, b) => (a.end < b.end ? 1 : -1));
-  const leave = async (all: boolean) => { await lock(all); location.replace(location.pathname); };
+  useDriveSync();
+  useEffect(() => setMore(false), [view]);
+  const go = (v: View) => { setMore(false); setView(v); };
+  const inTabs = TABS.some((t) => t.id === view);
   return (
     <div className="phone">
       <header className="phone-top">
-        {periods.length > 0 && view !== 'budget' && view !== 'goals'
-          ? <select aria-label="Financial statement" value={period?.id} onChange={(e) => setPeriod(e.target.value)}>{periods.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-          : <b>{TABS.find((t) => t.id === view)?.label}</b>}
+        <button className="nav-arrow" onClick={goBack} disabled={!back} aria-label="Tilbage">‹</button>
+        <div className="nav"><StatementSwitcher /></div>
         <span className="spacer" />
-        <button className={`chip ${error ? 'review' : 'user'}`} onClick={() => setMenu(!menu)} aria-expanded={menu}>{busy ? '☁ Henter …' : error ? '⚠ Ikke opdateret' : `☁ Hentet ${clock(at)}`}</button>
+        <button className="nav-arrow" onClick={undo} disabled={!canUndo} aria-label="Fortryd">↶</button>
+        <button className="nav-arrow" onClick={redo} disabled={!canRedo} aria-label="Gentag">↷</button>
+        <SyncChip />
       </header>
-      {menu && (
-        <div className="card phone-menu">
-          {error && <div className="banner warn small"><span>{error}</span></div>}
-          <div className="small ink2">Data kommer fra dit Google Drev og kan kun ses her. Ret dem på computeren.</div>
-          <button className="btn primary" disabled={busy} onClick={() => void update()}>Hent nyeste</button>
-          <button className="btn" onClick={() => void leave(false)}>Lås</button>
-          <button className="btn ghost" onClick={() => { if (confirm('Fjern Finstate fra denne telefon? Dine data i Google Drev og på computeren påvirkes ikke.')) void leave(true); }}>Fjern fra telefonen</button>
-          <div className="small muted">{VERSION_LABEL}</div>
+      {save.mode === 'error' && save.error && <div className="banner warn" style={{ margin: '4px 16px 0' }}>{save.error}</div>}
+      <main className="content" data-view={view} key={view}>
+        {NEEDS_PERIOD.includes(view) && !period && view !== 'import'
+          ? <div className="card">Start et financial statement først – tryk på knappen øverst.</div>
+          : <>{hasHelp(view) && <div className="no-print" style={{ marginBottom: 14 }}><ViewHelp view={view} /></div>}<Pages view={view} /></>}
+      </main>
+      <Layers />
+      {more && (
+        <div className="phone-more" role="dialog" aria-modal="true" aria-label="Alle sider" onClick={(e) => { if (e.target === e.currentTarget) setMore(false); }}>
+          <div className="phone-sheet">
+            {MORE.map((g) => (
+              <section key={g.title}>
+                <h2>{g.title}</h2>
+                <div className="phone-links">{g.items.map((x) => (
+                  <button key={x.id} className={view === x.id ? 'on' : ''} disabled={!period && NEEDS_PERIOD.includes(x.id)} onClick={() => go(x.id)}><i aria-hidden>{x.icon}</i>{x.label}</button>
+                ))}</div>
+              </section>
+            ))}
+            <div className="small muted">{VERSION_LABEL}</div>
+          </div>
         </div>
       )}
-      <main className="content" data-view={view} key={view}>
-        {(view === 'overview' || view === 'statement') && !period
-          ? <div className="card">Der er ikke startet et financial statement endnu. Det gør du på computeren.</div>
-          : view === 'budget' ? <BudgetView /> : view === 'goals' ? <GoalsView /> : view === 'statement' ? <StatementView /> : <OverviewView />}
-      </main>
-      <AttachmentViewer />
-      {toast && <div className="phone-toast" role="status">Det kan kun gøres på computeren.</div>}
       <nav className="phone-tabs" aria-label="Hovedmenu">
-        {TABS.map((t) => <button key={t.id} className={view === t.id ? 'on' : ''} aria-current={view === t.id ? 'page' : undefined} onClick={() => setView(t.id)}><i aria-hidden>{t.icon}</i>{t.label}</button>)}
+        {TABS.map((t) => <button key={t.id} className={!more && view === t.id ? 'on' : ''} aria-current={view === t.id ? 'page' : undefined} onClick={() => go(t.id)}><i aria-hidden>{t.icon}</i>{t.label}</button>)}
+        <button className={more || !inTabs ? 'on' : ''} aria-expanded={more} onClick={() => setMore(!more)}><i aria-hidden>•••</i>Mere</button>
       </nav>
     </div>
   );
+}
+
+/** Er alt i Drev? Tryk for at se mere. */
+function SyncChip() {
+  const d = useStore((s) => s.drive);
+  const savedAt = useStore((s) => s.saveStatus.savedAt);
+  const setView = useStore((s) => s.setView);
+  const waiting = !!savedAt && (!d?.lastSyncAt || savedAt > d.lastSyncAt) && unsynced();
+  const text = d?.needsReconnect ? '⚠ Drev' : d?.error ? (waiting ? '⚠ Kun her' : '⚠ Uden net') : waiting ? '☁ Sender' : '☁ Gemt';
+  return <button className={`chip ${d?.error ? 'review' : 'user'}`} title={d?.error} onClick={() => setView('settings', 'data')}>{text}</button>;
 }

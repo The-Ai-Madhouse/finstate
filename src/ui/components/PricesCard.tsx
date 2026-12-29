@@ -16,6 +16,7 @@ import { uid } from '../../domain/util';
 import { useStore } from '../../store/store';
 import { fetchIntraday, pricesAvailable, searchPapers, type Intraday, type Security } from '../priceApi';
 import { DEMO } from '../../demo';
+import { PHONE } from '../../phone';
 import { InfoBox, SearchCombo } from './common';
 import { DepotTypePicker, PaperTypePicker } from './DepotTax';
 
@@ -89,7 +90,7 @@ export function PricesCard() {
                   <SearchCombo className="sm" options={depots.map((a) => ({ id: a.id, label: a.name }))} value={depotId} onChange={setDepotId} ariaLabel="Depot" searchPlaceholder="Søg post…" emptyText="Ingen post matcher" />
                 </label>
                 <span className="grow" />
-                {(data.holdings ?? []).length > 0 && <button className="btn" disabled={!!busy} onClick={() => void refreshAll()}>{busy === 'Henter kurser …' ? busy : '↻ Hent nye kurser'}</button>}
+                {!PHONE && (data.holdings ?? []).length > 0 && <button className="btn" disabled={!!busy} onClick={() => void refreshAll()}>{busy === 'Henter kurser …' ? busy : '↻ Hent nye kurser'}</button>}
               </div>
               {depot && (
                 <>
@@ -106,10 +107,10 @@ export function PricesCard() {
                   {now && now.missing.filter((m) => !m.startsWith('isin:')).length > 0 && <div className="small neg">Mangler kurser for {now.missing.filter((m) => !m.startsWith('isin:')).join(', ')} – tryk "Hent nye kurser".</div>}
                   <LooseTrades depot={depot} onFixed={(n) => setMsg({ level: 'info', text: `${n} køb/salg er nu bogført som flytning til ${depot.name} – afkastet er rettet.` })} />
                   {holdings.some((h) => !isUnresolved(h) && h.changes.length) && <DepotGain depot={depot} holdings={holdings} data={data} />}
-                  <AddPaper depot={depot} busy={!!busy} onAdd={(sec, qty, date) => void run('Henter kurser …', async () => {
+                  {PHONE ? <div className="small ink2">Nye papirer tilføjes, og kurser hentes, på computeren – de kommer med hertil. Køb og salg kan du rette her.</div> : <AddPaper depot={depot} busy={!!busy} onAdd={(sec, qty, date) => void run('Henter kurser …', async () => {
                     update((d) => addHolding(d, depot.id, sec.symbol, qty, date));
                     describe(await syncDepots([depot.id]));
-                  })} />
+                  })} />}
                   {holdings.length > 0 && (
                     <div className="small muted">
                       <b>Estimat:</b> antal × lukkekurs ved hver måneds udgang (og seneste kurs i denne måned). De værdier, du selv taster på {depot.name} (fx ved årsskiftet),

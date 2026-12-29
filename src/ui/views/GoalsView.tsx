@@ -8,7 +8,6 @@ import { budgetItems, perMonth } from '../../domain/subscriptions';
 import type { Goal, GoalCost, GoalKind } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useEngine } from '../../store/actions';
-import { PHONE } from '../../phone';
 import { useStore } from '../../store/store';
 import { AmountInput, InfoBox, Tile } from '../components/common';
 
@@ -43,9 +42,7 @@ export function GoalsView() {
   const capacity = useMemo(() => savingsCapacity(e.data, e.resolved), [e.data, e.resolved]);
   const fixedPerMonth = useMemo(() => budgetItems(e.data, e.resolved).filter((i) => i.active).reduce((s, i) => s + perMonth(i), 0), [e.data, e.resolved]);
   const o = goalsOverview(goals, today, capacity);
-  const [editing, edit] = useState<Goal | 'new'>();
-  /** På telefonen kan der kun ses. */
-  const setEditing: typeof edit = PHONE ? () => {} : edit;
+  const [editing, setEditing] = useState<Goal | 'new'>();
   const sorted = [...goals].sort((a, b) => a.priority - b.priority || (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'));
 
   const save = (g: Goal) => { update((d) => ({ ...d, goals: [...(d.goals ?? []).filter((x) => x.id !== g.id), g] })); setEditing(undefined); };
@@ -65,7 +62,7 @@ export function GoalsView() {
     <div className="stack goals">
       <div className="row bud-head">
         <h1 className="grow">Mål</h1>
-        <button className="btn primary pc-only" onClick={() => setEditing('new')}>＋ Nyt mål</button>
+        <button className="btn primary" onClick={() => setEditing('new')}>＋ Nyt mål</button>
       </div>
 
       {!goals.length ? (

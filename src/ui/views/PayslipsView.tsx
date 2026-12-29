@@ -64,7 +64,7 @@ export function PayslipsView() {
       <div className="tiles bud-tiles">
         <Tile label={`Løn før skat i ${year}`} value={kr(grossYear)} delta={`fra ${thisYear.length} ${thisYear.length === 1 ? 'lønseddel' : 'lønsedler'}`} />
         <Tile label={`Udbetalt i ${year}`} value={kr(netYear)} delta={grossYear ? `${Math.round((1 - netYear / grossYear) * 100)} % gik til skat, ATP, pension m.m.` : 'efter skat og træk'} />
-        <Tile label="Lønsedler i alt" value={String(saved.length)} delta="gemt krypteret i datamappen" />
+        <Tile label="Lønsedler i alt" value={String(saved.length)} delta="gemt krypteret" />
       </div>
 
       <div className="card">
@@ -73,7 +73,7 @@ export function PayslipsView() {
           onDragOver={(ev) => { ev.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
           onDrop={(ev) => { ev.preventDefault(); setOver(false); void addFiles(ev.dataTransfer.files); }}>
           <input type="file" accept="application/pdf,.pdf" multiple hidden onChange={(ev) => { if (ev.target.files) void addFiles(ev.target.files); ev.target.value = ''; }} />
-          <b>Træk lønsedler (PDF) herind</b> – eller klik for at vælge. De læses kun her på din computer.
+          <b>Træk lønsedler (PDF) herind</b> – eller klik for at vælge. De læses kun her på din enhed.
         </label>
         <InfoBox label="Sådan virker det">
           Finstate læser lønsedlen (Danløn, Dataløn, Shine Salary m.fl.) og foreslår den indbetaling, den hører til – omkring

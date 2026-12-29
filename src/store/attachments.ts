@@ -12,8 +12,27 @@ const demo = () => clientBackend()?.kind === 'demo';
 
 async function put(id: string, file: Blob) {
   if (demo()) { memory.set(id, file); return; }
+  const c = clientBackend();
+  if (c?.putFile) return c.putFile(id, file);
   const r = await fetch(`/api/attachments/${id}`, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+}
+
+const drop = async (id: string) => {
+  const c = clientBackend();
+  await (c?.deleteFile ? c.deleteFile(id) : fetch(`/api/attachments/${id}`, { method: 'DELETE' })).catch(() => {});
+};
+
+async function load(a: Attachment): Promise<Blob> {
+  const c = clientBackend();
+  if (c?.getFile) {
+    const b = await c.getFile(a.id);
+    if (!b) throw new Error('Filen findes ikke i Google Drev endnu.');
+    return new Blob([b], { type: a.type });
+  }
+  const r = await fetch(`/api/attachments/${a.id}`, { cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status === 404 ? 'Filen findes ikke længere.' : `HTTP ${r.status}`);
+  return new Blob([await r.arrayBuffer()], { type: a.type });
 }
 
 /** Gem filen og knyt den til transaktionen. */
@@ -37,8 +56,7 @@ export async function saveFile(file: File, label?: string): Promise<Attachment> 
 /** Slet en gemt fil. */
 export async function deleteFile(a: Pick<Attachment, 'id'>) {
   memory.delete(a.id);
-  if (demo()) return;
-  await fetch(`/api/attachments/${a.id}`, { method: 'DELETE' }).catch(() => {});
+  if (!demo()) await drop(a.id);
 }
 
 /** Vis en fil, der ikke er gemt endnu (fx før import): ligger kun i hukommelsen, indtil siden genindlæses. */
@@ -55,11 +73,7 @@ export function updateAttachment(txId: string, id: string, patch: Partial<Attach
 
 /** Selve filen (til at vise den her i appen). */
 export async function attachmentBlob(a: Attachment): Promise<Blob> {
-  const m = memory.get(a.id);
-  if (m) return m;
-  const r = await fetch(`/api/attachments/${a.id}`, { cache: 'no-store' });
-  if (!r.ok) throw new Error(r.status === 404 ? 'Filen findes ikke længere i datamappen.' : `HTTP ${r.status}`);
-  return new Blob([await r.arrayBuffer()], { type: a.type });
+  return memory.get(a.id) ?? load(a);
 }
 
 /** Åbn filen i en ny fane (hentes og vises lokalt). */
@@ -67,13 +81,7 @@ export async function openAttachment(a: Attachment) {
   // Åbn fanen med det samme (ellers blokerer browseren den som popup), og vis filen, når den er hentet.
   const win = window.open('', '_blank');
   try {
-    let blob = memory.get(a.id);
-    if (!blob) {
-      const r = await fetch(`/api/attachments/${a.id}`, { cache: 'no-store' });
-      if (!r.ok) throw new Error(r.status === 404 ? 'Filen findes ikke længere i datamappen.' : `HTTP ${r.status}`);
-      blob = new Blob([await r.arrayBuffer()], { type: a.type });
-    }
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(memory.get(a.id) ?? await load(a));
     if (win) win.location.href = url; else window.location.assign(url);
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   } catch (e) {
@@ -86,5 +94,5 @@ export async function openAttachment(a: Attachment) {
 export async function removeAttachment(tx: Pick<Tx, 'id'>, a: Attachment) {
   update((d) => ({ ...d, txs: d.txs.map((t) => (t.id === tx.id ? { ...t, attachments: t.attachments?.filter((x) => x.id !== a.id) } : t)) }));
   if (demo()) { memory.delete(a.id); return; }
-  await fetch(`/api/attachments/${a.id}`, { method: 'DELETE' }).catch(() => {});
+  await drop(a.id);
 }

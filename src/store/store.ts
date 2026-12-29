@@ -6,7 +6,6 @@ import { VIEW_LABEL, decodeHash, encodeHash, sameRoute, type NavTarget, type Rou
 import type { TxFilter } from '../domain/txfilter';
 import type { AppData, Classification } from '../domain/types';
 import { clientBackend, type ClientKind } from './clientStore';
-import { PHONE, onPhone } from '../phone';
 import type { DriveStatus } from '../../server/drive';
 
 export type { View, NavTarget } from '../domain/nav-target';
@@ -38,8 +37,6 @@ interface State {
   drive?: DriveStatus;
   /** En anden enhed (eller fane) har gemt noget nyere, mens der er ændringer her: brugeren vælger. */
   saveConflict?: boolean;
-  /** Telefonen: tæller op, når man prøver noget, der kun kan gøres på computeren. */
-  readOnlyNotice?: number;
   /** Login udløbet/logget ud – vis login igen. */
   authLost?: boolean;
   /** Mac-appens applås: låst (Touch ID / Mac-adgangskode for at låse op). Ændringer gemmes, når der er låst op igen. */
@@ -222,7 +219,9 @@ export async function keepMine() {
 /** Telefonen: vis en nyere udgave fra Google Drev. Siden og den valgte periode bliver stående. */
 export function receiveData(text: string) {
   const next = JSON.parse(text) as { state?: { data?: AppData } };
-  if (next.state?.data) useStore.setState({ data: loaded(next.state.data), undoStack: [], redoStack: [] });
+  if (!next.state?.data) return;
+  receiving = true; // kommer fra Drev – skal ikke gemmes igen
+  try { useStore.setState({ data: loaded(next.state.data), undoStack: [], redoStack: [] }); } finally { receiving = false; }
 }
 
 let receiving = false;
@@ -296,8 +295,6 @@ const fileStorage: StateStorage = {
 export interface UndoEntry { data: AppData; focusTx?: string; view?: View }
 const UNDO_MAX = 100;
 const stamp = (d: AppData): AppData => ({ ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } });
-/** På telefonen kan data kun ses. */
-const blocked = (s: { readOnlyNotice?: number }) => ({ readOnlyNotice: (s.readOnlyNotice ?? 0) + 1 });
 /** Husk den nuværende tilstand før en ændring. Data er uforanderlige, så det koster kun en reference. */
 function pushUndo(s: { data: AppData; undoStack: UndoEntry[]; view: View }): Pick<State, 'undoStack' | 'redoStack'> {
   const row = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-txrow],[data-ledgerrow]') : null;
@@ -316,14 +313,12 @@ export const useStore = create<State>()(
       resetLedgerFilter: () => set((s) => ({ ledgerFilter: { ...DEFAULT_LEDGER_FILTER, sort: s.ledgerFilter.sort } })),
       update: (recipe) =>
         set((s) => {
-          if (PHONE) return blocked(s);
           const r = recipe(s.data);
           if (r === s.data) return {};
           const d = withAutoBookStart(r);
           return { data: { ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } }, ...pushUndo(s) };
         }),
       replaceAll: (raw) => {
-        if (PHONE) { set(blocked); return; }
         const d = withAutoBookStart(raw);
         set((s) => ({ data: { ...d, settings: { ...d.settings, lastChangeAt: new Date().toISOString() } }, ...pushUndo(s) }));
       },
@@ -441,7 +436,6 @@ const titleFor = (r: Route) => `Finstate – ${VIEW_LABEL[r.view]}`;
  * samme side med et nyt mål → erstat posten; samme side uden mål → ingenting.
  */
 function navigate(next: Route, focus?: NavTarget, replace = false) {
-  if (PHONE && !onPhone(next.view)) { useStore.setState(blocked); return; }
   const s = useStore.getState();
   const cur: Route = { view: s.view, tab: s.settingsTab, periodId: s.periodId };
   if (next.view !== 'settings') next = { ...next, tab: undefined };
@@ -527,7 +521,7 @@ export function initHistory() {
   const s = useStore.getState();
   const url = decodeHash(location.hash);
   const periodId = url?.periodId && s.data.periods.some((p) => p.id === url.periodId) ? url.periodId : s.periodId;
-  const route: Route = { view: url && (!PHONE || onPhone(url.view)) ? url.view : 'overview', tab: url?.tab, periodId };
+  const route: Route = { view: url?.view ?? 'overview', tab: url?.tab, periodId };
   useStore.setState({ view: route.view, settingsTab: route.tab, periodId: route.periodId });
   // Genindlæst midt i historikken: behold pladsen (fremad kendes ikke længere).
   const prevIdx = (history.state as HistState | null)?.idx ?? 0;

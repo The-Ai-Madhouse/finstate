@@ -5,6 +5,7 @@
 import { isUnresolved, withSymbol } from '../domain/brokerTrades';
 import { depotIds, fetchFrom, withDepotValues, withPrices } from '../domain/prices';
 import { useStore } from '../store/store';
+import { PHONE } from '../phone';
 import { fetchPrices, searchPapers } from './priceApi';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -23,7 +24,8 @@ export async function syncDepots(accountIds?: string[]): Promise<SyncResult> {
   const inScope = (id: string) => !accountIds || accountIds.includes(id);
   const unresolved: string[] = [], failed: string[] = [];
   // 1. Papirer fra en eksport: slå ISIN op.
-  for (const h of (get().holdings ?? []).filter((x) => isUnresolved(x) && inScope(x.accountId))) {
+  // På telefonen kan der ikke slås op eller hentes kurser – kun estimaterne regnes om.
+  for (const h of PHONE ? [] : (get().holdings ?? []).filter((x) => isUnresolved(x) && inScope(x.accountId))) {
     try {
       const hit = (await searchPapers(h.isin ?? h.symbol.slice(5)))[0];
       if (hit) update((d) => withSymbol(d, h.id, hit.symbol));
@@ -32,7 +34,7 @@ export async function syncDepots(accountIds?: string[]): Promise<SyncResult> {
   }
   // 2. Kurser.
   let newDays = 0;
-  const symbols = [...new Set((get().holdings ?? []).filter((h) => !isUnresolved(h) && inScope(h.accountId) && h.changes.length).map((h) => h.symbol))];
+  const symbols = PHONE ? [] : [...new Set((get().holdings ?? []).filter((h) => !isUnresolved(h) && inScope(h.accountId) && h.changes.length).map((h) => h.symbol))];
   for (const sym of symbols) {
     try {
       const res = await fetchPrices(sym, fetchFrom(get(), sym));

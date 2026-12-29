@@ -71,7 +71,7 @@ function Viewer({ a, onClose }: { a: Attachment; onClose: () => void }) {
               </div>
             </div>
             <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-              {url && <a className="btn sm ghost" href={url} download={a.name} title="Gem en kopi som fil på din computer">⤓ Gem som fil</a>}
+              {url && <a className="btn sm ghost" href={url} download={a.name} title="Gem en kopi som fil">⤓ Gem som fil</a>}
               <button className="btn sm ghost" onClick={onClose} aria-label="Luk">✕</button>
             </div>
           </div>
@@ -83,7 +83,7 @@ function Viewer({ a, onClose }: { a: Attachment; onClose: () => void }) {
               : <span className="small muted">Henter filen …</span>}
           </div>
           {pages !== undefined && pages > 20 && <div className="small muted">Viser de første 20 af {pages} sider – gem filen for at se resten.</div>}
-          <div className="small muted">Filen ligger krypteret i din datamappe og vises kun her på din computer.</div>
+          <div className="small muted">Filen ligger krypteret og vises kun her på din enhed.</div>
         </div>
       </div>
     </ModalLayer>

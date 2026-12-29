@@ -23,7 +23,7 @@ export function DrivePhone({ onClose }: { onClose: () => void }) {
     <div className="drive-guide">
       <div className="dg-step">
         <h3>Finstate på telefonen</h3>
-        <p className="ink2">Se overblik, abonnementer, mål og regnskab på telefonen – også når computeren er slukket. Data hentes fra dit Google Drev og kan kun ses, ikke rettes.</p>
+        <p className="ink2">Hele Finstate på telefonen – også når computeren er slukket. Ændringer går begge veje gennem dit Google Drev. På en anden computer kan du åbne linket i browseren.</p>
         {error ? <div className="banner error"><span>{error}</span></div> : <div className="dg-qr">{qr ? <img src={qr} alt="QR-kode til telefonen" /> : <span className="muted">Laver koden …</span>}</div>}
         <ol className="dg-todo">
           <li><span>Åbn telefonens kamera, og ret det mod koden. Tryk på linket.</span></li>

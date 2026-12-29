@@ -14,6 +14,8 @@ import { saveNow, useStore } from '../../store/store';
 import { exportBackup } from '../backup';
 import { authStatus, logout, newRecoveryCodes, type AuthStatus } from '../components/AuthGate';
 import { DEMO } from '../../demo';
+import { PHONE } from '../../phone';
+import { PhoneCard } from '../../phone/PhoneCard';
 import { DriveCard } from '../components/DriveSync';
 import { AccountSelect, AmountInput, CategoryCombo, ClassEditor, Empty, SearchCombo, TypeSelect, InfoBox } from '../components/common';
 import { KIND_LABEL, NO_TYPE, addAccountType } from '../../domain/accountTypes';
@@ -372,8 +374,7 @@ function DataTab() {
   return (
     <div className="stack">
       {msg && <div className={`banner ${msg.level}`}>{msg.text}</div>}
-      <SecurityCard />
-      {!DEMO && <DriveCard />}
+      {PHONE ? <PhoneCard /> : <><SecurityCard />{!DEMO && <DriveCard />}</>}
       <div className="grid2">
         <div className="card">
           <h2>Eksportér (ukrypteret)</h2>

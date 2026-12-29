@@ -9,7 +9,6 @@ import {
 import type { Cadence, Subscription, Tx } from '../../domain/types';
 import { hash, uid } from '../../domain/util';
 import { useEngine } from '../../store/actions';
-import { PHONE } from '../../phone';
 import { useStore } from '../../store/store';
 import { AccountSelect, AmountInput, Tile } from '../components/common';
 
@@ -68,9 +67,7 @@ export function BudgetView() {
 
   const [month, setMonth] = useState(monthStart(today));
   const [day, setDay] = useState<string | undefined>(today);
-  const [editing, edit] = useState<BudgetItem | 'new' | undefined>();
-  /** På telefonen kan der kun ses. */
-  const setEditing: typeof edit = PHONE ? () => {} : edit;
+  const [editing, setEditing] = useState<BudgetItem | 'new' | undefined>();
   const [showHidden, setShowHidden] = useState(false);
 
   const mEnd = monthEnd(month);
@@ -113,7 +110,7 @@ export function BudgetView() {
     <div className="stack budget">
       <div className="row bud-head">
         <h1 className="grow">Abonnementer</h1>
-        <button className="btn primary pc-only" onClick={() => setEditing('new')}>＋ Tilføj abonnement</button>
+        <button className="btn primary" onClick={() => setEditing('new')}>＋ Tilføj abonnement</button>
       </div>
 
       {!items.length ? (
@@ -139,7 +136,7 @@ export function BudgetView() {
             <div className="card-head">
               <h2>Abonnementer og faste udgifter <span className="bud-count">{active.length}</span></h2>
             </div>
-            {dataEnd && <p className="muted small bud-note">Fundet i dine bankdata til og med {dateDa(dataEnd)}. {!PHONE && "Klik for at rette – eller skjule et forkert gæt."}</p>}
+            {dataEnd && <p className="muted small bud-note">Fundet i dine bankdata til og med {dateDa(dataEnd)}. Klik for at rette – eller skjule et forkert gæt.</p>}
             <SubList items={active} today={today} accountName={accountName} onOpen={setEditing} />
             {stopped.length > 0 && (<>
               <h3 className="bud-h3">Måske stoppet <span className="muted small">– ikke trukket i et stykke tid</span></h3>

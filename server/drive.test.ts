@@ -8,6 +8,8 @@ import { contentHash } from './files.ts';
 import { FakeGoogle } from './fake-google.ts';
 import { handler } from './storage.ts';
 import { accessOf, findCode, openFile, unlockKey } from '../src/phone/pairing.ts';
+import { PhoneSync, type Db } from '../src/phone/sync.ts';
+import { DriveApi } from './google.ts';
 
 const PASSWORD = 'en lang adgangskode';
 const CRED = { clientId: '123-abc.apps.googleusercontent.com', clientSecret: 'klient-hemmelighed' };
@@ -256,6 +258,97 @@ describe('synkronisering med Google Drev', () => {
     expect(await accessOf(code, key)).toEqual({ ...CRED, refreshToken: 'hemmeligt-refresh-token' });
     expect(JSON.parse(await openFile(key, google.byPath('data')!.text!, 'data')).state.data.note).toBe('fra A');
   });
+  describe('telefonen', () => {
+    const memory = (): Db & { all: Map<string, unknown> } => { const all = new Map<string, unknown>(); return { all, get: async (k) => all.get(k), set: async (k, v) => all.set(k, v), del: async (k) => all.delete(k) }; };
+    const phone = async (db: Db = memory()) => {
+      const { code } = (await a.call('/api/drive/phone', {})).body as { code: string };
+      const key = await unlockKey(code, PASSWORD), { refreshToken, ...cred } = await accessOf(code, key);
+      const p = new PhoneSync(key, new DriveApi(google.fetch, cred, refreshToken, true), db);
+      await p.load(); await p.sync();
+      const note = () => JSON.parse(p.text!).state.data.note as string;
+      const write = (n: string) => p.write(JSON.stringify({ state: { periodId: 'p2', data: { note: n, settings: {} } }, version: 0 }));
+      return { p, note, write };
+    };
+
+    it('ændringer går begge veje', async () => {
+      const t = await phone();
+      expect(t.note()).toBe('fra A'); expect(t.p.dirty).toBe(false);
+      await t.write('fra telefonen');
+      expect(t.p.dirty).toBe(true);
+      await t.p.sync();
+      expect(t.p.status()).toMatchObject({ connected: true, conflict: undefined, error: undefined });
+      expect(t.p.dirty).toBe(false);
+      await a.sync();
+      expect(await a.note()).toBe('fra telefonen');
+      await a.call('/api/data'); await a.write('A igen'); await a.sync();
+      await t.p.sync();
+      expect(t.note()).toBe('A igen');
+      expect((await a.versions()).filter((v) => v.auto)).toEqual([]);
+      expect(google.sent.some((s) => s.includes('fra telefonen'))).toBe(false);
+    });
+
+    it('ændret begge steder: brugeren vælger, og den fravalgte bliver en version', async () => {
+      const t = await phone();
+      for (const keep of ['local', 'drive'] as const) {
+        await a.call('/api/data'); await a.write(`A-${keep}`); await a.sync();
+        await t.write(`T-${keep}`); await t.p.sync();
+        expect(t.p.status().conflict).toBeDefined();
+        expect(t.note()).toBe(`T-${keep}`);
+        await t.p.sync(keep);
+        expect(t.p.status().conflict).toBeUndefined();
+        await a.sync();
+        expect([t.note(), await a.note()]).toEqual(keep === 'local' ? ['T-local', 'T-local'] : ['A-drive', 'A-drive']);
+      }
+      expect((await a.versions()).filter((v) => v.auto).map((v) => v.name).sort()).toEqual(['Fra Google Drev (fravalgt)', 'Fra telefonen (før hentning)']);
+    });
+
+    it('uden net: ændringen ligger krypteret på telefonen og sendes senere – også efter genstart', async () => {
+      const db = memory();
+      const t = await phone(db);
+      google.offline = true;
+      await t.write('skrevet i toget'); await t.p.sync();
+      expect(t.p.status().error).toMatch(/internet/);
+      expect(Buffer.from((db.all.get('local') as { sealed: Uint8Array }).sealed).includes('toget')).toBe(false);
+      google.offline = false;
+      const again = await phone(db);
+      expect(again.note()).toBe('skrevet i toget'); expect(again.p.dirty).toBe(false);
+      await a.sync();
+      expect(await a.note()).toBe('skrevet i toget');
+    });
+
+    it('rettes der, mens Drevs udgave hentes, går intet tabt', async () => {
+      const t = await phone();
+      await a.write('A ny'); await a.sync();
+      const real = google.fetch;
+      let once = true;
+      google.fetch = async (u, i) => real(u, i);
+      const p = t.p as unknown as { opts: { settle: () => Promise<void> } };
+      p.opts.settle = async () => { if (once) { once = false; await t.write('rettet imens'); } };
+      await t.p.sync();
+      expect(t.p.status().conflict).toBeDefined();
+      expect(t.note()).toBe('rettet imens');
+    });
+
+    it('versioner og bilag kan bruges begge steder', async () => {
+      const t = await phone();
+      const names = async () => (await t.p.listVersions()).map((x) => JSON.parse(x)).map((v) => [v.name, v.data]);
+      expect(await names()).toEqual([['Første', undefined]]);
+      expect(JSON.parse((await t.p.getVersion('v1'))!).data).toEqual({ hemmelig: 'Løn' });
+      await t.p.putVersion('t1', JSON.stringify({ id: 't1', name: 'Fra telefon', createdAt: '2026-02-01', data: { x: 1 } }));
+      expect((await names()).map(([n]) => n).sort()).toEqual(['Fra telefon', 'Første']);
+      expect(await (await t.p.getFile('att-1'))!.text()).toBe('PDF Lønseddel');
+      await t.p.putFile('foto-1', new Blob(['kvittering æøå'], { type: 'image/jpeg' }));
+      await a.sync();
+      expect((await a.versions()).map((v) => v.name).sort()).toEqual(['Fra telefon', 'Første']);
+      expect(await a.attachment('foto-1')).toBe('kvittering æøå');
+      await t.p.deleteVersion('v1'); await t.p.deleteFile('att-1');
+      await a.sync();
+      expect((await a.versions()).map((v) => v.name)).toEqual(['Fra telefon']);
+      expect(await a.attachment('att-1')).toBe(404);
+      expect(await t.p.getFile('att-1')).toBeNull();
+    });
+  });
+
   it('er Finstate låst, kan Drev hverken synkroniseres eller forbindes', async () => {
     const lock = new AppLock({ FINSTATE_APP_LOCK: '1', FINSTATE_APP_TOKEN: 'x'.repeat(32) });
     const h = handler('/tmp/finstate-projekt-test', { googleFetch: google.fetch, requireLogin: false, appLock: lock });

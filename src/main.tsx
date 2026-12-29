@@ -23,6 +23,9 @@ if (DEMO) {
   document.title = 'Finstate · demo';
 }
 
+// Telefonen: åbner også uden net (appens filer – data ligger krypteret for sig).
+if (PHONE && 'serviceWorker' in navigator) void navigator.serviceWorker.register('./sw.js').catch(() => {});
+
 function Boot() {
   const [phase, setPhase] = useState<'auth' | 'loading' | 'ready' | 'error'>(DEMO ? 'loading' : 'auth');
   const [error, setError] = useState<string>();

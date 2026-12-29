@@ -38,7 +38,7 @@ export function OverviewView() {
         {firstTime && (
           <div className="row">
             <span className="muted small">Bruger du allerede Finstate på en anden computer – eller vil du bare se, hvordan det ser ud?</span>
-            {!DEMO && <button className="btn" onClick={() => useStore.getState().setView('settings', 'data')}>Hent dine data fra Google Drev</button>}
+            {!DEMO && !PHONE && <button className="btn" onClick={() => useStore.getState().setView('settings', 'data')}>Hent dine data fra Google Drev</button>}
             <button className="btn" onClick={() => { replaceAll(showcaseData()); setPeriod('p-2026', { replace: true }); }}>Prøv med fiktive demodata</button>
           </div>
         )}
@@ -79,7 +79,7 @@ export function OverviewView() {
         {hasData && <span className={`hero-pill ${k.netWorthDelta < 0 ? 'down' : ''}`}>{k.netWorthDelta >= 0 ? '↑' : '↓'} {signedKr(k.netWorthDelta)} i perioden</span>}
       </section>
       <SuWarning />
-      {!allDone && !PHONE && <GuideCard />}
+      {!allDone && <GuideCard />}
       {hasData && (<>
       <div className="tiles">
         <Tile label="Indtægter" value={kr(k.income)} delta={kp ? `${signedKr(k.income - kp.income)} vs. ${prevP!.name}` : undefined} deltaGood={kp ? k.income >= kp.income : undefined} />
@@ -123,7 +123,7 @@ function SuWarning() {
         ? <><b>SU:</b> med dit tempo ender du ca. {kr(st.margin)} over fribeløbet – det kan koste ca. {kr(st.repay)} i tilbagebetaling.</>
         : <><b>SU:</b> du nærmer dig fribeløbet – prognosen er {kr(st.projected)} af {kr(st.fribeloeb)}.</>}</span>
       <span className="spacer" />
-      <button className="btn sm pc-only" onClick={() => useStore.getState().setView('su')}>Se SU →</button>
+      <button className="btn sm" onClick={() => useStore.getState().setView('su')}>Se SU →</button>
     </div>
   );
 }

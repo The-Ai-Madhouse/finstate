@@ -41,6 +41,12 @@ export class FakeGoogle {
     if (url.pathname === '/drive/v3/files' && method === 'GET') return json({ files: [...this.files.values()].map(view) });
     if (url.pathname === '/drive/v3/files' && method === 'POST') return write(undefined, JSON.parse(String(init.body)));
     const up = url.pathname.match(/^\/upload\/drive\/v3\/files(?:\/(.+))?$/);
+    if (up && url.searchParams.get('uploadType') === 'multipart') {
+      const mark = /boundary=(.+)$/.exec((init.headers as Record<string, string>)['Content-Type'])![1];
+      const [meta, text] = String(init.body).split(`--${mark}`).slice(1, 3).map((p) => p.slice(p.indexOf('\r\n\r\n') + 4, -2));
+      this.sent.push(text);
+      return write(up[1], JSON.parse(meta), text);
+    }
     if (up && method !== 'PUT') {
       const key = `u${++this.n}`;
       this.uploads.set(key, { id: up[1], meta: JSON.parse(String(init.body)) });

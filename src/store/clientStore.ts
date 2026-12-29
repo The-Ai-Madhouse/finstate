@@ -4,7 +4,7 @@
  */
 
 /** demo: fiktive data, der kun ligger i hukommelsen (npm run demo). */
-/** phone: læst fra Google Drev på telefonen, kun visning (src/phone). */
+/** phone: telefonen – krypteret kopi her, synkroniseret med Google Drev (src/phone). */
 export type ClientKind = 'demo' | 'phone';
 
 export interface ClientBackend {
@@ -17,6 +17,10 @@ export interface ClientBackend {
   getVersion(id: string): Promise<string | null>;
   putVersion(id: string, text: string): Promise<void>;
   deleteVersion(id: string): Promise<void>;
+  /** Bilag (kun telefonen – demoen har dem i hukommelsen). */
+  putFile?(id: string, file: Blob): Promise<void>;
+  getFile?(id: string): Promise<Blob | null>;
+  deleteFile?(id: string): Promise<void>;
 }
 
 let active: ClientBackend | undefined;

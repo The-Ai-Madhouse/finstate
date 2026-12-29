@@ -696,7 +696,7 @@ export function TxNotes({ tx }: { tx: Tx }) {
     <div className="tx-notes">
       {tx.note && <div className="bank-note" title="Kommentar fra din netbank (importeret)">❝ {tx.note} <span className="src">fra banken</span></div>}
       {tx.attachments?.map((a) => (
-        <button key={a.id} className="attach-chip" title={`Vis ${a.name} – gemt krypteret i datamappen`} onClick={(ev) => { ev.stopPropagation(); viewAttachment(a); }}>
+        <button key={a.id} className="attach-chip" title={`Vis ${a.name} – gemt krypteret`} onClick={(ev) => { ev.stopPropagation(); viewAttachment(a); }}>
           📎 {a.label ?? a.name}
         </button>
       ))}

@@ -10,6 +10,7 @@ import { slug } from '../../domain/defaults';
 import { withAccountInPeriods } from '../../domain/accountTypes';
 import { dateDa, dateTimeDa } from '../../domain/format';
 import type { Account, FetchStatus, Period } from '../../domain/types';
+import { PHONE } from '../../phone';
 import { usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { AccountSelect, InfoBox, SearchCombo } from './common';
@@ -56,7 +57,7 @@ export function BankCard() {
     let alive = true;
     (async () => {
       let s: BankStatus | 'unavailable';
-      try { s = await api<BankStatus>('/api/bank'); } catch { s = 'unavailable'; }
+      try { if (PHONE) throw new Error(); s = await api<BankStatus>('/api/bank'); } catch { s = 'unavailable'; }
       if (!alive) return;
       setSt(s);
       // Tilbage fra bankens login: byt koden til en forbindelse.
@@ -79,7 +80,7 @@ export function BankCard() {
     return (
       <div className="card">
         <h2>Automatisk bankimport</h2>
-        <div className="small ink2">Kræver, at Finstate kører på din egen computer (<code>npm start</code> eller Mac-appen) – ikke i demoen eller med data i browseren.</div>
+        <div className="small ink2">{PHONE ? 'Hentes på computeren, og transaktionerne kommer med hertil. Her kan du importere en CSV-fil fra banken.' : <>Kræver, at Finstate kører på din egen computer (<code>npm start</code> eller Mac-appen) – ikke i demoen eller med data i browseren.</>}</div>
       </div>
     );
   }

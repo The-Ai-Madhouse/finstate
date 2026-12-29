@@ -181,7 +181,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
         {preset?.note && <div className="banner info small" style={{ marginBottom: 12 }}>{preset.note}</div>}
         {tx.amount > 0 && (
           <div className="payslip-bar">
-            <label className="btn sm" title="Vælg lønsedlen som PDF – den læses kun her på din computer">
+            <label className="btn sm" title="Vælg lønsedlen som PDF – den læses kun her på din enhed">
               📄 {slip?.busy ? 'Læser lønsedlen …' : slip?.p ? 'Vælg en anden lønseddel' : 'Udfyld fra lønseddel (PDF)'}
               <input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { void fromPayslip(e.target.files?.[0]); e.target.value = ''; }} />
             </label>
@@ -190,7 +190,7 @@ export function SplitDialog({ tx, resolved, onClose, onSaved, preset, initialSli
               <span key={a.id} className="attach-chip">
                 <button className="linkish" onClick={() => viewAttachment(a)} title={a.name}>📎 {a.label ?? a.name}</button>
                 <button className="linkish" aria-label={`Fjern ${a.label ?? a.name}`} title="Fjern vedhæftningen (filen slettes)"
-                  onClick={() => { if (confirm(`Fjern ${a.label ?? a.name} fra transaktionen? Filen slettes fra datamappen.`)) void removeAttachment(tx, a); }}>✕</button>
+                  onClick={() => { if (confirm(`Fjern ${a.label ?? a.name} fra transaktionen? Filen slettes.`)) void removeAttachment(tx, a); }}>✕</button>
               </span>
             ))}
             {slip?.error && <span className="small" style={{ color: 'var(--critical)' }}>{slip.error}</span>}

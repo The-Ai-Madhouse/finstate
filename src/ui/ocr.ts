@@ -51,7 +51,7 @@ export async function ocrPdf(file: File, maxPages = 4, onProgress?: (page: numbe
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   // Sprogdata ligger i Finstate selv på /tessdata/ (se vite.config.ts).
   const worker = await tess.createWorker('dan', tess.OEM.LSTM_ONLY, {
-    workerPath: abs(ocrWorkerUrl), corePath: abs(ocrCoreUrl), langPath: abs('/tessdata'), workerBlobURL: false, cacheMethod: 'none', gzip: true,
+    workerPath: abs(ocrWorkerUrl), corePath: abs(ocrCoreUrl), langPath: abs(`${import.meta.env.BASE_URL}tessdata`), workerBlobURL: false, cacheMethod: 'none', gzip: true,
   });
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), verbosity: 0 });
   try {

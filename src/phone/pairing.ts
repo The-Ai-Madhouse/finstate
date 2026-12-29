@@ -5,6 +5,14 @@ import type { Credentials } from '../../server/google';
 type Bytes = Uint8Array<ArrayBuffer>;
 const text = (s: string): Bytes => new TextEncoder().encode(s) as Bytes;
 
+export function toBase64(b: Uint8Array): string {
+  let s = '';
+  // I bidder: et bilag kan være flere MB.
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export const fromBase64 = (s: string) => bytes(s);
+
 function bytes(b64: string): Bytes {
   const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
   const out = new Uint8Array(bin.length);
@@ -29,7 +37,7 @@ async function open(key: CryptoKey, iv: Bytes, tag: Bytes, ct: Bytes, aad: strin
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: text(aad) }, key, all));
 }
 /** Nøglen kan bruges, men ikke læses ud igen (extractable = false). */
-const importKey = (raw: Bytes) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+const importKey = (raw: Bytes) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 const openFlat = (key: CryptoKey, b: Bytes, aad: string) => open(key, b.slice(0, 12), b.slice(12, 28), b.slice(28), aad);
 
 /** Drev-nøglen ud fra adgangskoden til Drev. */
@@ -56,4 +64,23 @@ export async function openFile(key: CryptoKey, raw: string, aad: string): Promis
     if (o.finstate !== 'encrypted-v1') throw new Error();
     return new TextDecoder().decode(await open(key, bytes(o.iv), bytes(o.tag), bytes(o.ct), aad));
   } catch { throw new PairError('Data i Google Drev kan ikke låses op med denne kode. Lav en ny på computeren.'); }
+}
+
+/** Som encrypt() på serveren (server/files.ts), så computeren kan læse den. */
+export async function sealFile(key: CryptoKey, plain: string, aad: string): Promise<{ finstate: string; iv: string; tag: string; ct: string }> {
+  const b = await sealBytes(key, text(plain), aad);
+  return { finstate: 'encrypted-v1', iv: toBase64(b.subarray(0, 12)), tag: toBase64(b.subarray(b.length - 16)), ct: toBase64(b.subarray(12, b.length - 16)) };
+}
+
+/** Til telefonens egen kopi: iv + indhold + mærke som rå bytes. */
+export async function sealBytes(key: CryptoKey, plain: Uint8Array, aad: string): Promise<Uint8Array> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: text(aad) }, key, plain as Bytes));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv); out.set(ct, 12);
+  return out;
+}
+export async function openBytes(key: CryptoKey, b: Uint8Array, aad: string): Promise<Uint8Array> {
+  const c = new Uint8Array(b);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: c.slice(0, 12), additionalData: text(aad) }, key, c.slice(12)));
 }

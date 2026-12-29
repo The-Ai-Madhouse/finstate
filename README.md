@@ -109,14 +109,16 @@ med link og de knapper, du skal trykke på. Kort fortalt:
 
 ### På telefonen
 
-Se overblik, abonnementer, mål og regnskab på telefonen – også når computeren er slukket. Telefonen henter data direkte fra dit Drev og låser dem op hos sig selv.
-Her kan du kun se, ikke rette.
+Hele Finstate på telefonen – også når computeren er slukket. Telefonen synkroniserer direkte med dit Drev og låser data op hos sig selv. På en bred skærm vises den
+almindelige udgave med sidemenu, så linket kan også åbnes i browseren på en anden computer.
+
+Bankforbindelsen, nye aktiekurser og kommunesatser hentes stadig på computeren (tjenesterne tillader det ikke fra en webside) – resultatet kommer med over.
 
 1. Indstillinger → Backup & data → **Brug på telefonen**, og scan QR-koden med telefonens kamera.
 2. Læg siden på hjemmeskærmen, og skriv din adgangskode til Drev.
 
 - QR-koden indeholder adgangen til Finstates mappe i Drev, låst med din adgangskode til Drev. Del den ikke.
-- Data ligger kun i telefonens hukommelse, mens appen er åben, og kræver derfor internet. Vælger du *Husk på denne telefon*, gemmes nøglen, så browseren kan bruge den, men ikke vise den.
+- En krypteret kopi af data ligger på telefonen, så appen også virker uden net; ændringer sendes, når der er net igen. Er der rettet begge steder, vælger du, og den fravalgte udgave gemmes som en version. Vælger du *Husk på denne telefon*, gemmes nøglen, så browseren kan bruge den, men ikke vise den.
 - **Mistet telefon:** fjern Finstates adgang på din Google-konto (Sikkerhed → tredjepartsapps), og forbind computeren igen.
 - Selve siden (kun kode, ingen data) bygges med `npm run build:phone` og udgives på GitHub Pages af `.github/workflows/telefon.yml`. Det sker først, når Pages er slået til:
   Settings → Pages → Source: *GitHub Actions*, og branchen skal være tilladt under Settings → Environments → *github-pages*.
@@ -124,7 +126,7 @@ Her kan du kun se, ikke rette.
 ## Privatliv
 - Ingen analytics og ingen fremmed server. Kun hvis du selv forbinder Google Drev, sender Finstates lokale server de krypterede filer dertil. En Content-Security-Policy i `index.html` forhindrer siden i at
   sende data andre steder hen (kun dev-serverens egen websocket er tilladt).
-- Data ligger krypteret i datamappen – intet gemmes i browseren. Serveren svarer kun Finstate selv (127.0.0.1 eller navne i `FINSTATE_ALLOWED_HOSTS`; Host/Origin tjekkes), kræver login til alt andet end selve login'et, spærrer efter gentagne forkerte forsøg og nægter en datamappe inde i projektet. Ukrypterede eksporter indeholder bankdata – `.gitignore` udelukker `*.csv` og backups.
+- Data ligger krypteret i datamappen – intet gemmes i browseren (kun telefon-udgaven har en krypteret kopi dér). Serveren svarer kun Finstate selv (127.0.0.1 eller navne i `FINSTATE_ALLOWED_HOSTS`; Host/Origin tjekkes), kræver login til alt andet end selve login'et, spærrer efter gentagne forkerte forsøg og nægter en datamappe inde i projektet. Ukrypterede eksporter indeholder bankdata – `.gitignore` udelukker `*.csv` og backups.
 - Demodata og eksempelkategorier er opdigtede. En lokal pre-commit-hook (`scripts/pre-commit`) kan blokere egne
   private ord fra en ikke-versioneret `.private-terms`-fil.
 

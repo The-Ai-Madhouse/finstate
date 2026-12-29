@@ -3,12 +3,14 @@
  * der svarer vi med fiktive papirer og kurser, så funktionen kan vises.
  */
 import { DEMO } from '../demo';
+import { PHONE } from '../phone';
 import { useStore } from '../store/store';
 
 export interface Security { symbol: string; name: string; exchange?: string; type?: string }
 export interface History { symbol: string; name: string; currency: string; exchange?: string; days: [string, number][] }
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
+  if (PHONE) throw new Error('Papirer og kurser slås op på computeren – resten kan du rette her.');
   const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j as { error?: string }).error ?? `HTTP ${r.status}`);
@@ -72,6 +74,7 @@ function demoIsinHistory(symbol: string, isin: string, from: string): History {
 /** Kan denne Finstate hente kurser? (Kræver serveren på din egen computer – eller demoen.) */
 export async function pricesAvailable(): Promise<boolean> {
   if (DEMO) return true;
+  if (PHONE) return true; // beholdningen kan ses og rettes – kun hentning mangler
   try { await api('/api/prices/search?q='); return true; } catch { return false; }
 }
 

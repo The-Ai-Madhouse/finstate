@@ -223,7 +223,7 @@ export function SuLoanCard({ year }: { year: number }) {
       </div>
 
       <h3 className="md-h" style={{ marginTop: 16 }}>Kontoudtog fra studiegæld</h3>
-      <p className="small muted" style={{ marginTop: 2 }}>Det præcise: hent kontoudtoget på borger.dk (Din studiegæld → Kontoudtog) og gem det som PDF. Finstate læser det her på din computer og bruger restgælden ved hver rentetilskrivning og de præcise lånebeløb.</p>
+      <p className="small muted" style={{ marginTop: 2 }}>Det præcise: hent kontoudtoget på borger.dk (Din studiegæld → Kontoudtog) og gem det som PDF. Finstate læser det her på din enhed og bruger restgælden ved hver rentetilskrivning og de præcise lånebeløb.</p>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 8 }}>
         <label className="field" style={{ flex: '1 1 320px' }}>Link til siden, hvor du henter kontoudtoget
           <input className="sm" type="url" placeholder="fx https://selvbetjening.studielaan.dk/…" defaultValue={loan.statementUrl ?? ''} key={loan.statementUrl ?? ''}

@@ -1,6 +1,6 @@
 /**
  * Skat: vejledende årsopgørelse (restskat eller penge tilbage), tjek af forskudsopgørelsen, skattetrin og glemte fradrag.
- * Følger det financial statement, du har åbent (skat gælder for et kalenderår). Alt regnes på din computer ud fra
+ * Følger det financial statement, du har åbent (skat gælder for et kalenderår). Alt regnes på din enhed ud fra
  * lønsedler, bankdata og det, du skriver ind – Finstate har ingen forbindelse til Skat og indberetter intet.
  */
 import { useMemo, useState } from 'react';
@@ -294,9 +294,9 @@ function AarsImport({ year, yr, setYear, onDone }: { year: number; yr: TaxYear; 
       const { variants, items } = await pdfLineVariants(file, 6);
       let best: ReturnType<typeof parseAarsopgBest> & { ocr?: boolean } = parseAarsopgBest(variants);
       if (!aarsFound(best.doc) && items < 200) {
-        setSt({ file, busy: true, ocr: 'Teksten i PDF\'en er tegnet som billede – Finstate læser den (OCR) her på din computer …' });
+        setSt({ file, busy: true, ocr: 'Teksten i PDF\'en er tegnet som billede – Finstate læser den (OCR) her på din enhed …' });
         const { ocrPdf } = await import('../ocr');
-        const o = await ocrPdf(file, 4, (i, n) => setSt({ file, busy: true, ocr: `Læser side ${i} af ${n} (OCR) her på din computer …` }));
+        const o = await ocrPdf(file, 4, (i, n) => setSt({ file, busy: true, ocr: `Læser side ${i} af ${n} (OCR) her på din enhed …` }));
         const b2 = parseAarsopgBest(o.variants);
         if (aarsFound(b2.doc) || !items) best = { ...b2, ocr: true };
       }
@@ -335,7 +335,7 @@ function AarsImport({ year, yr, setYear, onDone }: { year: number; yr: TaxYear; 
       {st?.lines && st.error && (
         <details className="small forskud-raw" style={{ marginTop: 8 }} open>
           <summary>Vis teksten, Finstate læste ({st.lines.length} linjer)</summary>
-          <p className="muted" style={{ margin: '4px 0' }}>Teksten bliver kun vist her på din computer.</p>
+          <p className="muted" style={{ margin: '4px 0' }}>Teksten bliver kun vist her på din enhed.</p>
           <pre className="forskud-raw-pre">{st.lines.slice(0, 80).join('\n')}</pre>
           <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st.file, st.file.name))}>📄 Vis PDF</button>
         </details>
@@ -935,9 +935,9 @@ function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYe
       let best: ReturnType<typeof parseForskudBest> & { ocr?: boolean } = parseForskudBest(variants);
       // Skats PDF tegner ofte teksten som streger (ingen tekst at læse) – så læses siderne med OCR her på computeren.
       if (!forskudFound(best.doc) && items < 200) {
-        setSt({ file, busy: true, ocr: 'Teksten i PDF\'en er tegnet som billede – Finstate læser den (OCR) her på din computer …' });
+        setSt({ file, busy: true, ocr: 'Teksten i PDF\'en er tegnet som billede – Finstate læser den (OCR) her på din enhed …' });
         const { ocrPdf } = await import('../ocr');
-        const o = await ocrPdf(file, 4, (i, n) => setSt({ file, busy: true, ocr: `Læser side ${i} af ${n} (OCR) her på din computer …` }));
+        const o = await ocrPdf(file, 4, (i, n) => setSt({ file, busy: true, ocr: `Læser side ${i} af ${n} (OCR) her på din enhed …` }));
         const b2 = parseForskudBest(o.variants);
         if (forskudFound(b2.doc) || !items) best = { ...b2, ocr: true };
       }
@@ -974,7 +974,7 @@ function ForskudImport({ year, yr, setYear }: { year: number; yr: TaxYear; setYe
       {st?.lines && (st.error || st.doc) && (
         <details className="small forskud-raw" style={{ marginTop: 8 }} open={!!st.error}>
           <summary>Vis teksten, Finstate læste ({st.lines.length} linjer)</summary>
-          <p className="muted" style={{ margin: '4px 0' }}>Bliver tallene ikke fundet, så send mig nogle af linjerne – fx dem med "Lønindkomst", "Skatteprocent" og "Hovedkort" – med dine beløb og dit cpr-nummer sløret. Så kan aflæsningen rettes til din PDF. Teksten bliver kun vist her på din computer.</p>
+          <p className="muted" style={{ margin: '4px 0' }}>Bliver tallene ikke fundet, så send mig nogle af linjerne – fx dem med "Lønindkomst", "Skatteprocent" og "Hovedkort" – med dine beløb og dit cpr-nummer sløret. Så kan aflæsningen rettes til din PDF. Teksten bliver kun vist her på din enhed.</p>
           <pre className="forskud-raw-pre">{st.lines.slice(0, 80).join('\n')}</pre>
           {st.file && <button className="btn sm ghost" onClick={() => viewAttachment(previewAttachment(st.file, st.file.name))}>📄 Vis PDF</button>}
         </details>

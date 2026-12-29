@@ -67,7 +67,9 @@ export class DriveApi {
   private cred: Credentials;
   private refreshToken: string;
   private access?: { token: string; expires: number };
-  constructor(f: Fetch, cred: Credentials, refreshToken: string) { this.f = f; this.cred = cred; this.refreshToken = refreshToken; }
+  /** Fra en webside (telefonen): send i ét kald, hvor det kan lade sig gøre – browseren må ikke nødvendigvis se svarets "Location". */
+  private web: boolean;
+  constructor(f: Fetch, cred: Credentials, refreshToken: string, web = false) { this.f = f; this.cred = cred; this.refreshToken = refreshToken; this.web = web; }
 
   private async token(): Promise<string> {
     if (this.access && this.access.expires > Date.now()) return this.access.token;
@@ -141,8 +143,20 @@ export class DriveApi {
 
   /** Opret eller overskriv en fil ("resumable" klarer også store filer). Kontrolsummen fra Google tjekkes. */
   async upload(o: { id?: string; name: string; path: string; parent: string; text: string; md5: string; device: string }): Promise<string> {
-    const body = Buffer.from(o.text, 'utf8');
+    const body = new TextEncoder().encode(o.text);
     const meta = { appProperties: { finstate: '1', path: o.path, device: o.device }, ...(o.id ? {} : { name: o.name, parents: [o.parent] }) };
+    const check = (j: Json): string => {
+      if (!j.id || j.md5Checksum !== o.md5) throw new DriveError('Filen blev ikke gemt korrekt i Google Drev. Prøver igen automatisk.');
+      return j.id;
+    };
+    if (this.web && body.length <= 5_000_000) {
+      const mark = `finstate-${o.md5}`;
+      return check(await readJson(await this.call(`${UPLOAD}${o.id ? `/${o.id}` : ''}?uploadType=multipart&fields=id,md5Checksum`, {
+        method: o.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${mark}` },
+        body: `--${mark}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${mark}\r\nContent-Type: application/json\r\n\r\n${o.text}\r\n--${mark}--`,
+      }, 300_000)));
+    }
     const start = await this.call(`${UPLOAD}${o.id ? `/${o.id}` : ''}?uploadType=resumable&fields=id,md5Checksum`, {
       method: o.id ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/json', 'X-Upload-Content-Length': String(body.length) },
@@ -150,9 +164,7 @@ export class DriveApi {
     });
     const location = start.headers.get('location');
     if (!location) throw new DriveError('Google Drev tog ikke imod filen. Prøver igen automatisk.');
-    const j = await readJson(await this.call(location, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }, 300_000));
-    if (!j.id || j.md5Checksum !== o.md5) throw new DriveError('Filen blev ikke gemt korrekt i Google Drev. Prøver igen automatisk.');
-    return j.id;
+    return check(await readJson(await this.call(location, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }, 300_000)));
   }
 
   /** Slet = læg i Drevs papirkurv (kan hentes frem i 30 dage) med et mærke, så de andre enheder også sletter. */

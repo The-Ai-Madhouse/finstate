@@ -245,6 +245,9 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
       if (v) notes[period.id] = v; else delete notes[period.id];
       return { ...a, notes };
     }) }));
+  // Uden mus kan rækken ikke trækkes – så flyttes den ét trin ad gangen.
+  const siblings = e.statement(period).rows.filter((r) => r.side === row?.side && r.ref.startsWith('acc:'));
+  const above = row && siblings[siblings.indexOf(row) - 1];
   const removeFromPeriod = () =>
     update((d) => ({ ...d, periods: d.periods.map((p) => (p.id === period.id ? { ...p, accountIds: (p.accountIds ?? d.accounts.filter((a) => !a.archived).map((a) => a.id)).filter((id) => id !== acc.id) } : p)) }));
 
@@ -348,6 +351,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
       </div>
 
       <footer className="drawer-foot">
+        {above && <button className="btn sm ghost" onClick={() => moveAccount(acc.id, { before: above.ref.slice(4) })}>↑ Flyt op</button>}
         {isZero
           ? <button className="btn sm ghost" onClick={removeFromPeriod} title="Posten vises ikke længere i denne periodes balance (og kopieres ikke med til nye perioder herfra). Historikken bevares.">Fjern fra {period.name}</button>
           : <span className="small muted" title="Kun poster, der står i 0 både primo og ultimo, kan fjernes fra perioden">Kan ikke fjernes fra perioden – har en saldo</span>}
@@ -543,7 +547,7 @@ function ValueImport({ acc }: { acc: Account }) {
   return (
     <section className="drawer-sec full">
       <h4>Værdier fra fil</h4>
-      <span className="small muted">Har du en fil med værdien over tid (dato og værdi, fx eksporteret fra din netbank eller dit depot), kan du lægge den ind her. Filen læses kun på din computer.</span>
+      <span className="small muted">Har du en fil med værdien over tid (dato og værdi, fx eksporteret fra din netbank eller dit depot), kan du lægge den ind her. Filen læses kun på din enhed.</span>
       <div className="row">
         <label className="btn sm">📄 Vælg CSV-fil
           <input type="file" accept=".csv,.txt,text/csv,text/plain" hidden onChange={(ev) => { void read(ev.target.files?.[0]); ev.target.value = ''; }} />

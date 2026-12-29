@@ -10,9 +10,14 @@ import { currentRev, isSaved, keepMine, refreshFromServer, saveNow, setOnSaved, 
 const EVERY = 30_000;
 let running: Promise<void> | undefined;
 
+/** Telefonen synkroniserer selv (src/phone) i stedet for via serveren. */
+let client: ((keep?: 'local' | 'drive') => Promise<void>) | undefined;
+export const setDriveClient = (f: typeof client) => { client = f; };
+
 async function run(keep?: 'local' | 'drive') {
   const s = useStore.getState();
   if (s.authLost || s.appLocked || s.saveConflict) return;
+  if (client) return client(keep);
   const r = await fetch('/api/drive/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keep }) });
   if (r.status === 401) { const j = await r.json().catch(() => ({})) as { appLocked?: boolean }; useStore.setState(j.appLocked ? { appLocked: true } : { authLost: true }); return; }
   if (!r.ok) return;
@@ -43,8 +48,12 @@ export async function resolveSave(keep: 'local' | 'other') {
 export function startDriveSync(): () => void {
   if (DEMO) return () => {};
   let soon: ReturnType<typeof setTimeout> | undefined;
-  const visible = () => { if (document.visibilityState === 'visible') void syncNow(); };
-  const every = setInterval(visible, EVERY);
+  const visible = () => {
+    if (document.visibilityState === 'visible') void syncNow();
+    // Telefonen: appen kan blive lukket lige om lidt – send det sidste nu.
+    else if (client) void saveNow().then(syncNow);
+  };
+  const every = setInterval(() => { if (document.visibilityState === 'visible') void syncNow(); }, EVERY);
   document.addEventListener('visibilitychange', visible);
   window.addEventListener('focus', visible);
   setOnSaved(() => {
