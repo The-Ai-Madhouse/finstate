@@ -5,6 +5,7 @@ Personligt financial statement (årligt – Regnskab kan også vise et halvår) 
 ```bash
 npm install
 npm start        # åbner http://127.0.0.1:5173
+npm run build:phone  # telefon-udgaven (dist-phone)
 npm run demo     # demo med fiktive data på http://127.0.0.1:5190 – rører ikke dine rigtige data
 npm test         # tests af regnskabsmotoren
 ```
@@ -105,6 +106,20 @@ med link og de knapper, du skal trykke på. Kort fortalt:
   adgang til din Google-konto, kan forsøge at gætte den, så vælg en lang en. Glemmer du den, kan du ikke forbinde flere enheder; data på dine computere påvirkes ikke.
 - Finstate har kun adgang til filer, den selv har lavet (`drive.file`). Adgangen gemmes krypteret i `drive.json` i datamappen.
 - Bankforbindelsen (`bank.json`) sendes ikke – den sættes op på hver enhed.
+
+### På telefonen
+
+Se overblik, abonnementer, mål og regnskab på telefonen – også når computeren er slukket. Telefonen henter data direkte fra dit Drev og låser dem op hos sig selv.
+Her kan du kun se, ikke rette.
+
+1. Indstillinger → Backup & data → **Brug på telefonen**, og scan QR-koden med telefonens kamera.
+2. Læg siden på hjemmeskærmen, og skriv din adgangskode til Drev.
+
+- QR-koden indeholder adgangen til Finstates mappe i Drev, låst med din adgangskode til Drev. Del den ikke.
+- Data ligger kun i telefonens hukommelse, mens appen er åben, og kræver derfor internet. Vælger du *Husk på denne telefon*, gemmes nøglen, så browseren kan bruge den, men ikke vise den.
+- **Mistet telefon:** fjern Finstates adgang på din Google-konto (Sikkerhed → tredjepartsapps), og forbind computeren igen.
+- Selve siden (kun kode, ingen data) bygges med `npm run build:phone` og udgives på GitHub Pages af `.github/workflows/telefon.yml`. Det sker først, når Pages er slået til:
+  Settings → Pages → Source: *GitHub Actions*, og branchen skal være tilladt under Settings → Environments → *github-pages*.
 
 ## Privatliv
 - Ingen analytics og ingen fremmed server. Kun hvis du selv forbinder Google Drev, sender Finstates lokale server de krypterede filer dertil. En Content-Security-Policy i `index.html` forhindrer siden i at

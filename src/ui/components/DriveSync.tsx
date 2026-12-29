@@ -3,6 +3,7 @@ import { post } from '../../store/api';
 import { resolveDrive, resolveSave, startDriveSync, syncNow } from '../../store/drive';
 import { useStore } from '../../store/store';
 import { InfoBox } from './common';
+import { DrivePhone } from './DrivePhone';
 import { DriveConnect } from './DriveConnect';
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('da-DK', { dateStyle: 'medium', timeStyle: 'short' }) : '–');
@@ -28,6 +29,7 @@ export function DriveChip() {
 export function DriveCard() {
   const d = useStore((s) => s.drive);
   const [connecting, setConnecting] = useState(false);
+  const [phone, setPhone] = useState(false);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -37,6 +39,7 @@ export function DriveCard() {
       <h2>Google Drev – flere enheder</h2>
       <div className="col" style={{ gap: 10 }}>
         {connecting ? <DriveConnect reconnect={d?.connected} onCancel={() => setConnecting(false)} onDone={() => { setConnecting(false); void run(async () => {}); }} />
+          : phone && d?.connected ? <DrivePhone onClose={() => setPhone(false)} />
           : !d?.connected ? (
             <>
               <div className="small ink2">Gem dine nuværende data, alle versioner og bilag i dit eget Google Drev, så du kan bruge Finstate på flere enheder. Alt krypteres, før det sendes – Google kan ikke læse det.</div>
@@ -52,6 +55,7 @@ export function DriveCard() {
                 {d.needsReconnect
                   ? <button className="btn primary" onClick={() => setConnecting(true)}>Forbind igen…</button>
                   : <button className="btn primary" disabled={busy} onClick={() => run(syncNow)}>{busy ? 'Synkroniserer …' : 'Synkronisér nu'}</button>}
+                {!d.needsReconnect && <button className="btn" onClick={() => setPhone(true)}>Brug på telefonen…</button>}
                 {d.folderUrl && <a className="btn" href={d.folderUrl} target="_blank" rel="noreferrer">Åbn mappen i Drev</a>}
                 {asking
                   ? <><span className="small">Filerne bliver i Drev, men ændringer her sendes ikke længere.</span><button className="btn sm danger-solid" disabled={busy} onClick={() => run(async () => { await post('/api/drive/disconnect'); setAsking(false); })}>Afbryd</button><button className="btn sm" onClick={() => setAsking(false)}>Annullér</button></>

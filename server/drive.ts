@@ -15,6 +15,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { newDataKey, newKdf, open, passwordKey, seal, type KdfParams, type Sealed } from './crypto.ts';
 import { contentHash, decrypt, encrypt, isEmptyData, isEncrypted, md5, Mutex, readIf, revOf, safeId, saveAutoVersion, writeAtomic } from './files.ts';
+import { pairingCode } from './pairing.ts';
 import { DriveApi, DriveError, type Credentials, type Fetch, type RemoteFile } from './google.ts';
 
 const HISTORY = 200;
@@ -130,6 +131,12 @@ export class DriveSync {
   }
 
   async credentials(dek: Buffer): Promise<Credentials | undefined> { return this.load(dek); }
+
+  /** Koden til telefonen (QR). Uden adgangskoden til Drev kan den ikke bruges. */
+  async phoneCode(dek: Buffer): Promise<string | undefined> {
+    const s = await this.load(dek);
+    return s && pairingCode(this.driveKey, JSON.parse(s.keyText) as KeyFile, s);
+  }
 
   async status(dek: Buffer): Promise<DriveStatus> {
     const s = await this.load(dek);

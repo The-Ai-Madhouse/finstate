@@ -9,6 +9,7 @@
     "demo": "vite --mode demo --open",
     "app": "npm run build && vite preview --open",
     "build": "tsc --noEmit && vite build",
+    "build:phone": "tsc --noEmit && vite build --mode phone",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -17,6 +18,7 @@
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@noble/hashes": "^2.5.1",
     "@tesseract.js-data/dan": "^1.0.0",
     "papaparse": "^5.7.0",
     "pdfjs-dist": "^6.5.438",

@@ -4,7 +4,8 @@
  */
 
 /** demo: fiktive data, der kun ligger i hukommelsen (npm run demo). */
-export type ClientKind = 'demo';
+/** phone: læst fra Google Drev på telefonen, kun visning (src/phone). */
+export type ClientKind = 'demo' | 'phone';
 
 export interface ClientBackend {
   kind: ClientKind;

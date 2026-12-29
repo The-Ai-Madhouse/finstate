@@ -1,0 +1,32 @@
+# Telefon-udgaven: kun appens kode – aldrig data – lægges på GitHub Pages.
+# Kører først, når Pages er slået til for projektet (Settings → Pages → Source: GitHub Actions).
+name: Telefon-udgave
+on:
+  push:
+    branches: [main, claude/budget-abonnementer]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  udgiv:
+    if: github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # buildnummeret er antallet af commits
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:phone
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist-phone
+      - id: pages
+        uses: actions/deploy-pages@v4

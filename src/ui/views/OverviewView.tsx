@@ -1,4 +1,5 @@
 import { DEMO } from '../../demo';
+import { PHONE } from '../../phone';
 import { kindIn } from '../../domain/accountTypes';
 import { suStatus } from '../../domain/su';
 import { tracksPrices, valueSource } from '../../domain/prices';
@@ -78,7 +79,7 @@ export function OverviewView() {
         {hasData && <span className={`hero-pill ${k.netWorthDelta < 0 ? 'down' : ''}`}>{k.netWorthDelta >= 0 ? '↑' : '↓'} {signedKr(k.netWorthDelta)} i perioden</span>}
       </section>
       <SuWarning />
-      {!allDone && <GuideCard />}
+      {!allDone && !PHONE && <GuideCard />}
       {hasData && (<>
       <div className="tiles">
         <Tile label="Indtægter" value={kr(k.income)} delta={kp ? `${signedKr(k.income - kp.income)} vs. ${prevP!.name}` : undefined} deltaGood={kp ? k.income >= kp.income : undefined} />
@@ -122,7 +123,7 @@ function SuWarning() {
         ? <><b>SU:</b> med dit tempo ender du ca. {kr(st.margin)} over fribeløbet – det kan koste ca. {kr(st.repay)} i tilbagebetaling.</>
         : <><b>SU:</b> du nærmer dig fribeløbet – prognosen er {kr(st.projected)} af {kr(st.fribeloeb)}.</>}</span>
       <span className="spacer" />
-      <button className="btn sm" onClick={() => useStore.getState().setView('su')}>Se SU →</button>
+      <button className="btn sm pc-only" onClick={() => useStore.getState().setView('su')}>Se SU →</button>
     </div>
   );
 }

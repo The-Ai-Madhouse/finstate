@@ -1,3 +1,4 @@
+import { PHONE } from '../../phone';
 import { kindIn } from '../../domain/accountTypes';
 import { ancestors } from '../../domain/categories';
 import { NoPeriod } from '../components/PeriodPrompt';
@@ -90,18 +91,18 @@ export function StatementView() {
           ))}
         </div>
         <span className="spacer" />
-        <button className="btn sm" onClick={exportStatement}>Eksportér regnskab (CSV)</button>
-        <button className="btn sm" onClick={exportTx}>Eksportér transaktioner (CSV)</button>
+        <button className="btn sm pc-only" onClick={exportStatement}>Eksportér regnskab (CSV)</button>
+        <button className="btn sm pc-only" onClick={exportTx}>Eksportér transaktioner (CSV)</button>
       </div>
-      <div className="row small ink2" style={{ marginTop: -6 }}>
+      <div className="row small ink2" style={{ marginTop: PHONE ? 0 : -6 }}>
         <span>{dateDa(view.start)} – {dateDa(view.end)}</span>
         <span className="spacer" />
         <label className="row small ink2">
-          <input type="checkbox" checked={compare} disabled={!prev} onChange={(ev) => setCompare(ev.target.checked)} /> Sammenlign med
+          <input type="checkbox" checked={compare} disabled={!prev} onChange={(ev) => setCompare(ev.target.checked)} /> Sammenlign med{PHONE && prevP ? ` ${prevP.name}` : ''}
         </label>
-        <SearchCombo className="sm" options={compareOptions(data, period, scope)}
+        {!PHONE && <SearchCombo className="sm" options={compareOptions(data, period, scope)}
           value={period.compareToId} allowClear={`Automatisk${prevP && !period.compareToId ? ` (${prevP.name})` : ''}`} searchPlaceholder="Søg år eller halvår…" ariaLabel="Sammenlign med"
-          onChange={(id) => update((d) => ({ ...d, periods: d.periods.map((p) => (p.id === period.id ? { ...p, compareToId: id } : p)) }))} />
+          onChange={(id) => update((d) => ({ ...d, periods: d.periods.map((p) => (p.id === period.id ? { ...p, compareToId: id } : p)) }))} />}
         <span className="seg" role="radiogroup" aria-label="Sammenlign pr. måned eller pr. år"
           title={inProgress(period) && scope === 'year' ? 'Pr. år: hele periodens beløb. Året er ikke slut endnu – pr. måned er mere retvisende, indtil det er.' : 'Pr. måned: gennemsnit pr. måned. Pr. år: hele periodens beløb.'}>
           {(['month', 'total'] as const).map((u) => (
@@ -137,7 +138,7 @@ export function StatementView() {
         Kontrol: egenkapital primo {kr(s.equityOpen)} + resultat {kr(s.result)}{s.openingInPeriod ? ` + åbningsposter ${kr(s.openingInPeriod)}` : ''} = ultimo {kr(s.equityClose)}{' '}
         {s.equityOpen + s.result + s.openingInPeriod === s.equityClose ? <span className="pos">✓ går op</span> : <span className="neg">✗ går ikke op</span>}
         <span className="spacer" />
-        <button className="btn sm ghost" onClick={() => useStore.getState().setView('settings', 'categories')}>Rediger kategorier →</button>
+        <button className="btn sm ghost pc-only" onClick={() => useStore.getState().setView('settings', 'categories')}>Rediger kategorier →</button>
       </p>
     </div>
   );

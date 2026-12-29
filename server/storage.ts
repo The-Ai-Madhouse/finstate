@@ -290,6 +290,10 @@ export function handler(root: string, opts: HandlerOptions = {}) {
         await drive.sync(dek, keep === 'local' || keep === 'drive' ? keep : undefined);
         return send(res, 200, await drive.status(dek));
       }
+      if (url.pathname === '/api/drive/phone' && req.method === 'POST') {
+        const code = await drive.phoneCode(dek);
+        return code ? send(res, 200, { code }) : send(res, 400, { error: 'Forbind Google Drev først.' });
+      }
       if (url.pathname === '/api/drive/disconnect' && req.method === 'POST') { await drive.disconnect(); return send(res, 200, { ok: true }); }
       if (url.pathname === '/api/drive/connect/start' && req.method === 'POST') {
         const b = await json<Partial<Credentials>>();

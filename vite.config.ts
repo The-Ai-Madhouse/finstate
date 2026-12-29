@@ -35,6 +35,28 @@ function tessdata(): Plugin {
   };
 }
 
+/** Telefon-udgaven: må kun tale med Google (Drev og login) – og kan lægges på hjemmeskærmen. */
+function phonePage(): Plugin {
+  // Uden start_url: så husker hjemmeskærmen den adresse, man lagde den på fra (med koden fra QR'en).
+  const manifest = { name: 'Finstate', short_name: 'Finstate', display: 'standalone', icons: [{ src: 'apple-touch-icon.png', sizes: '180x180', type: 'image/png' }] };
+  return {
+    name: 'finstate-phone',
+    generateBundle() { this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: JSON.stringify(manifest) }); },
+    transformIndexHtml: {
+      order: 'post',
+      handler: (html) => {
+        const out = html
+          .replace(/connect-src [^;]+;/, "connect-src 'self' https://oauth2.googleapis.com https://www.googleapis.com;")
+          .replace("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'", "script-src 'self'")
+          .replace('initial-scale=1.0"', 'initial-scale=1.0, viewport-fit=cover"')
+          .replace('<title>', '<link rel="manifest" href="./manifest.webmanifest" />\n    <meta name="referrer" content="no-referrer" />\n    <meta name="robots" content="noindex" />\n    <meta name="apple-mobile-web-app-capable" content="yes" />\n    <meta name="apple-mobile-web-app-title" content="Finstate" />\n    <title>');
+        if (!out.includes('https://oauth2.googleapis.com')) throw new Error('CSP blev ikke sat for telefon-udgaven');
+        return out;
+      },
+    },
+  };
+}
+
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 const build = {
   version: pkg.version,
@@ -50,11 +72,13 @@ const build = {
 // npm run demo (--mode demo): samme app på sin egen port med fiktive data i hukommelsen – rører aldrig datamappen.
 export default defineConfig(({ mode }) => {
   const demo = mode === 'demo';
+  const phone = mode === 'phone';
   const port = demo ? 5190 : 5173;
   return {
     // Data gemmes i en fil på computeren (se server/storage.ts) – ikke kun i browseren. I demo svarer serveren ikke på /api.
-    plugins: [react(), tessdata(), demo ? demoGuard() : finstateStorage()],
-    define: { __BUILD_INFO__: JSON.stringify(build), __DEMO__: JSON.stringify(demo) },
+    plugins: phone ? [react(), phonePage()] : [react(), tessdata(), demo ? demoGuard() : finstateStorage()],
+    ...(phone ? { base: './', build: { outDir: 'dist-phone' } } : {}),
+    define: { __BUILD_INFO__: JSON.stringify(build), __DEMO__: JSON.stringify(demo), __PHONE__: JSON.stringify(phone) },
     server: { port, strictPort: true, host: '127.0.0.1' },
     preview: { port, strictPort: true, host: '127.0.0.1' },
     test: { environment: 'node' },

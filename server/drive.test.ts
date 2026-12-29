@@ -7,6 +7,7 @@ import { AppLock } from './applock.ts';
 import { contentHash } from './files.ts';
 import { FakeGoogle } from './fake-google.ts';
 import { handler } from './storage.ts';
+import { accessOf, findCode, openFile, unlockKey } from '../src/phone/pairing.ts';
 
 const PASSWORD = 'en lang adgangskode';
 const CRED = { clientId: '123-abc.apps.googleusercontent.com', clientSecret: 'klient-hemmelighed' };
@@ -242,6 +243,19 @@ describe('synkronisering med Google Drev', () => {
     expect(l.touch(id)).toBe(false);
   });
 
+  it('telefonen låser koden og data op med adgangskoden til Drev – og kun med den', async () => {
+    expect((await b.call('/api/drive/phone', {})).status).toBe(400);
+    const { code } = (await a.call('/api/drive/phone', {})).body as { code: string };
+    expect(findCode(`https://eksempel.dk/finstate/#pair=${code}`)).toBe(code);
+    expect(findCode(` ${code}\n`)).toBe(code);
+    expect(findCode(code.slice(0, 100))).toBeUndefined();
+    for (const s of [CRED.clientId, CRED.clientSecret, 'hemmeligt-refresh-token']) expect(Buffer.from(code, 'base64url').includes(s)).toBe(false);
+    await expect(unlockKey(code, 'en forkert adgangskode')).rejects.toThrow(/Forkert adgangskode/);
+    const key = await unlockKey(code, PASSWORD);
+    expect(key.extractable).toBe(false);
+    expect(await accessOf(code, key)).toEqual({ ...CRED, refreshToken: 'hemmeligt-refresh-token' });
+    expect(JSON.parse(await openFile(key, google.byPath('data')!.text!, 'data')).state.data.note).toBe('fra A');
+  });
   it('er Finstate låst, kan Drev hverken synkroniseres eller forbindes', async () => {
     const lock = new AppLock({ FINSTATE_APP_LOCK: '1', FINSTATE_APP_TOKEN: 'x'.repeat(32) });
     const h = handler('/tmp/finstate-projekt-test', { googleFetch: google.fetch, requireLogin: false, appLock: lock });

@@ -6,6 +6,8 @@ import { flushSave, initHistory, useStore } from './store/store';
 import { DEMO } from './demo';
 import { demoBackend, setClientBackend } from './store/clientStore';
 import { demoSeed } from './store/demoSeed';
+import { PHONE } from './phone';
+import { PhoneGate } from './phone/PhoneGate';
 import { LockGate } from './ui/components/AppLock';
 import '@fontsource-variable/plus-jakarta-sans';
 import './styles.css';
@@ -58,8 +60,10 @@ function Boot() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <LockGate>
-      <Boot />
-    </LockGate>
+    {PHONE ? <PhoneGate /> : (
+      <LockGate>
+        <Boot />
+      </LockGate>
+    )}
   </StrictMode>,
 );
