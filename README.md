@@ -86,12 +86,15 @@ npm test         # tests af regnskabsmotoren
 
 Nuværende data, alle versioner og bilag (fx lønsedler) ligger i mappen `Finstate` i dit eget Drev. Hver computer har en fuld lokal kopi og virker også uden internet.
 
-**Klient-id (én gang, ca. 5 min.)** – Finstate har ingen fælles server, så du laver dit eget hos Google:
+**Klient-id (én gang, ca. 5 min.)** – Finstate har ingen fælles server, så du giver selv adgang. Tryk *Forbind Google Drev*, så viser Finstate hvert trin
+med link og de knapper, du skal trykke på. Kort fortalt:
 
-1. Opret et projekt i [Google Cloud Console](https://console.cloud.google.com/projectcreate), og slå [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) til.
-2. [Google Auth Platform](https://console.cloud.google.com/auth/overview): vælg "External", udfyld navn og e-mail, og tryk **Publish app** under Audience.
-   I "Testing" udløber adgangen efter 7 dage.
-3. Clients → Create client → **TVs and Limited Input devices**. Gem Client ID og Client secret i din adgangskodeapp.
+1. [Opret et projekt](https://console.cloud.google.com/projectcreate) med navnet "Finstate".
+2. [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) → *Enable*.
+3. [Google Auth Platform](https://console.cloud.google.com/auth/overview) → *Get started* → navn og e-mail → *External* → *Create*.
+4. [Audience](https://console.cloud.google.com/auth/audience) → *Publish app*. Ellers udløber adgangen efter 7 dage.
+5. [Clients](https://console.cloud.google.com/auth/clients) → *Create client* → **TVs and Limited Input devices**. Gem Client ID og Client secret i din
+   adgangskodeapp – hemmeligheden vises kun én gang.
 
 **Første enhed:** Indstillinger → Backup & data → *Forbind Google Drev*. Godkend med den viste kode, og vælg en adgangskode til Drev.
 **Næste enhed:** samme sted, med samme klient-id, Google-konto og adgangskode til Drev. Så hentes alt.

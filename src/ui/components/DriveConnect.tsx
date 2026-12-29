@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { post } from '../../store/api';
+import { clientIdHint, clientSecretHint, parseClientJson, validClientId } from '../../domain/driveClient';
 import { InfoBox } from './common';
+import { DriveGuide, forgetDriveGuide } from './DriveGuide';
 
 interface Flow { flow: string; userCode: string; url: string; interval: number }
 
@@ -11,16 +13,19 @@ export function DriveConnect({ onDone, onCancel, reconnect }: { onDone: () => vo
   const [flow, setFlow] = useState<Flow>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  /** Har allerede et klient-id (fx fra en anden computer) – spring guiden over. */
+  const [have, setHave] = useState(false);
   /** Godkendt hos Google, men mangler adgangskoden: vælg en (new) eller brug den fra den anden enhed (join). */
   const [need, setNeed] = useState<{ flow: string; kind: 'new' | 'join'; email?: string }>();
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const done = useRef(onDone);
-  done.current = onDone;
+  done.current = () => { forgetDriveGuide(); onDone(); };
 
   const start = async (e?: FormEvent) => {
     e?.preventDefault();
-    setBusy(true); setError(undefined);
+    setBusy(true); setError(undefined); setCopied(false);
     try { setFlow(await post<Flow>('/api/drive/connect/start', reconnect ? {} : { clientId, clientSecret })); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
 
@@ -53,6 +58,7 @@ export function DriveConnect({ onDone, onCancel, reconnect }: { onDone: () => vo
     };
     return (
       <form className="col" style={{ gap: 12 }} onSubmit={finish}>
+        <h3 style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>{isNew ? 'Vælg en adgangskode til Drev' : 'Skriv din adgangskode til Drev'}</h3>
         <div className="small ink2">
           {isNew
             ? <>Vælg en <b>adgangskode til Drev</b>. Den låser dine data, så Google ikke kan læse dem, og du skal bruge den, når du forbinder en ny enhed.</>
@@ -73,40 +79,79 @@ export function DriveConnect({ onDone, onCancel, reconnect }: { onDone: () => vo
   }
   if (flow) {
     return (
-      <div className="col" style={{ gap: 12 }}>
-        <div className="small ink2">Åbn <a href={flow.url} target="_blank" rel="noreferrer">{flow.url.replace(/^https:\/\/(www\.)?/, '')}</a> på denne eller en anden enhed, log ind på din Google-konto, og skriv koden:</div>
-        <code className="auth-secret code-input" style={{ textAlign: 'center' }}>{flow.userCode}</code>
+      <div className="drive-guide">
+        <div className="dg-step">
+          <h3>Godkend hos Google</h3>
+          <p className="ink2">Siden her går videre af sig selv, når du er færdig.</p>
+          <div className="dg-code" aria-label="Kode til Google">{flow.userCode}</div>
+          <ol className="dg-todo">
+            <li><span>Kopiér koden, og åbn <b>{flow.url.replace(/^https:\/\/(www\.)?/, '')}</b> – her eller på din telefon.</span></li>
+            <li><span>Skriv koden, og vælg den Google-konto, hvis Drev du vil bruge.</span></li>
+            <li><span>Sig ja til, at Finstate må gemme sine egne filer i Drev.</span></li>
+          </ol>
+        </div>
         <div className="row" style={{ gap: 8 }}>
-          <a className="btn primary" href={flow.url} target="_blank" rel="noreferrer">Åbn Google</a>
-          <button className="btn" onClick={() => navigator.clipboard?.writeText(flow.userCode)}>Kopiér koden</button>
+          <button className="btn" onClick={() => { void navigator.clipboard?.writeText(flow.userCode).then(() => setCopied(true)); }}>{copied ? '✓ Kopieret' : 'Kopiér koden'}</button>
+          <a className="btn primary" href={flow.url} target="_blank" rel="noreferrer">Åbn Google ↗</a>
           <button className="btn ghost" onClick={onCancel}>Annullér</button>
         </div>
         <div className="small muted" role="status">Venter på, at du godkender hos Google …</div>
+        <InfoBox label="Virker det ikke?">
+          Skriver Google, at <b>appen ikke er bekræftet</b>, så er det din egen: tryk "Advanced" og derefter "Go to Finstate". Står der <b>access blocked</b> eller <b>access denied</b>,
+          mangler "Publish app" (trin 4) – annullér, og gå tilbage til det trin.
+        </InfoBox>
       </div>
     );
   }
-  return (
+  const error1 = error && <div className="banner error"><span>{error}</span></div>;
+  if (reconnect) {
+    return (
+      <form className="col" style={{ gap: 12 }} onSubmit={start}>
+        {error1}
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn primary" disabled={busy}>{busy ? 'Forbinder …' : 'Forbind igen'}</button>
+          <button type="button" className="btn ghost" onClick={onCancel}>Annullér</button>
+        </div>
+      </form>
+    );
+  }
+  const take = (text: string) => {
+    const c = parseClientJson(text);
+    if (c) { setClientId(c.clientId); if (c.clientSecret) setClientSecret(c.clientSecret); }
+    return !!c;
+  };
+  const readFile = async (f?: File) => { if (f) setError(take(await f.text()) ? undefined : 'Filen indeholder ikke et klient-id. Vælg den .json-fil, du hentede, da klienten blev oprettet.'); };
+  const idHint = clientIdHint(clientId), secretHint = clientSecretHint(clientSecret);
+  const fields = (
     <form className="col" style={{ gap: 12 }} onSubmit={start}>
-      {!reconnect && (
-        <>
-          <InfoBox label="Første gang: lav et klient-id hos Google (ca. 5 min.)">
-            <ol style={{ margin: 0, paddingLeft: 18 }}>
-              <li>Åbn <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Google Cloud Console</a>, og opret et projekt, fx "Finstate".</li>
-              <li>Slå <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Drive API</a> til.</li>
-              <li>Under <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a>: vælg "External", og udfyld navn og e-mail. Tryk derefter "Publish app" under Audience – ellers udløber adgangen efter 7 dage.</li>
-              <li>Under Clients: "Create client" → typen <b>TVs and Limited Input devices</b>. Kopiér Client ID og Client secret hertil.</li>
-            </ol>
-            Brug samme klient-id på alle dine enheder, og gem det i din adgangskodeapp. Finstate får kun adgang til de filer, den selv laver.
-          </InfoBox>
-          <label className="field">Klient-id (Client ID)<input value={clientId} autoComplete="off" spellCheck={false} placeholder="….apps.googleusercontent.com" onChange={(e) => setClientId(e.target.value)} /></label>
-          <label className="field">Klienthemmelighed (Client secret)<input type="password" value={clientSecret} autoComplete="off" onChange={(e) => setClientSecret(e.target.value)} /></label>
-        </>
-      )}
-      {error && <div className="banner error">{error}</div>}
+      <label className="field">Client ID {validClientId(clientId) && <span className="chip user">✓ ser rigtigt ud</span>}
+        <input value={clientId} autoComplete="off" spellCheck={false} placeholder="….apps.googleusercontent.com" onChange={(e) => { if (!take(e.target.value)) setClientId(e.target.value); }} />
+      </label>
+      {idHint && <div className="small neg">{idHint}</div>}
+      <label className="field">Client secret<input type="password" value={clientSecret} autoComplete="off" placeholder="GOCSPX-…" onChange={(e) => setClientSecret(e.target.value)} /></label>
+      {secretHint && <div className="small neg">{secretHint}</div>}
+      <div className="small muted">Har du hentet dem som fil? <label className="linkish" style={{ position: 'relative' }}>Vælg .json-filen<input type="file" accept=".json,application/json" className="dg-file" onChange={(e) => { void readFile(e.target.files?.[0]); e.target.value = ''; }} /></label></div>
+      {error1}
       <div className="row" style={{ gap: 8 }}>
-        <button className="btn primary" disabled={busy || (!reconnect && (!clientId.trim() || !clientSecret.trim()))}>{busy ? 'Forbinder …' : 'Forbind'}</button>
+        <button className="btn primary" disabled={busy || !validClientId(clientId) || !clientSecret.trim() || !!secretHint}>{busy ? 'Forbinder …' : 'Forbind'}</button>
         <button type="button" className="btn ghost" onClick={onCancel}>Annullér</button>
       </div>
     </form>
+  );
+  return (
+    <div className="col" style={{ gap: 18 }}>
+      <div className="seg" role="group" aria-label="Har du et klient-id?" style={{ alignSelf: 'flex-start' }}>
+        <button type="button" className={have ? '' : 'on plain'} aria-pressed={!have} onClick={() => setHave(false)}>Første gang</button>
+        <button type="button" className={have ? 'on plain' : ''} aria-pressed={have} onClick={() => setHave(true)}>Jeg har et klient-id</button>
+      </div>
+      {have
+        ? <><div className="small ink2">Brug samme Client ID og Client secret som på din første computer – de ligger forhåbentlig i din adgangskodeapp.</div>{fields}</>
+        : (
+          <>
+            <div className="small ink2">Finstate har ingen fælles server, så du giver selv adgang til dit Drev. Det tager ca. 5 minutter og skal kun gøres én gang. Googles sider er på engelsk – her står, hvad du skal trykke på.</div>
+            <DriveGuide onCancel={onCancel}>{fields}</DriveGuide>
+          </>
+        )}
+    </div>
   );
 }
