@@ -15,6 +15,7 @@ import { StatementView } from './views/StatementView';
 import { TransfersView } from './views/TransfersView';
 import { VersionsView } from './views/VersionsView';
 import { PairDialog } from './components/PairDialog';
+import { ConflictDialog, DriveChip, useDriveSync } from './components/DriveSync';
 import { NavCallout, useNavFocus } from './components/NavFocus';
 
 /** Arbejdstrin: her skal brugeren gøre noget → nummer, der bliver til ✓. */
@@ -32,6 +33,7 @@ const RESULTS: { id: View; label: string; icon: string }[] = [
 
 export function App() {
   const saveMode = useStore((s) => s.saveStatus.mode);
+  const drive = useStore((s) => s.drive?.connected);
   const view = useStore((s) => s.view);
   const engine = useEngine();
   const period = usePeriod();
@@ -48,9 +50,11 @@ export function App() {
     : 0;
   // "Gå til …": rul hen til målet og markér det tydeligt.
   useNavFocus();
+  useDriveSync();
   return (
     <div className="app">
       <PairDialog />
+      <ConflictDialog />
       <NavCallout />
       <nav className="nav" aria-label="Hovedmenu">
         <div className="brand">◐ Finstate <small>lokalt & privat</small></div>
@@ -80,7 +84,7 @@ export function App() {
           <NavItem id="settings" label="Indstillinger" icon={<span className="step">⚙</span>} />
         </div>
         <div className="nav-foot">
-          Data forlader aldrig din computer. {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : 'Krypteret og kræver login med 2FA.'}
+          {drive ? 'Synkroniseres krypteret med dit eget Google Drev.' : 'Data forlader aldrig din computer.'} {saveMode === 'error' ? 'Kunne ikke gemme – kører serveren?' : 'Krypteret og kræver login med 2FA.'}
           <div className="nav-version" title={VERSION_DETAILS}>{VERSION_LABEL}</div>
         </div>
       </nav>
@@ -131,6 +135,7 @@ function TopBar() {
         {save.mode === 'file'
           ? <span className="chip user" title={`Krypteret (AES-256) i ${save.dir}/finstate.json${save.savedAt ? ` · senest gemt ${new Date(save.savedAt).toLocaleString('da-DK')}` : ''}`}>🔒 Krypteret og gemt</span>
           : save.mode === 'error' ? <span className="chip review" title={save.error}>⚠ Ikke gemt</span> : null}
+        <DriveChip />
         <button className="btn sm" onClick={() => setView('versions')} title="Gem en version (milepæl), se ændringer siden – og gå tilbage">🕘 Versioner</button>
       </div>
       {storageError && <div className="banner error" style={{ margin: '12px 24px 0' }}>{storageError}</div>}

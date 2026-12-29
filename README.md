@@ -1,6 +1,6 @@
 # Finstate
 
-Personligt financial statement (årligt – Regnskab kan også vise et halvår) – dobbelt bogholderi, 100 % lokalt i browseren.
+Personligt financial statement (årligt – Regnskab kan også vise et halvår) – dobbelt bogholderi på din egen computer, med valgfri krypteret synkronisering via dit eget Google Drev.
 
 ```bash
 npm install
@@ -15,6 +15,8 @@ npm test         # tests af regnskabsmotoren
 >
 > **Versioner** (knappen øverst): gem en navngiven milepæl, se hvad der er ændret siden, og gå tilbage.
 >
+> **Flere enheder:** forbind dit eget Google Drev under Indstillinger → Backup & data. Se [Google Drev](#google-drev--flere-enheder).
+>
 > **Navigation:** siden står i adresselinjen (fx `#/settings/categories`), så browserens frem/tilbage og genindlæsning
 > virker overalt. "Gå til →" og "Vis →" fører direkte hen til det, der mangler, og fremhæver det tydeligt, indtil du klikker
 > et andet sted.
@@ -23,9 +25,30 @@ npm test         # tests af regnskabsmotoren
 > [deploy/RASPBERRY-PI.md](deploy/RASPBERRY-PI.md) for sikker opsætning **kun på hjemmenetværket** (HTTPS, firewall, afviser alt udefra),
 > systemd og backup til din computer (`scripts/backup-from-pi.sh`).
 
+## Google Drev – flere enheder
+
+Nuværende data og alle versioner ligger i mappen `Finstate` i dit eget Drev. Hver enhed har en fuld lokal kopi og virker også uden internet.
+
+**Klient-id (én gang, ca. 5 min.)** – Finstate har ingen fælles server, så du laver dit eget hos Google:
+
+1. Opret et projekt i [Google Cloud Console](https://console.cloud.google.com/projectcreate), og slå [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) til.
+2. [Google Auth Platform](https://console.cloud.google.com/auth/overview): vælg "External", udfyld navn og e-mail, og tryk **Publish app** under Audience.
+   I "Testing" udløber adgangen efter 7 dage.
+3. Clients → Create client → **TVs and Limited Input devices**. Gem Client ID og Client secret i din adgangskodeapp.
+
+**Første enhed:** Indstillinger → Backup & data → *Forbind Google Drev*, og godkend med den viste kode.
+**Næste enhed:** start Finstate, og vælg *Hent fra Google Drev* på den første side – **ikke** en ny adgangskode. Brug samme klient-id og
+Google-konto, og log ind med samme adgangskode og 2FA.
+
+- Ændringer sendes efter få sekunder. Åbne enheder henter nyt hvert 30. sekund, og når vinduet får fokus.
+- Er data ændret to steder på én gang, vælger du udgave. Den fravalgte gemmes under Versioner; de to udgaver flettes ikke.
+- Alt krypteres, før det sendes. Finstate har kun adgang til filer, den selv har lavet (`drive.file`). Login-filen ligger også i Drev, så den, der får
+  adgang til din Google-konto, kan forsøge at gætte adgangskoden – vælg en lang en.
+- En brugt gendannelseskode spærres kun på den enhed, hvor den blev brugt. Nye koder gælder for nye enheder, men ikke for dem, der allerede er sat op.
+
 ## Privatliv
-- Ingen server, intet login, ingen analytics. En Content-Security-Policy i `index.html` forhindrer siden i at
-  sende data nogen steder hen (kun dev-serverens egen websocket er tilladt).
+- Ingen analytics og ingen fremmed server. Kun hvis du selv forbinder Google Drev, sender Finstates lokale server de krypterede filer dertil. En Content-Security-Policy i `index.html` forhindrer siden i at
+  sende data andre steder hen (kun dev-serverens egen websocket er tilladt).
 - Data ligger krypteret i datamappen – intet gemmes i browseren. Serveren svarer kun Finstate selv (127.0.0.1 eller navne i `FINSTATE_ALLOWED_HOSTS`; Host/Origin tjekkes), kræver login til alt andet end selve login'et, spærrer efter gentagne forkerte forsøg og nægter en datamappe inde i projektet. Ukrypterede eksporter indeholder bankdata – `.gitignore` udelukker `*.csv` og backups.
 - Demodata og eksempelkategorier er opdigtede. En lokal pre-commit-hook (`scripts/pre-commit`) kan blokere egne
   private ord fra en ikke-versioneret `.private-terms`-fil.

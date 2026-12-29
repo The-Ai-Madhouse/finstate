@@ -7,20 +7,23 @@
  *  · Skrives atomisk (midlertidig fil + omdøbning); forrige udgave gemmes som finstate.json.bak.
  *  · Kun Finstates egen side: Host/Origin skal være 127.0.0.1/localhost – eller et navn i $FINSTATE_ALLOWED_HOSTS
  *    (fx finstate.local – Pi'ens navn på hjemmenetværket).
+ *  · Valgfrit: synkronisering af de krypterede filer med dit eget Google Drev (se server/drive.ts).
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import QRCode from 'qrcode';
 import type { Plugin } from 'vite';
 import { Auth, AuthError, SESSION_DAYS } from './auth.ts';
-import { open, otpauthUri, seal } from './crypto.ts';
+import { otpauthUri } from './crypto.ts';
+import { DriveSync, restoreFromDrive } from './drive.ts';
+import { contentHash, decrypt, encrypt, exists, isEncrypted, readIf, revOf, safeId, saveAutoVersion, writeAtomic } from './files.ts';
+import { DriveApi, DriveError, pollDevice, startDevice, type Credentials, type Fetch } from './google.ts';
 
 const MAX_BODY = 200 * 1024 * 1024;
 const COOKIE = 'finstate_session';
-const ENC = 'encrypted-v1';
 
 export function storageDir(projectRoot: string): string {
   const raw = process.env.FINSTATE_DIR?.trim();
@@ -33,7 +36,6 @@ export function storageDir(projectRoot: string): string {
 }
 
 const pretty = (dir: string) => dir.replace(homedir(), '~');
-const exists = (p: string) => stat(p).then(() => true, () => false);
 
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -44,13 +46,6 @@ async function readBody(req: IncomingMessage): Promise<string> {
     chunks.push(c as Buffer);
   }
   return Buffer.concat(chunks).toString('utf8');
-}
-
-async function writeAtomic(file: string, text: string) {
-  // Unikt navn, så to samtidige gemninger ikke deler samme midlertidige fil.
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${randomUUID()}`;
-  await writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
-  await rename(tmp, file);
 }
 
 const send = (res: ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -100,15 +95,6 @@ const label = (req: IncomingMessage) => {
   return `${dev}${br ? ` · ${br}` : ''}`;
 };
 
-/** Krypteret fil: {finstate:"encrypted-v1", iv, tag, ct}. aad binder den til sin plads (data / en bestemt version). */
-const encrypt = (dek: Buffer, text: string, aad: string) => JSON.stringify({ finstate: ENC, ...seal(dek, Buffer.from(text, 'utf8'), aad) });
-const isEncrypted = (raw: string) => { try { return (JSON.parse(raw) as { finstate?: string }).finstate === ENC; } catch { return false; } };
-function decrypt(dek: Buffer, raw: string, aad: string): string {
-  const o = JSON.parse(raw) as { finstate?: string; iv: string; tag: string; ct: string };
-  if (o.finstate !== ENC) return raw; // ældre ukrypteret fil (krypteres ved næste gemning)
-  return open(dek, o, aad).toString('utf8');
-}
-
 /** Når login sættes op: krypter de data og versioner, der allerede ligger i mappen (fra før kryptering). */
 async function encryptExisting(dir: string, dek: Buffer) {
   for (const f of [join(dir, 'finstate.json'), join(dir, 'finstate.json.bak')]) {
@@ -125,10 +111,18 @@ async function encryptExisting(dir: string, dek: Buffer) {
   }
 }
 
-const safeId = (id: string) => /^[a-z0-9-]{1,80}$/.test(id);
+/** Google-login i gang (kun i hukommelsen): venter på, at koden godkendes på google.com/device. */
+interface DriveFlow extends Credentials { deviceCode: string; expires: number }
 
-export function handler(root: string) {
+export function handler(root: string, opts: { fetch?: Fetch } = {}) {
   const auths = new Map<string, Auth>();
+  const drives = new Map<string, DriveSync>();
+  const flows = new Map<string, DriveFlow>();
+  /** Ny enhed hentet fra Drev før login: forbindelsen gemmes (krypteret), når man er logget ind. */
+  const restored = new Map<string, { cred: Credentials; refreshToken: string; email?: string }>();
+  /** Den fane, der sidst gemte – dens egne gemninger i træk er aldrig i konflikt med hinanden. */
+  const lastWriter = new Map<string, { tab: string; rev: string }>();
+  const googleFetch: Fetch = opts.fetch ?? ((...a) => fetch(...a));
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (!url.pathname.startsWith('/api/')) return next();
@@ -137,6 +131,7 @@ export function handler(root: string) {
     try { dir = storageDir(root); } catch (e) { return send(res, 500, { error: (e as Error).message }); }
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const auth = auths.get(dir) ?? auths.set(dir, new Auth(dir, writeAtomic)).get(dir)!;
+    const drive = drives.get(dir) ?? drives.set(dir, new DriveSync(dir, googleFetch)).get(dir)!;
     const dataFile = join(dir, 'finstate.json');
     const vdir = join(dir, 'versions');
     const ticket = cookie(req, COOKIE);
@@ -159,6 +154,9 @@ export function handler(root: string) {
       if (url.pathname === '/api/auth/login' && req.method === 'POST') {
         const { password, code } = await json<{ password: string; code: string }>();
         const r = await auth.login(String(password ?? ''), String(code ?? ''), label(req));
+        const link = restored.get(dir);
+        const session = link && await auth.unlock(r.ticket);
+        if (link && session) { restored.delete(dir); void drive.connect(session.dek, link.cred, link.refreshToken, link.email).catch(() => {}); }
         return send(res, 200, { expiresAt: r.expiresAt, recoveryLeft: r.recoveryLeft }, { 'Set-Cookie': sessionCookie(req, r.ticket, SESSION_DAYS * 86400) });
       }
       if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
@@ -167,28 +165,97 @@ export function handler(root: string) {
         return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
       }
 
-      // ---------------- Alt herunder kræver login – og datanøglen fra login'et
       const unlocked = await auth.unlock(ticket);
+
+      // ---------------- Forbind Google Drev: med login – eller på en ny enhed, hvor der intet login er endnu
+      if (url.pathname.startsWith('/api/drive/connect/') && req.method === 'POST' && (unlocked || !(await auth.configured()))) {
+        if (!unlocked && await exists(dataFile)) return send(res, 409, { error: 'Der ligger allerede data på denne enhed – vælg en adgangskode for at beskytte dem først.' });
+        if (url.pathname === '/api/drive/connect/start') {
+          const b = await json<Partial<Credentials>>();
+          const stored = unlocked && !b.clientId ? await drive.credentials(unlocked.dek) : undefined;
+          const cred = { clientId: String(stored?.clientId ?? b.clientId ?? '').trim(), clientSecret: String(stored?.clientSecret ?? b.clientSecret ?? '').trim() };
+          if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(cred.clientId)) return send(res, 400, { error: 'Klient-id\'et skal ende på .apps.googleusercontent.com.' });
+          if (!cred.clientSecret) return send(res, 400, { error: 'Klienthemmeligheden mangler.' });
+          const d = await startDevice(googleFetch, cred.clientId);
+          for (const [k, f] of flows) if (f.expires < Date.now()) flows.delete(k);
+          const flow = randomUUID();
+          flows.set(flow, { ...cred, deviceCode: d.deviceCode, expires: Date.now() + d.expiresIn * 1000 });
+          return send(res, 200, { flow, userCode: d.userCode, url: d.url, interval: d.interval });
+        }
+        if (url.pathname === '/api/drive/connect/poll') {
+          const id = String((await json<{ flow: string }>()).flow ?? '');
+          const f = flows.get(id);
+          if (!f || f.expires < Date.now()) return send(res, 400, { error: 'Koden er udløbet – start forfra.' });
+          const cred = { clientId: f.clientId, clientSecret: f.clientSecret };
+          const token = await pollDevice(googleFetch, cred, f.deviceCode);
+          if (!token || token === 'slow_down') return send(res, 200, { state: 'pending', slowDown: token === 'slow_down' });
+          flows.delete(id);
+          const api = new DriveApi(googleFetch, cred, token);
+          const email = await api.email().catch(() => undefined);
+          if (unlocked) {
+            await drive.connect(unlocked.dek, cred, token, email);
+            return send(res, 200, { state: 'connected' });
+          }
+          if (!(await restoreFromDrive(dir, api))) return send(res, 404, { error: `Der er ingen Finstate-data i ${email ? `Google Drev for ${email}` : 'dette Google Drev'}. Forbind først Drev på den enhed, hvor dine data ligger – med samme klient-id.` });
+          restored.set(dir, { cred, refreshToken: token, email });
+          return send(res, 200, { state: 'restored' });
+        }
+      }
+
+      // ---------------- Alt herunder kræver login – og datanøglen fra login'et
       if (!unlocked) return send(res, 401, { error: 'Log ind for at fortsætte.', configured: await auth.configured() });
       const { dek } = unlocked;
 
-      if (url.pathname === '/api/auth/recovery' && req.method === 'POST') return send(res, 200, { recovery: await auth.newRecovery() });
+      if (url.pathname === '/api/auth/recovery' && req.method === 'POST') {
+        const recovery = await auth.newRecovery();
+        await drive.schedule(dek);
+        return send(res, 200, { recovery });
+      }
+      if (url.pathname === '/api/drive' && req.method === 'GET') return send(res, 200, await drive.status(dek));
+      if (url.pathname === '/api/drive/sync' && req.method === 'POST') {
+        const { keep } = await json<{ keep?: string }>().catch(() => ({ keep: undefined }));
+        await drive.sync(dek, keep === 'local' || keep === 'drive' ? keep : undefined);
+        return send(res, 200, await drive.status(dek));
+      }
+      if (url.pathname === '/api/drive/disconnect' && req.method === 'POST') { await drive.disconnect(); return send(res, 200, { ok: true }); }
       if (url.pathname === '/api/storage' && req.method === 'GET') {
         const has = await exists(dataFile);
         const st = has ? await stat(dataFile) : undefined;
-        return send(res, 200, { dir: pretty(dir), exists: has, savedAt: st?.mtime.toISOString(), encrypted: true });
+        return send(res, 200, { dir: pretty(dir), exists: has, savedAt: st?.mtime.toISOString(), encrypted: true, drive: !!(await drive.credentials(dek)) });
       }
       if (url.pathname === '/api/data') {
         if (req.method === 'GET') {
-          if (!(await exists(dataFile))) return send(res, 404, { error: 'Ingen datafil endnu' });
-          return send(res, 200, decrypt(dek, await readFile(dataFile, 'utf8'), 'data'));
+          const raw = await readIf(dataFile);
+          if (raw === undefined) return send(res, 404, { error: 'Ingen datafil endnu' });
+          return send(res, 200, decrypt(dek, raw, 'data'), { 'X-Finstate-Rev': revOf(raw) });
         }
         if (req.method === 'PUT' || req.method === 'POST') {
           const body = await readBody(req);
           JSON.parse(body); // gem aldrig noget, der ikke er gyldig JSON
-          if (await exists(dataFile)) await copyFile(dataFile, `${dataFile}.bak`);
-          await writeAtomic(dataFile, encrypt(dek, body, 'data'));
-          return send(res, 200, { ok: true, savedAt: new Date().toISOString() });
+          // base: udgaven, ændringerne bygger på · tab: hvilken fane · force: brugeren har valgt sin egen · last: fanen lukkes
+          const base = url.searchParams.get('base'), tab = url.searchParams.get('tab') ?? '';
+          const r = await drive.files.run(async () => {
+            const raw = await readIf(dataFile);
+            const cur = revOf(raw);
+            const w = lastWriter.get(dir);
+            if (raw !== undefined && base !== null && base !== cur && !(w && w.tab === tab && w.rev === cur)) {
+              const theirs = decrypt(dek, raw, 'data');
+              if (contentHash(theirs) !== contentHash(body)) {
+                if (url.searchParams.has('force')) await saveAutoVersion(dir, dek, theirs, 'Anden enheds ændringer (fravalgt)', 'Gemt automatisk, fordi du beholdt dine egne ændringer.');
+                else if (url.searchParams.has('last')) { await saveAutoVersion(dir, dek, body, 'Ændringer, der ikke nåede med', 'Siden blev lukket, mens en anden enhed havde gemt en nyere udgave.'); return { rev: cur }; }
+                else return { conflict: true, rev: cur };
+              }
+            }
+            if (raw !== undefined) await copyFile(dataFile, `${dataFile}.bak`);
+            const next = encrypt(dek, body, 'data');
+            await writeAtomic(dataFile, next);
+            const rev = revOf(next);
+            lastWriter.set(dir, { tab, rev });
+            return { rev };
+          });
+          if ('conflict' in r) return send(res, 409, { error: 'Data er ændret på en anden enhed siden sidst.', ...r });
+          await drive.schedule(dek);
+          return send(res, 200, { ok: true, savedAt: new Date().toISOString(), rev: r.rev });
         }
       }
       if (url.pathname === '/api/versions') {
@@ -207,6 +274,7 @@ export function handler(root: string) {
           const v = JSON.parse(body) as { id?: string };
           if (!v.id || !safeId(v.id)) return send(res, 400, { error: 'Ugyldigt id' });
           await writeAtomic(join(vdir, `${v.id}.json`), encrypt(dek, body, `version:${v.id}`));
+          await drive.schedule(dek);
           return send(res, 200, { ok: true });
         }
       }
@@ -216,13 +284,18 @@ export function handler(root: string) {
         const aad = `version:${m[1]}`;
         if (!(await exists(f))) return send(res, 404, { error: 'Versionen findes ikke' });
         if (req.method === 'GET') return send(res, 200, decrypt(dek, await readFile(f, 'utf8'), aad));
-        if (req.method === 'DELETE') { await rm(f); return send(res, 200, { ok: true }); }
+        if (req.method === 'DELETE') {
+          await drive.files.run(async () => { await rm(f, { force: true }); await drive.versionDeleted(m[1], dek); });
+          await drive.schedule(dek);
+          return send(res, 200, { ok: true });
+        }
         if (req.method === 'PATCH') {
           const patch = await json<{ name?: string; note?: string }>();
           const v = JSON.parse(decrypt(dek, await readFile(f, 'utf8'), aad)) as Record<string, unknown>;
           if (typeof patch.name === 'string' && patch.name.trim()) v.name = patch.name.trim();
           if (typeof patch.note === 'string') v.note = patch.note;
           await writeAtomic(f, encrypt(dek, JSON.stringify(v), aad));
+          await drive.schedule(dek);
           return send(res, 200, { ok: true });
         }
       }
@@ -241,6 +314,7 @@ export function handler(root: string) {
       return send(res, 404, { error: 'Ukendt' });
     } catch (e) {
       if (e instanceof AuthError) return send(res, e.status, { error: e.message, retryAfter: e.retryAfter }, e.retryAfter ? { 'Retry-After': String(e.retryAfter) } : {});
+      if (e instanceof DriveError) return send(res, e.kind === 'mismatch' ? 409 : 502, { error: e.message });
       return send(res, 500, { error: (e as Error).message });
     }
   };

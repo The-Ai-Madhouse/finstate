@@ -1,13 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { post } from '../../store/api';
+import { DriveConnect } from './DriveConnect';
 
 export interface AuthStatus { configured: boolean; loggedIn: boolean; expiresAt?: string; recoveryLeft?: number; sessions?: number }
-
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-  return j as T;
-}
 
 export const authStatus = async (): Promise<AuthStatus> => {
   const r = await fetch('/api/auth/status', { cache: 'no-store' });
@@ -32,7 +27,7 @@ export function AuthGate({ onReady }: { onReady: () => void }) {
     );
   }
   if (!status) return <div className="boot">Forbinder …</div>;
-  if (!status.configured) return <Setup onDone={onReady} />;
+  if (!status.configured) return <Setup onDone={onReady} onRestored={load} />;
   return <Login onDone={onReady} />;
 }
 
@@ -78,7 +73,8 @@ export function Login({ onDone, again }: { onDone: () => void; again?: boolean }
 }
 
 /** Første gang: vælg adgangskode → scan QR-kode i en 2FA-app → bekræft → gem gendannelseskoder. */
-function Setup({ onDone }: { onDone: () => void }) {
+function Setup({ onDone, onRestored }: { onDone: () => void; onRestored: () => void }) {
+  const [fromDrive, setFromDrive] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -90,6 +86,14 @@ function Setup({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const run = async (f: () => Promise<void>) => { setBusy(true); setError(undefined); try { await f(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
 
+  if (fromDrive) {
+    return (
+      <Screen title="Hent fra Google Drev" wide>
+        <p className="small ink2">Brug det samme klient-id og den samme Google-konto som på din anden enhed. Bagefter logger du ind med <b>samme adgangskode og 2FA-app</b>.</p>
+        <DriveConnect onDone={onRestored} onCancel={() => setFromDrive(false)} />
+      </Screen>
+    );
+  }
   if (step === 1) {
     const ok = password.length >= 10 && password === repeat;
     return (
@@ -103,6 +107,7 @@ function Setup({ onDone }: { onDone: () => void }) {
           {error && <div className="banner error">{error}</div>}
           <button className="btn primary" disabled={!ok || busy}>Fortsæt</button>
         </form>
+        <button className="btn ghost sm" onClick={() => setFromDrive(true)}>Bruger du allerede Finstate på en anden enhed? Hent fra Google Drev</button>
       </Screen>
     );
   }

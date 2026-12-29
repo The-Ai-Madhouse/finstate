@@ -162,6 +162,11 @@ FINSTATE_DIR=~/Documents/FinstateBackup/current npm start
 Fra telefonen eller en anden enhed: **Indstillinger → Backup & data → Download krypteret backup**. Pak den ud med
 `node scripts/unpack-backup.mjs fil.json ~/Documents/FinstateBackup`.
 
+## Google Drev (valgfrit)
+
+Vil du også bruge Finstate uden for hjemmet, så forbind Pi'en og fx din Mac til samme Google Drev (se README). Så har hver enhed
+sin egen krypterede kopi, og Pi'en skal stadig ikke kunne nås udefra: den laver kun udgående HTTPS-kald til Google.
+
 ## Opdatering af Finstate
 
 ```bash

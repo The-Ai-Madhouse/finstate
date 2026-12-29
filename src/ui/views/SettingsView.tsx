@@ -10,9 +10,10 @@ import { normalizeText } from '../../domain/normalize';
 import { TX_TYPE_LABEL, bankKey, type Account, type Rule, type TxType } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { deleteRule, setBankMap, upsertRule, useEngine } from '../../store/actions';
-import { flushSave, useStore } from '../../store/store';
+import { saveNow, useStore } from '../../store/store';
 import { exportBackup } from '../backup';
 import { authStatus, logout, newRecoveryCodes, type AuthStatus } from '../components/AuthGate';
+import { DriveCard } from '../components/DriveSync';
 import { AccountSelect, AmountInput, CategoryCombo, ClassEditor, Empty, SearchCombo, TypeSelect, InfoBox } from '../components/common';
 import { KIND_LABEL, NO_TYPE, addAccountType } from '../../domain/accountTypes';
 
@@ -371,6 +372,7 @@ function DataTab() {
     <div className="stack">
       {msg && <div className={`banner ${msg.level}`}>{msg.text}</div>}
       <SecurityCard />
+      <DriveCard />
       <div className="grid2">
         <div className="card">
           <h2>Eksportér (ukrypteret)</h2>
@@ -400,7 +402,7 @@ function DataTab() {
             replaceAll(demoData()); setPeriod('p-2026', { replace: true }); setMsg({ level: 'info', text: 'Fiktive demodata indlæst.' });
           }}>Indlæs fiktive demodata</button>
           <button className="btn danger" onClick={() => {
-            if (!confirm('Slet ALLE data i denne browser? Det kan ikke fortrydes uden backup.')) return;
+            if (!confirm('Slet ALLE data? Det gælder også dine andre enheder, hvis Google Drev er forbundet. Gemte versioner bevares.')) return;
             replaceAll(emptyData()); setPeriod(undefined, { replace: true }); setMsg({ level: 'info', text: 'Alle data er slettet.' });
           }}>Slet alle data</button>
           <button className="btn" onClick={() => {
@@ -421,7 +423,7 @@ function SecurityCard() {
   const [codes, setCodes] = useState<string[]>();
   const [asking, setAsking] = useState<'all' | 'codes'>();
   useEffect(() => { authStatus().then(setSt).catch(() => {}); }, []);
-  const out = async (everywhere: boolean) => { flushSave(); await logout(everywhere); location.reload(); };
+  const out = async (everywhere: boolean) => { await saveNow(); await logout(everywhere); location.reload(); };
   return (
     <div className="card">
       <h2>Sikkerhed</h2>

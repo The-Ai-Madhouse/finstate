@@ -13,6 +13,7 @@ const when = (iso: string) => new Date(iso).toLocaleString('da-DK', { dateStyle:
 export function VersionsView() {
   const data = useStore((s) => s.data);
   const save = useStore((s) => s.saveStatus);
+  const drive = useStore((s) => s.drive?.connected);
   const [versions, setVersions] = useState<VersionMeta[]>();
   const [error, setError] = useState<string>();
   const [name, setName] = useState('');
@@ -25,7 +26,9 @@ export function VersionsView() {
   const [flash, setFlash] = useState<string>();
 
   const reload = () => listVersions().then((v) => { setVersions(v); setError(undefined); return v; }).catch((e: Error) => { setError(e.message); return [] as VersionMeta[]; });
-  useEffect(() => { void reload().then((v) => setCompareId((c) => c ?? v[0]?.id)); }, []);
+  // Hentes igen, når en anden enhed har gemt, omdøbt eller slettet en version (via Google Drev).
+  const versionsKey = useStore((s) => s.drive?.versionsKey);
+  useEffect(() => { void reload().then((v) => setCompareId((c) => (c && v.some((x) => x.id === c) ? c : v[0]?.id))); }, [versionsKey]);
   useEffect(() => {
     if (!compareId) { setCompare(undefined); return; }
     let live = true;
@@ -72,7 +75,7 @@ export function VersionsView() {
       <h1>Versioner</h1>
       <InfoBox label="Hvad er en version?">
         Et øjebliksbillede af alle dine data – fx når balancen går op, eller et financial statement er færdigt. Bagefter kan du se, hvad du har ændret siden,
-        og gå tilbage, hvis noget gik galt. Versionerne ligger som filer i {save.dir}/versions.
+        og gå tilbage, hvis noget gik galt. Versionerne ligger som filer i {save.dir}/versions{drive ? ' og i dit Google Drev, så de er på alle dine enheder' : ''}.
       </InfoBox>
       {error && <div className="banner error">{error} <span className="spacer" /><button className="btn sm ghost" onClick={() => setError(undefined)}>Luk</button></div>}
       {flash && <div className="banner info">{flash} <span className="spacer" /><button className="btn sm ghost" onClick={() => setFlash(undefined)}>Luk</button></div>}
