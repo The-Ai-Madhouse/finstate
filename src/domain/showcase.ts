@@ -87,7 +87,7 @@ function accounts(): Account[] {
     { id: A.loen, name: 'Lønkonto', kind: 'bank', typeId: 'type-bank', side: 'asset', aliases: ['Lønkonto'] },
     { id: A.ops, name: 'Opsparing', kind: 'bank', typeId: 'type-bank', side: 'asset', aliases: ['Opsparing'] },
     { id: A.inv, name: 'Investeringskonto', kind: 'bank', typeId: 'type-inv', side: 'asset', aliases: ['Investeringskonto'] },
-    { id: A.depot, name: 'Aktiedepot', kind: 'valuation', typeId: 'type-inv', side: 'asset', aliases: ['Aktiedepot'], defaultCategoryId: C.afkast },
+    { id: A.depot, name: 'Aktiedepot', kind: 'valuation', typeId: 'type-inv', side: 'asset', aliases: ['Aktiedepot'], defaultCategoryId: C.afkast, depotType: 'frit', cashAccountId: A.inv },
     { id: A.bil, name: 'Bil (Toyota Yaris)', kind: 'valuation', typeId: 'type-ting', side: 'asset', aliases: [], defaultCategoryId: C.vaerditab },
     { id: A.billaan, name: 'Billån', kind: 'valuation', typeId: 'type-loan', side: 'liability', aliases: ['billån'], defaultCategoryId: C.renteUd },
     { id: A.jonas, name: 'Jonas skylder mig', kind: 'tracked', typeId: 'type-people', side: 'asset', aliases: [] },

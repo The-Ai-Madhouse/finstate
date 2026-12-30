@@ -148,8 +148,9 @@ export interface ImportPreview {
 /**
  * Bygger transaktioner. Id'et er en hash af konto, dato, beløb, tekst, saldo og
  * forekomstnummer – så samme eksport importeret to gange ikke giver dubletter.
+ * `extra`: ekstra felter pr. række (fx papiret i en depot-eksport) – indgår ikke i id'et.
  */
-export function buildTxs(sheet: ParsedSheet, m: ColumnMapping, accountId: string): ImportPreview {
+export function buildTxs(sheet: ParsedSheet, m: ColumnMapping, accountId: string, extra?: (row: number) => Partial<Tx> | undefined): ImportPreview {
   const errors: ImportPreview['errors'] = [];
   const parsed: Omit<Tx, 'id' | 'seq' | 'importedAt'>[] = [];
   sheet.rows.forEach((r, idx) => {
@@ -166,6 +167,7 @@ export function buildTxs(sheet: ParsedSheet, m: ColumnMapping, accountId: string
     parsed.push({
       ...(note ? { note } : {}),
       ...(trade ? { trade } : {}),
+      ...extra?.(idx),
       accountId,
       date,
       text,

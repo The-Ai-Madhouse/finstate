@@ -1,4 +1,5 @@
 /** Importerede filer: oversigt og fjernelse. */
+import { withoutTrades } from './brokerImport';
 import type { AppData, Tx } from './types';
 
 export interface ImportFile {
@@ -68,11 +69,21 @@ export function coveredRange(d: AppData, accountId: string): { first?: string; l
   return { first, last };
 }
 
-/** Fjern en fil: dens transaktioner slettes – undtagen dem, som en anden importeret fil også indeholder. */
+/** Fjern en fil: dens transaktioner (og køb/salg i et depots beholdning) slettes – undtagen dem, som en anden importeret fil også indeholder. */
 export function removeImport(d: AppData, id: string): AppData {
   const file = importFiles(d).find((f) => f.id === id);
   if (!file) return d;
   const others = new Set((d.imports ?? []).filter((r) => r.id !== id).flatMap((r) => r.txIds));
   const drop = new Set(file.txs.map((t) => t.id).filter((tid) => !others.has(tid)));
-  return { ...d, txs: d.txs.filter((t) => !drop.has(t.id)), imports: (d.imports ?? []).filter((r) => r.id !== id) };
+  const out = { ...d, txs: d.txs.filter((t) => !drop.has(t.id)), imports: (d.imports ?? []).filter((r) => r.id !== id) };
+  const rec = (d.imports ?? []).find((r) => r.id === id);
+  if (!rec?.tradeRefs?.length) return out;
+  const kept = new Set(out.imports.flatMap((r) => r.tradeRefs ?? []));
+  return withoutTrades(out, new Set(rec.tradeRefs.filter((x) => !kept.has(x))), rec.depotId);
+}
+
+/** Slet alle en kontos transaktioner og filer – og de køb/salg, filerne lagde i depotets beholdning. */
+export function removeAccountImports(d: AppData, accountId: string): AppData {
+  const out = (d.imports ?? []).filter((r) => r.accountId === accountId).reduce((x, r) => removeImport(x, r.id), d);
+  return { ...out, txs: out.txs.filter((t) => t.accountId !== accountId) };
 }

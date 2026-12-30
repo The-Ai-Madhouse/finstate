@@ -1604,3 +1604,45 @@ li.bud-row { cursor: default; }
 .phone [data-txrow] { scroll-margin-top: 70px; }
 .phone .field.grow { flex: 1 1 100%; }
 .phone table.bs tr:hover td { background: none; }
+
+/* ------------------------------------------------------------------ depoter */
+.content[data-view='securities'] { --tint: var(--mint); }
+.depot-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 14px; }
+.depot-tile { font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; padding: 18px 20px; border: 0; border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--ring), var(--shadow); transition: transform 0.25s var(--ease), background 0.25s var(--ease); }
+.depot-tile:hover { transform: translateY(-2px); }
+.depot-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.depot-tile.on { background: var(--mint); color: var(--pastel-ink); }
+.depot-name { font-weight: 750; font-size: 16px; overflow-wrap: anywhere; }
+.depot-sub { color: var(--ink-2); }
+.depot-tile.on .depot-sub { color: color-mix(in srgb, var(--pastel-ink) 75%, transparent); }
+.depot-val { text-align: left; font-size: 28px; font-weight: 800; letter-spacing: -0.025em; margin-top: 6px; }
+.depot-bar { display: flex; gap: 2px; height: 8px; margin: 6px 0 4px; border-radius: 999px; overflow: hidden; background: var(--line); }
+.depot-bar i { display: block; height: 100%; }
+.depot-bar .p, .dot.p { background: var(--accent); }
+.depot-bar .c, .dot.c { background: var(--warning); }
+.depot-line { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+.depot-seg { flex-wrap: wrap; border-radius: 18px; }
+.depot-seg button { white-space: nowrap; }
+.depot-num { font-size: 28px; font-weight: 800; letter-spacing: -0.025em; }
+.chip.dm-buy { background: var(--lilac); color: var(--pastel-ink); }
+.chip.dm-sell { background: var(--sky); color: var(--pastel-ink); }
+.chip.dm-dividend { background: var(--mint); color: var(--pastel-ink); }
+.chip.dm-tax, .chip.dm-fee { background: var(--blush); color: var(--pastel-ink); }
+.chip-btn { border: 0; cursor: pointer; font-family: inherit; }
+.chip-btn:hover { background: var(--mint); color: var(--pastel-ink); }
+/* Import: ét kort pr. depot i filen. */
+.bi-list { display: flex; flex-direction: column; gap: 12px; margin: 12px 0 18px; }
+.bi-depot { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: var(--radius); background: var(--surface-2); }
+.bi-depot .chip:not(.user, .review) { background: var(--surface); }
+.bi-depot .seg { background: var(--surface); flex-wrap: wrap; }
+.bi-depot .import-scroll { background: var(--surface); }
+.bi-head { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.bi-no { font-weight: 750; font-size: 17px; }
+.bi-cash { display: flex; flex-direction: column; align-items: flex-end; }
+.bi-cash b { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+@media (max-width: 760px) {
+  .depot-bal { display: none; }
+  .bi-cash { align-items: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { .depot-tile:hover { transform: none; } }

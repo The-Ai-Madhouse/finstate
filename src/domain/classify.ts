@@ -2,7 +2,7 @@ import { BANK_KEYWORD_GUESSES, guessCategory } from './defaults';
 import { guessCounterparty, isMobilePay, normalizeText } from './normalize';
 import type { Account, AppData, Classification, Rule, Split, Tx } from './types';
 import { bankKey } from './types';
-import { dayDiff } from './util';
+import { addDays, dayDiff } from './util';
 
 export type Source =
   | 'split' // brugerens opdeling
@@ -85,6 +85,11 @@ interface Ctx {
   /** Indbygget: samme beløb ind/ud på to egne konti → intern. */
   autoPair?: boolean;
   categories?: AppData['categories'];
+  /**
+   * Depoter med en kontantkonto: "Overførsel til Aktiedepot" lander på kontantkontoen, ikke i papirerne – fra den dag,
+   * kontantkontoen har transaktioner (før det gik pengene direkte til depotet i regnskabet).
+   */
+  depotCash?: Map<string, { cashId: string; from: string }>;
 }
 
 export function makeCtx(data: Pick<AppData, 'rules' | 'accounts' | 'bankMap'>): Ctx {
@@ -111,7 +116,11 @@ function stage1(tx: Tx, ctx: Ctx): Resolved | null {
   const hit = ctx.aliases
     .filter((a) => a.accountId !== tx.accountId && (` ${norm} `).includes(` ${a.alias} `))
     .sort((a, b) => b.alias.length - a.alias.length)[0];
-  if (hit && ctx.autoAlias !== false) return { lines: one(tx, { type: 'internal', targetAccountId: hit.accountId }), source: 'alias' };
+  if (hit && ctx.autoAlias !== false) {
+    const cash = ctx.depotCash?.get(hit.accountId);
+    const targetAccountId = cash && cash.cashId !== tx.accountId && tx.date >= cash.from ? cash.cashId : hit.accountId;
+    return { lines: one(tx, { type: 'internal', targetAccountId }), source: 'alias' };
+  }
   return null;
 }
 
@@ -133,7 +142,20 @@ function stage3(tx: Tx, ctx: Ctx): Resolved {
   return { lines: [{ type: tx.amount > 0 ? 'income' : 'expense', amount: tx.amount }], source: 'none' };
 }
 
+/** Depot → kontantkonto og den første dag, kontantkontoen dækker (med et par dages luft til overførslen). */
+export function depotCash(data: Pick<AppData, 'accounts' | 'txs'>): Map<string, { cashId: string; from: string }> {
+  const out = new Map<string, { cashId: string; from: string }>();
+  for (const a of data.accounts) {
+    if (!a.cashAccountId) continue;
+    let first: string | undefined;
+    for (const t of data.txs) if (t.accountId === a.cashAccountId && (!first || t.date < first)) first = t.date;
+    if (first) out.set(a.id, { cashId: a.cashAccountId, from: addDays(first, -5) });
+  }
+  return out;
+}
+
 const TRANSFERISH = /\b(overf\w*|til|fra|opsparing|konto|budget)\b/i;
+const DEPOSITISH = /indbetaling|udbetaling|indsættelse|hævning|deposit|withdrawal/i;
 const USER_DECIDED: ReadonlySet<Source> = new Set(['split', 'manual', 'rule']);
 
 /**
@@ -146,6 +168,8 @@ export function resolveAll(data: Pick<AppData, 'rules' | 'accounts' | 'bankMap' 
   ctx.autoAlias = data.settings?.autoAlias !== false;
   ctx.autoPair = data.settings?.autoPair !== false;
   ctx.categories = data.categories;
+  ctx.depotCash = depotCash(data);
+  const depotCashIds = new Set([...ctx.depotCash.values()].map((x) => x.cashId));
   // Regler er en avanceret funktion – uden den slået til ignoreres de.
   if (data.settings?.rulesEnabled === false) ctx.rules = [];
   const out = new Map<string, Resolved>();
@@ -169,7 +193,8 @@ export function resolveAll(data: Pick<AppData, 'rules' | 'accounts' | 'bankMap' 
     // Bogført mod penge undervejs fra en tidligere periode: skal ikke parres med noget.
     if (r) return r.lines.length === 1 && r.lines[0].type === 'internal' && !r.lines[0].transitRef && !isValuationTarget(r);
     // Uafklarede transaktioner foreslås kun som interne, hvis beløbsmatch er slået til.
-    return ctx.autoPair !== false && !isMobilePay(tx.text) && TRANSFERISH.test(tx.text);
+    // I et depot står der ofte kun "INDBETALING" – på dets kontantkonto er det nok til at lede efter modposten.
+    return ctx.autoPair !== false && !isMobilePay(tx.text) && (TRANSFERISH.test(tx.text) || (depotCashIds.has(tx.accountId) && DEPOSITISH.test(tx.text)));
   });
   const byAbs = new Map<number, Tx[]>();
   for (const t of cands) {

@@ -14,6 +14,7 @@ import { valuationResultInPeriod } from '../../domain/ledger';
 import { BalanceSourcesDialog } from '../components/SourcesDialog';
 import { SettleToggle } from '../components/SettlePanel';
 import { isSettled } from '../../domain/settle';
+import { depotOf, depots, isDepotAccount } from '../../domain/depots';
 import { decodeBytes } from '../../domain/csv';
 import { tracksPrices, valueSource } from '../../domain/prices';
 import { lastPerMonth, readValueSheet, seriesFrom, withValueSeries, type ValueSheet } from '../../domain/valueSeries';
@@ -132,6 +133,20 @@ function BalanceSheet({ period }: { period: Period }) {
   );
 }
 
+/** Under navnet: at posten er et depots værdipapirer eller likvide midler – med vej til depotet. */
+function DepotLink({ acc }: { acc: Account }) {
+  const data = useStore((s) => s.data);
+  const d = isDepotAccount(data, acc) ? depotOf(data, acc) : acc.kind === 'bank' ? depots(data).find((x) => x.cash?.id === acc.id) : undefined;
+  if (!d) return null;
+  const isCash = d.cash?.id === acc.id;
+  return (
+    <div className="small muted" style={{ paddingLeft: 16 }}>
+      {isCash ? 'Likvide midler i ' : 'Værdipapirerne i depotet · '}
+      <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'securities', ctx: { open: d.account.id } })}>{isCash ? d.account.name : 'se papirer og handler'}</button>
+    </div>
+  );
+}
+
 function useValuationActions(acc: Account) {
   const update = useStore((s) => s.update);
   return {
@@ -182,7 +197,7 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
         onDrop={(ev) => { ev.preventDefault(); setOver(false); if (dragging) moveAccount(dragging.id, { before: acc.id }); dragging = undefined; }}>
         <td>
           <span className="drag-handle" title="Træk for at flytte" aria-hidden onMouseDown={() => setDraggable(true)} onMouseUp={() => setDraggable(false)}>⋮⋮</span>
-          <span className={`caret ${expanded ? 'open' : ''}`} aria-hidden>›</span> {acc.name} {noteFor(acc, period.id) ? <div style={{ paddingLeft: 16 }}><AccountNote account={acc} /></div> : <AccountNote account={acc} />}</td>
+          <span className={`caret ${expanded ? 'open' : ''}`} aria-hidden>›</span> {acc.name} {noteFor(acc, period.id) ? <div style={{ paddingLeft: 16 }}><AccountNote account={acc} /></div> : <AccountNote account={acc} />}<DepotLink acc={acc} /></td>
         <td><span className={`chip ${acc.typeId ? '' : 'muted'}`} title={`${KIND_LABEL[acc.kind]}. ${KIND_HINT[acc.kind]}`}>{typeName(e.data.accountTypes, acc)}</span></td>
         {manual ? (
           <>

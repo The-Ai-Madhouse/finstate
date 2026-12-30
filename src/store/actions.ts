@@ -269,7 +269,7 @@ export function deleteAccount(accountId: string) {
     const usesTarget = (c?: { targetAccountId?: string }) => c?.targetAccountId === accountId;
     return {
       ...d,
-      accounts: d.accounts.filter((a) => a.id !== accountId),
+      accounts: d.accounts.filter((a) => a.id !== accountId).map((a) => (a.cashAccountId === accountId ? { ...a, cashAccountId: undefined } : a)),
       valuations: d.valuations.filter((v) => v.accountId !== accountId),
       holdings: d.holdings?.filter((h) => h.accountId !== accountId),
       openItems: d.openItems.filter((o) => o.accountId !== accountId),

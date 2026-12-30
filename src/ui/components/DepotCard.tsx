@@ -1,50 +1,53 @@
 /**
- * Kurser på aktier og fonde: søg papiret, angiv hvor mange du har, og Finstate henter kurserne (via serveren på din egen
- * computer) og gemmer dem i dine data. Depotets værdi ved hver måneds udgang lægges ind som værdiansættelser.
+ * Ét depot: værdipapirerne, de likvide midler og transaktionerne, udviklingen og oplysningerne om depotet.
+ * Papirerne: søg papiret, angiv hvor mange du har, og Finstate henter kurserne (via serveren på din egen computer) og
+ * gemmer dem i dine data. Depotets værdi ved hver måneds udgang lægges ind som værdiansættelser.
  */
-import { isValuationAny } from '../../domain/accountTypes';
 import { useEffect, useState, type ReactNode } from 'react';
 import { dateShort, dateTimeDa, kr } from '../../domain/format';
-import { SPANS, anchorOffset, depotIds, depotValueAt, gainSeries, hasEstimates, holdingYears, monthlyGains, paperLinks, priceAt, qtyAt, sample, spanRange, withDepotValues, type SpanId } from '../../domain/prices';
+import { SPANS, anchorOffset, gainSeries, hasEstimates, holdingYears, monthlyGains, paperLinks, priceAt, qtyAt, sample, spanRange, withDepotValues, type SpanId } from '../../domain/prices';
 import { addDays } from '../../domain/util';
 import { useEngine } from '../../store/actions';
 import { MonthGainBars, TimeLine, type TimePoint } from './charts';
 import { avgCost, isUnresolved, tradeTxs, withSymbol, withTradesAsTransfers } from '../../domain/brokerTrades';
 import { syncDepots, type SyncResult } from '../depotSync';
+import { depotNow, type Depot } from '../../domain/depots';
 import type { Account, AppData, Holding } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useStore } from '../../store/store';
 import { fetchIntraday, pricesAvailable, searchPapers, type Intraday, type Security } from '../priceApi';
 import { DEMO } from '../../demo';
 import { PHONE } from '../../phone';
-import { InfoBox, SearchCombo } from './common';
-import { DepotTypePicker, PaperTypePicker } from './DepotTax';
+import { InfoBox } from './common';
+import { DepotSettings, DepotTransactions } from './DepotParts';
+import { PaperTypePicker } from './DepotTax';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const fmtQty = (q: number) => q.toLocaleString('da-DK', { maximumFractionDigits: 4 });
 const parseQty = (s: string) => { const v = Number(s.replace(/\s/g, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(v) ? v : NaN; };
-const isDepot = (a: Account) => isValuationAny(a) && a.side === 'asset' && !a.archived;
 
 type Msg = { level: 'info' | 'error'; text: string };
 
-export function PricesCard() {
-  const data = useStore((s) => s.data);
+type Tab = 'papers' | 'cash' | 'gain' | 'setup';
+
+export function DepotCard({ info }: { info: Depot }) {
+  const e = useEngine();
+  const data = e.data;
   const update = useStore((s) => s.update);
   const [available, setAvailable] = useState<boolean>();
   const [busy, setBusy] = useState<string>();
   const [msg, setMsg] = useState<Msg>();
-  const depots = data.accounts.filter(isDepot);
-  const withHoldings = depotIds(data);
-  const [depotId, setDepotId] = useState<string | undefined>(() => withHoldings[0] ?? depots.find((a) => /depot|aktie|invest/i.test(a.name))?.id ?? depots[0]?.id);
-  const depot = depots.find((a) => a.id === depotId);
+  const [tab, setTab] = useState<Tab>('papers');
+  // Et papir valgt i listen: vis kun dets transaktioner.
+  const [paper, setPaper] = useState<string>();
+  const depot = info.account;
 
   useEffect(() => { let alive = true; void pricesAvailable().then((ok) => alive && setAvailable(ok)); return () => { alive = false; }; }, []);
 
   const run = async (label: string, f: () => Promise<void>) => {
     setBusy(label); setMsg(undefined);
-    try { await f(); } catch (e) { setMsg({ level: 'error', text: (e as Error).message }); } finally { setBusy(undefined); }
+    try { await f(); } catch (err) { setMsg({ level: 'error', text: (err as Error).message }); } finally { setBusy(undefined); }
   };
-
   const describe = (r: SyncResult) => {
     const parts = Object.entries(r.written).filter(([, n]) => n).map(([id, n]) => `${useStore.getState().data.accounts.find((x) => x.id === id)?.name}: ${n} estimater`);
     const problems = [...r.failed, ...r.unresolved.map((x) => `${x} blev ikke fundet – vælg papiret under "Find papiret"`)];
@@ -52,78 +55,72 @@ export function PricesCard() {
       ? { level: 'error', text: problems.join(' · ') }
       : { level: 'info', text: `Kurserne er opdateret.${parts.length ? ` ${parts.join(', ')} – dine egne værdier tæller stadig.` : ''}` });
   };
-  const refreshAll = () => run('Henter kurser …', async () => describe(await syncDepots()));
 
-  if (available === undefined) return null;
-  const holdings = (data.holdings ?? []).filter((h) => h.accountId === depotId);
-  const now = depot ? depotValueAt(data, depot.id, today()) : undefined;
-  const lastFetch = data.settings.pricesFetch ?? (() => { const at = Object.values(data.prices ?? {}).map((p) => p.fetchedAt).sort().pop(); return at ? { at, ok: true } : undefined; })();
+  const holdings = (data.holdings ?? []).filter((h) => h.accountId === depot.id);
+  const now = depotNow(data, e.ledger, info, today());
+  const tracked = holdings.some((h) => !isUnresolved(h) && h.changes.length);
+  const rest = now.papers - holdings.reduce((a, h) => { const p = priceAt(data.prices?.[h.symbol], today()); return a + Math.round(qtyAt(h, today()) * (p?.price ?? avgCost(h) ?? 0)); }, 0);
+  const tabs: [Tab, string][] = [['papers', `Værdipapirer${holdings.length ? ` (${holdings.length})` : ''}`], ['cash', 'Transaktioner'], ...(tracked ? [['gain', 'Udvikling'] as [Tab, string]] : []), ['setup', 'Om depotet']];
+  const fetched = data.settings.pricesFetch;
+  const lookups = available && !PHONE;
 
   return (
     <div className="card" data-focus="securities:prices">
       <div className="card-head">
-        <h2>Depoter og papirer</h2>
-        {lastFetch && (lastFetch.ok
-          ? <span className="chip" title={new Date(lastFetch.at).toLocaleString('da-DK')}>Kurser sidst hentet {dateTimeDa(lastFetch.at)}</span>
-          : <span className="chip review" title={lastFetch.error}>Sidste forsøg {dateTimeDa(lastFetch.at)} fejlede</span>)}
+        <h2 className="grow">{depot.name}</h2>
+        {fetched && holdings.length > 0 && <span className={`small ${fetched.ok ? 'muted' : 'neg'}`} title={fetched.error}>{fetched.ok ? 'Kurser hentet' : 'Hentning fejlede'} {dateTimeDa(fetched.at)}</span>}
+        {lookups && holdings.length > 0 && <button className="btn" disabled={!!busy} onClick={() => void run('Henter kurser …', async () => describe(await syncDepots()))}>{busy ?? '↻ Hent nye kurser'}</button>}
       </div>
-      {!available ? (
-        <div className="small ink2">Kræver, at Finstate kører på din egen computer (<code>npm start</code> eller Mac-appen) – ikke med data i browseren.</div>
-      ) : (
-        <div className="col" style={{ gap: 12 }}>
-          <div className="small ink2">
-            Angiv hvilke papirer du har i dit depot og hvor mange – eller importér din Nordnet-eksport under <b>Import</b>, så fylder handlerne beholdningen ud.
-            Finstate henter dagskurserne og estimerer depotets værdi ved hver måneds udgang, så nettoformuen følger kurserne. Værdier, du selv taster, tæller altid.{DEMO && ' I demoen er papirer og kurser fiktive.'}
-          </div>
-          <InfoBox label="Hvad sendes ud – og hvad bliver hjemme?">
-            Kurserne hentes af Finstate på din computer fra <b>Yahoo Finance</b> (gratis, ingen konto). Der sendes kun, <i>hvilket</i> papir der slås op,
-            og fra hvilken dato – aldrig hvor mange du har, depotets værdi eller andre data. Kurser i fremmed valuta omregnes til kroner.
-            Kurserne gemmes krypteret sammen med dine øvrige data, og der hentes kun, når du trykker.
-          </InfoBox>
-          {msg && <div className={`banner ${msg.level === 'error' ? 'error' : 'info'}`}>{msg.text}</div>}
-          {!depots.length ? (
-            <div className="small">Opret først en værdipost til depotet (fx "Aktiedepot") under <b>Aktiver &amp; passiver</b> → <i>+ Tilføj aktiv</i> – med saldo "Tast selv".</div>
-          ) : (
-            <>
-              <div className="row" style={{ alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-                <label className="field">Depot
-                  <SearchCombo className="sm" options={depots.map((a) => ({ id: a.id, label: a.name }))} value={depotId} onChange={setDepotId} ariaLabel="Depot" searchPlaceholder="Søg post…" emptyText="Ingen post matcher" />
-                </label>
-                <span className="grow" />
-                {!PHONE && (data.holdings ?? []).length > 0 && <button className="btn" disabled={!!busy} onClick={() => void refreshAll()}>{busy === 'Henter kurser …' ? busy : '↻ Hent nye kurser'}</button>}
+      <div className="tabs" role="tablist" aria-label={depot.name}>
+        {tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => { setTab(id); if (id === 'cash') setPaper(undefined); }}>{label}</button>)}
+      </div>
+      <div className="col" style={{ gap: 12 }}>
+        {msg && <div className={`banner ${msg.level === 'error' ? 'error' : 'info'}`}>{msg.text}</div>}
+        <LooseTrades depot={depot} onFixed={(n) => setMsg({ level: 'info', text: `${n} køb/salg er nu bogført som flytning til ${depot.name} – afkastet er rettet.` })} />
+        {tab === 'papers' && (
+          <>
+            {holdings.length > 0 ? (
+              <div className="table-wrap">
+                <table className="small prices-table">
+                  <thead><tr><th>Papir</th><th className="num">Antal</th><th className="num prices-kurs">Kurs</th><th className="num">Værdi</th><th /></tr></thead>
+                  <tbody>{holdings.map((h) => <HoldingRow key={h.id} h={h} data={data} onMoves={() => { setPaper(h.id); setTab('cash'); }} onLinked={() => void run('Henter kurser …', async () => describe(await syncDepots([h.accountId])))} />)}</tbody>
+                  <tfoot>
+                    {tracked && rest !== 0 && <tr><td colSpan={2}>Justering til de værdier, du selv har tastet</td><td className="prices-kurs" /><td className="num">{kr(rest)}</td><td /></tr>}
+                    <tr className="sum"><td colSpan={2}>Værdipapirer i alt{now.priceDate ? ` (kurser ${dateShort(now.priceDate)})` : ''}</td><td className="prices-kurs" /><td className="num"><b>{kr(now.papers)}</b></td><td /></tr>
+                  </tfoot>
+                </table>
               </div>
-              {depot && (
-                <>
-                  <DepotTypePicker depot={depot} />
-                  {holdings.length > 0 && (
-                    <div className="table-wrap">
-                      <table className="small prices-table">
-                        <thead><tr><th>Papir</th><th className="num">Antal</th><th className="num prices-kurs">Kurs</th><th className="num">Værdi</th><th /></tr></thead>
-                        <tbody>{holdings.map((h) => <HoldingRow key={h.id} h={h} data={data} onLinked={() => void run('Henter kurser …', async () => describe(await syncDepots([h.accountId])))} />)}</tbody>
-                        <tfoot><tr className="sum"><td colSpan={2}>{depot.name} i dag{now?.priceDate ? ` (kurser ${dateShort(now.priceDate)})` : ''}</td><td className="prices-kurs" /><td className="num"><b>{kr(now?.value ?? 0)}</b></td><td /></tr></tfoot>
-                      </table>
-                    </div>
-                  )}
-                  {now && now.missing.filter((m) => !m.startsWith('isin:')).length > 0 && <div className="small neg">Mangler kurser for {now.missing.filter((m) => !m.startsWith('isin:')).join(', ')} – tryk "Hent nye kurser".</div>}
-                  <LooseTrades depot={depot} onFixed={(n) => setMsg({ level: 'info', text: `${n} køb/salg er nu bogført som flytning til ${depot.name} – afkastet er rettet.` })} />
-                  {holdings.some((h) => !isUnresolved(h) && h.changes.length) && <DepotGain depot={depot} holdings={holdings} data={data} />}
-                  {PHONE ? <div className="small ink2">Nye papirer tilføjes, og kurser hentes, på computeren – de kommer med hertil. Køb og salg kan du rette her.</div> : <AddPaper depot={depot} busy={!!busy} onAdd={(sec, qty, date) => void run('Henter kurser …', async () => {
-                    update((d) => addHolding(d, depot.id, sec.symbol, qty, date));
-                    describe(await syncDepots([depot.id]));
-                  })} />}
-                  {holdings.length > 0 && (
-                    <div className="small muted">
-                      <b>Estimat:</b> antal × lukkekurs ved hver måneds udgang (og seneste kurs i denne måned). De værdier, du selv taster på {depot.name} (fx ved årsskiftet),
-                      tæller altid i regnskabet – estimatet lægges ud imellem dem, så kurven rammer dem (forskellen er typisk kontanter i depotet).{' '}
-                      <button className="btn sm ghost" disabled={!!busy} onClick={() => { const r = withDepotValues(useStore.getState().data, depot.id, today()); update(() => r.data); setMsg({ level: 'info', text: `${r.written} estimater lagt ind på ${depot.name}.` }); }}>Beregn estimaterne igen</button>
-                    </div>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      )}
+            ) : (
+              <div className="small ink2">
+                Ingen papirer registreret i {depot.name} endnu. <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'import', key: 'import:drop' })}>Importér en eksport fra Nordnet</button>, så lægges
+                køb og salg ind af sig selv{lookups ? ' – eller tilføj papirerne herunder' : ''}.{now.papers ? ` Værdien (${kr(now.papers)}) er den, du selv har tastet under Aktiver & passiver.` : ''}
+              </div>
+            )}
+            {now.atCost.length > 0 && <div className="small ink2">{now.atCost.join(', ')} har ingen kurs endnu og tæller derfor med købsprisen.{lookups ? ' Tryk "Hent nye kurser".' : ''}</div>}
+            {PHONE ? <div className="small ink2">Nye papirer tilføjes, og kurser hentes, på computeren – de kommer med hertil. Køb og salg kan du rette her.</div>
+              : available === false ? <div className="small ink2">At slå papirer op og hente kurser kræver, at Finstate kører på din egen computer (<code>npm start</code> eller Mac-appen).</div>
+              : available && <AddPaper depot={depot} busy={!!busy} onAdd={(sec, qty, date) => void run('Henter kurser …', async () => {
+                update((d) => addHolding(d, depot.id, sec.symbol, qty, date));
+                describe(await syncDepots([depot.id]));
+              })} />}
+            <InfoBox label="Kurser: hvad sendes ud – og hvad bliver hjemme?">
+              Kurserne hentes af Finstate på din computer fra <b>Yahoo Finance</b> (gratis, ingen konto). Der sendes kun, <i>hvilket</i> papir der slås op,
+              og fra hvilken dato – aldrig hvor mange du har, depotets værdi eller andre data. Kurser i fremmed valuta omregnes til kroner.
+              Kurserne gemmes krypteret sammen med dine øvrige data, og der hentes kun, når du trykker.{DEMO && ' I demoen er papirer og kurser fiktive.'}
+            </InfoBox>
+            {tracked && (
+              <div className="small muted">
+                <b>Estimat:</b> antal × lukkekurs ved hver måneds udgang (og seneste kurs i denne måned). De værdier, du selv taster på {depot.name} (fx ved årsskiftet),
+                tæller altid i regnskabet – estimatet lægges ud imellem dem.{info.cash && <> Tast kun papirernes værdi: de likvide midler tælles for sig på {info.cash.name}.</>}{' '}
+                <button className="btn sm ghost" disabled={!!busy} onClick={() => { const r = withDepotValues(useStore.getState().data, depot.id, today()); update(() => r.data); setMsg({ level: 'info', text: `${r.written} estimater lagt ind på ${depot.name}.` }); }}>Beregn estimaterne igen</button>
+              </div>
+            )}
+          </>
+        )}
+        {tab === 'cash' && <DepotTransactions depot={info} cash={now.cash} paperId={paper} onPaper={setPaper} onSetup={() => setTab('setup')} />}
+        {tab === 'gain' && tracked && <DepotGain depot={depot} holdings={holdings} data={data} />}
+        {tab === 'setup' && <DepotSettings depot={info} />}
+      </div>
     </div>
   );
 }
@@ -137,7 +134,7 @@ function addHolding(d: AppData, accountId: string, symbol: string, qty: number, 
 }
 
 /** Én linje pr. papir – fold ud for at se og rette køb/salg. */
-function HoldingRow({ h, data, onLinked }: { h: Holding; data: AppData; onLinked: () => void }) {
+function HoldingRow({ h, data, onLinked, onMoves }: { h: Holding; data: AppData; onLinked: () => void; onMoves: () => void }) {
   const update = useStore((s) => s.update);
   const [open, setOpen] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -194,6 +191,7 @@ function HoldingRow({ h, data, onLinked }: { h: Holding; data: AppData; onLinked
                 <button className="btn sm ghost" aria-label="Fjern" onClick={() => patch((x) => ({ ...x, changes: x.changes.filter((y) => y.id !== c.id) }))}>✕</button>
               </div>
             ))}
+            <div><button className="link-btn" onClick={onMoves}>Se papirets transaktioner, også udbytte →</button></div>
             <div className="row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
               <label className="field">Dato<input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
               <label className="field">Antal (− for salg)<input inputMode="decimal" value={qty} placeholder="fx 10 eller −5" onChange={(e) => setQty(e.target.value.replace('−', '-'))} /></label>

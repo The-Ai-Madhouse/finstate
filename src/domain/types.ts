@@ -53,6 +53,13 @@ export interface Account {
   kindByPeriod?: Record<string, 'tracked' | 'valuation'>;
   /** Depot: hvilken slags konto (frit depot, aktiesparekonto, pension, børneopsparing) – afgør beskatningen. */
   depotType?: import('./paperTax').DepotType;
+  /**
+   * Depot: bankkontoen med depotets likvide midler – køb betales herfra, og salg og udbytte lander her (se depots.ts).
+   * Tom tekst = brugeren har valgt, at depotet ikke har en kontantkonto. Undefined = gættes.
+   */
+  cashAccountId?: string;
+  /** Depot: depotnummeret hos banken/Nordnet – så en eksport med flere depoter lander de rigtige steder. */
+  depotNo?: string;
   /** Brugerens kommentar pr. periode (periodId → tekst). Kopieres til en ny periode fra den forrige. */
   notes?: Record<string, string>;
   /** Ældre: med i afstemningen i alle perioder – migreres til Period.settle (afstemning vælges nu pr. periode). */
@@ -115,6 +122,8 @@ export interface Tx {
   link?: string;
   /** Køb/salg af værdipapirer med kurtage (fundet ved import). Ændrer intet af sig selv – bruges til at foreslå en opdeling. */
   trade?: TradeInfo;
+  /** Papiret, transaktionen handler om (køb, salg, udbytte) – fra en depot-eksport. */
+  paper?: TxPaper;
   /** Hvor transaktionen kommer fra, når det ikke er banken: "kontoudtog" = en rentetilskrivning fra kontoudtoget for studiegæld, du har godkendt. */
   origin?: 'kontoudtog';
   /** Vedhæftede filer (fx lønsedlen). Selve filerne ligger krypteret i datamappen (attachments/<id>.json). */
@@ -138,6 +147,14 @@ export interface Attachment {
   };
 }
 
+export interface TxPaper {
+  isin: string;
+  name: string;
+  kind: 'buy' | 'sell' | 'dividend' | 'other';
+  /** Handlens nøgle i depotets beholdning (HoldingChange.ref). */
+  ref?: string;
+}
+
 /** Kurtage på en handel (alle beløb i øre, uden fortegn). Køb: i alt = pris + kurtage. Salg: i alt = pris − kurtage. */
 export interface TradeInfo {
   /** Kurtage og gebyrer. */
@@ -157,6 +174,9 @@ export interface ImportRecord {
   /** Perioden filen dækker (fx bankens eksportperiode) – også dage uden bevægelser. Standard: første og sidste transaktion. */
   from?: string;
   to?: string;
+  /** Depot-eksport: depotet, handlerne blev lagt i, og handlernes nøgler – så de kan fjernes igen med filen. */
+  depotId?: string;
+  tradeRefs?: string[];
 }
 
 export interface Rule {

@@ -84,6 +84,13 @@ export function depotValuePoints(d: AppData, accountId: string, today: string): 
   const from = first > d.settings.bookStart ? first : d.settings.bookStart;
   const dates = monthEndsBetween(from, today);
   if (d.settings.bookStart >= from && !dates.includes(d.settings.bookStart)) dates.unshift(d.settings.bookStart);
+  // Er de første papirer købt for penge, der er flyttet hertil i regnskabet, var depotet tomt dagen før. Uden den værdi
+  // ville kursændringen frem til den første månedsafslutning ligne noget, du ejede fra starten.
+  if (first > d.settings.bookStart) {
+    const paid = new Set(tradeTxs(d, resolveAll(d), accountId).filter((x) => x.ok).map((x) => x.change.id));
+    const before = addDays(first, -1);
+    if (hs.every((h) => h.changes.every((c) => c.date !== first || paid.has(c.id))) && !dates.includes(before)) dates.unshift(before);
+  }
   const out: { date: string; value: number }[] = [];
   for (const date of dates) {
     const v = depotValueAt(d, accountId, date);
