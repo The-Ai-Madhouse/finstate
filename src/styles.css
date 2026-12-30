@@ -346,7 +346,7 @@ tr.click td { transition: background 0.15s; }
 
 /* Kronologisk gennemgang */
 /* Alle rækker deler ét kolonnegitter (subgrid), så beløb, kategorier og knapper står lige under hinanden. */
-.chrono-list { display: grid; grid-template-columns: 82px minmax(180px, 1.3fr) auto minmax(300px, 2fr) auto; column-gap: 12px; }
+.chrono-list { display: grid; grid-template-columns: minmax(82px, 0.5fr) minmax(180px, 1.3fr) auto minmax(300px, 2fr) auto; column-gap: 12px; }
 .chrono-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 12px; align-items: center; padding: 12px 10px; border-bottom: 1px solid var(--line); border-radius: 14px; transition: background 0.15s; }
 .chrono-row:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 .chrono-row:focus-within { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
@@ -1657,3 +1657,10 @@ table.bs tr.in-depot > td:first-child { padding-left: 34px; }
 .phone table.bs tr.in-depot { margin-left: 16px; }
 .phone table.bs tr.in-depot > td:first-child { padding-left: 0; }
 .put-depot .field { max-width: 360px; width: 100%; }
+
+/* Kategorisér: vis hele teksten på flere linjer i stedet for prikker – man skal kunne se, hvor pengene kommer fra. */
+:is(.chrono-row, .full-text, tr[data-ledgerrow]) :is(.ellipsis, .bank-note, .memo), .tx-rel .linkish, .tx-link .linkish {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; max-width: 100%;
+}
+.tx-rel .linkish, .tx-link .linkish { text-align: left; }
+.chrono-row .muted.ellipsis { overflow-wrap: break-word; hyphens: auto; }

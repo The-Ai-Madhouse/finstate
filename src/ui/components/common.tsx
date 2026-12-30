@@ -221,6 +221,7 @@ export function SearchCombo({ options, value, onChange, onCommit, onTypeKey, onC
         aria-label={ariaLabel}
         placeholder={open ? searchPlaceholder : allowClear ?? placeholder}
         value={open ? q : current?.label ?? ''}
+        title={open ? undefined : current?.label}
         onFocus={() => {
           setOpen(true);
           if (initialQuery && !initialUsed.current) { initialUsed.current = true; setQ(initialQuery); setHi(0); return; }

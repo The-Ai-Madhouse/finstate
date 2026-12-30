@@ -177,7 +177,7 @@ function GroupRow({ txs }: { txs: Tx[] }) {
     else setManual(ids, cls);
   };
   return (
-    <div className="group">
+    <div className="group full-text">
       <div style={{ minWidth: 0 }}>
         <div className="ellipsis" title={txs[0].text}><b>{txs[0].text}</b></div>
         <div className="small muted row" style={{ gap: 6 }}>
