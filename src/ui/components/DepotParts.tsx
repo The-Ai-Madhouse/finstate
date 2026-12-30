@@ -1,11 +1,11 @@
 /** Dele af depotsiden: transaktionerne gennem depotet, oplysningerne om depotet, og oprettelse af et nyt. */
 import { useState } from 'react';
 import { textKind } from '../../domain/brokerTrades';
-import { cashAccount, depotMoves, depots, directDeposits, isDepotAccount, paperName, patchDepot, withDepositsToCash, withDepot, type Depot } from '../../domain/depots';
+import { cashAccount, depotMoves, depots, directDeposits, holdingsIn, isDepotAccount, paperName, patchDepot, putInDepot, takeOutOfDepot, withDepositsToCash, withDepot, type Depot } from '../../domain/depots';
 import { isValuationAny, withAccountInPeriods } from '../../domain/accountTypes';
 import { dateShort, kr } from '../../domain/format';
 import { DEPOT_HINT, DEPOT_LABEL, type DepotType } from '../../domain/paperTax';
-import type { AppData } from '../../domain/types';
+import type { Account, AppData } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
@@ -23,7 +23,7 @@ export function DepotTransactions({ depot, cash, paperId, onPaper, onSetup }: { 
   const [kind, setKind] = useState<'all' | 'trades' | 'dividend' | 'money'>('all');
   const [limit, setLimit] = useState(PAGE);
   const moves = depotMoves(e.data, e.resolved, depot);
-  const papers = (e.data.holdings ?? []).filter((h) => h.accountId === depot.account.id);
+  const papers = holdingsIn(e.data, depot);
   const list = moves
     .filter((m) => !paperId || m.holding?.id === paperId)
     .filter((m) => kind === 'all' || (kind === 'trades' ? m.kind === 'buy' || m.kind === 'sell' : kind === 'dividend' ? m.kind === 'dividend' : m.kind === 'deposit' || m.kind === 'withdrawal'));
@@ -104,7 +104,7 @@ export function DepotSettings({ depot }: { depot: Depot }) {
   return (
     <div className="col" style={{ gap: 16 }}>
       <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}>
-        <label className="field">Navn<input value={name} onChange={(ev) => setName(ev.target.value)} onBlur={() => (name.trim() ? update((d) => patchDepot(d, id, { name: name.trim() })) : setName(depot.account.name))} /></label>
+        <label className="field">Depotets navn<input value={name} onChange={(ev) => setName(ev.target.value)} onBlur={() => (name.trim() ? update((d) => patchDepot(d, id, { name: name.trim() })) : setName(depot.account.name))} /></label>
         <label className="field">Depotnummer
           <input value={no} placeholder="fx 12345678" onChange={(ev) => setNo(ev.target.value)} onBlur={() => update((d) => patchDepot(d, id, { depotNo: no.trim() || undefined }))} />
           <span className="muted">Så en eksport med flere depoter lander rigtigt</span>
@@ -117,14 +117,68 @@ export function DepotSettings({ depot }: { depot: Depot }) {
         </label>
       </div>
       <DepotTypePicker depot={depot.account} />
-      <div className="small muted">Depotet er to poster på balancen: {depot.account.name} (papirerne){depot.cash ? ` og ${depot.cash.name} (de likvide midler)` : ''}. <button className="link-btn" onClick={() => useStore.getState().showPost(id)}>Se dem under Aktiver &amp; passiver</button></div>
+      <PutInDepot acc={depot.account} />
+      <div className="small muted">På balancen er depotets navn overskriften, og papirerne{depot.cash ? ` og de likvide midler (${depot.cash.name})` : ''} står under det. <button className="link-btn" onClick={() => useStore.getState().showPost(id)}>Se dem under Aktiver &amp; passiver</button></div>
+    </div>
+  );
+}
+
+/**
+ * Læg et aktiv i et depot – et, du har, eller et nyt, du skriver navnet på. Er aktivet selv blevet til et depot, er det
+ * her, det rettes: aktien beholder sit navn, og depotet får sit eget.
+ */
+export function PutInDepot({ acc }: { acc: Account }) {
+  const data = useStore((s) => s.data);
+  const update = useStore((s) => s.update);
+  const periodId = useStore((s) => s.periodId);
+  const parent = data.accounts.find((a) => a.id === acc.inDepot);
+  const self = isDepotAccount(data, acc);
+  const named = self && (data.holdings ?? []).some((h) => h.accountId === acc.id);
+  const [err, setErr] = useState(false);
+  const put = (to: { depotId: string } | { name: string }) => {
+    if ('name' in to && !to.name.trim()) { setErr(true); return; }
+    setErr(false);
+    update((d) => putInDepot(d, acc.id, to, periodId).data);
+  };
+  // Har depotet papirer med egne navne, er der intet at rette – så er navnet på posten depotets.
+  if (named) return null;
+  return (
+    <div className="col put-depot" style={{ gap: 6, alignItems: 'flex-start' }}>
+      <label className="field">{self ? `Er ${acc.name} et værdipapir og ikke navnet på depotet?` : 'Ligger i depotet'}
+        <SearchCombo className="sm" options={depots(data).filter((x) => x.account.id !== acc.id).map((x) => ({ id: x.account.id, label: x.account.name }))} value={acc.inDepot}
+          placeholder={self ? 'Vælg eller opret depotet, det ligger i' : 'Ikke i et depot'} allowClear={parent ? 'Ikke i et depot' : undefined} ariaLabel={`Depot, som ${acc.name} ligger i`}
+          searchPlaceholder="Søg depot, eller skriv et nyt navn…" emptyText="Intet depot matcher"
+          onCreate={(q) => put({ name: q })} createLabel={(q) => (q ? `+ Opret depotet "${q}"` : '+ Skriv navnet på et nyt depot')}
+          onChange={(id) => (id ? put({ depotId: id }) : update((d) => takeOutOfDepot(d, acc.id)))} />
+      </label>
+      {err ? <span className="small neg">Skriv depotets navn i feltet, og vælg så "Opret".</span>
+        : <span className="small muted">{parent ? `${acc.name} står under ${parent.name} på balancen og beholder sine værdier.` : self ? `Så hedder papiret stadig ${acc.name}, og depotet får sit eget navn. Værdier og overførsler følger med.` : 'Navn, værdier og overførsler bliver stående – posten vises bare under depotet.'}</span>}
+    </div>
+  );
+}
+
+/** Aktiver, der kan lægges i depotet: værdiposter uden for det. */
+export function AddAsset({ depot }: { depot: Depot }) {
+  const data = useStore((s) => s.data);
+  const update = useStore((s) => s.update);
+  const holds = new Set((data.holdings ?? []).map((h) => h.accountId));
+  // Et depot med likvide midler eller en beholdning er et rigtigt depot – det flyttes ikke ind ved en fejl herfra.
+  const options = data.accounts
+    .filter((a) => isValuationAny(a) && a.side === 'asset' && !a.archived && a.id !== depot.account.id && a.inDepot !== depot.account.id && !holds.has(a.id) && !a.cashAccountId && !data.accounts.some((x) => x.inDepot === a.id))
+    .map((a) => { const other = data.accounts.find((x) => x.id === a.inDepot); return { id: a.id, label: a.name, hint: other ? `· ligger i ${other.name}` : isDepotAccount(data, a) ? '· står som et depot nu' : undefined }; });
+  if (!options.length) return null;
+  return (
+    <div className="row" style={{ gap: 10 }}>
+      <span className="small ink2">Har du allerede papiret som et aktiv?</span>
+      <SearchCombo className="sm" options={options} value={undefined} placeholder={`Læg et aktiv i ${depot.account.name}`} ariaLabel={`Læg et aktiv i ${depot.account.name}`} searchPlaceholder="Søg aktiv…" emptyText="Intet aktiv matcher"
+        onChange={(id) => { if (id) update((d) => putInDepot(d, id, { depotId: depot.account.id }).data); }} />
     </div>
   );
 }
 
 const TYPES: DepotType[] = ['frit', 'ask', 'pension', 'boern'];
 
-/** Opret et depot – eller gør en værdipost, du allerede har, til et. */
+/** Opret et depot – evt. med et aktiv, du allerede har, som det første værdipapir. */
 export function NewDepotForm({ onDone, onCancel }: { onDone: (id: string) => void; onCancel: () => void }) {
   const data = useStore((s) => s.data);
   const update = useStore((s) => s.update);
@@ -132,7 +186,8 @@ export function NewDepotForm({ onDone, onCancel }: { onDone: (id: string) => voi
   const [name, setName] = useState('');
   const [type, setType] = useState<DepotType>('frit');
   const [cash, setCash] = useState<string | undefined>('new');
-  const others = data.accounts.filter((a) => isValuationAny(a) && a.side === 'asset' && !a.archived && !isDepotAccount(data, a));
+  const [asset, setAsset] = useState<string>();
+  const others = data.accounts.filter((a) => isValuationAny(a) && a.side === 'asset' && !a.archived && !a.inDepot && !isDepotAccount(data, a));
   const create = () => {
     if (!name.trim()) return;
     let id = '';
@@ -140,7 +195,8 @@ export function NewDepotForm({ onDone, onCancel }: { onDone: (id: string) => voi
       // Har kontoen allerede et (gættet) depot, slippes den dér.
       const r = withDepot(d, { name, type, cash }, periodId);
       id = r.id;
-      return cash && cash !== 'new' ? patchDepot(r.data, r.id, { cashAccountId: cash }) : r.data;
+      const made = cash && cash !== 'new' ? patchDepot(r.data, r.id, { cashAccountId: cash }) : r.data;
+      return asset ? putInDepot(made, asset, { depotId: r.id }, periodId).data : made;
     });
     onDone(id);
   };
@@ -150,10 +206,13 @@ export function NewDepotForm({ onDone, onCancel }: { onDone: (id: string) => voi
       <div className="col" style={{ gap: 14 }}>
         <div className="small ink2">Har du en eksport fra Nordnet, er det nemmest at <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'import', key: 'import:drop' })}>importere den</button> – så oprettes depoterne ud fra filen.</div>
         <div className="row" style={{ alignItems: 'flex-end', gap: 14 }}>
-          <label className="field">Navn<input autoFocus value={name} placeholder="fx Aktiesparekonto" onChange={(ev) => setName(ev.target.value)} onKeyDown={(ev) => { if (ev.key === 'Enter') create(); }} /></label>
+          <label className="field">Depotets navn<input autoFocus value={name} placeholder="fx Nordnet depot" onChange={(ev) => setName(ev.target.value)} onKeyDown={(ev) => { if (ev.key === 'Enter') create(); }} /></label>
           <label className="field">Likvide midler står på
             <SearchCombo className="sm" options={[{ id: 'new', label: 'En ny konto' }, ...cashOptions(data)]} value={cash} allowClear="Ingen likvide midler" placeholder="Ingen likvide midler" onChange={setCash} ariaLabel="Konto til likvide midler" searchPlaceholder="Søg konto…" emptyText="Ingen konto matcher" />
           </label>
+          {others.length > 0 && <label className="field">Læg et aktiv i depotet
+            <SearchCombo className="sm" options={others.map((a) => ({ id: a.id, label: a.name }))} value={asset} allowClear="Intet endnu" placeholder="Intet endnu" ariaLabel="Læg et aktiv i depotet" searchPlaceholder="Søg aktiv…" emptyText="Intet aktiv matcher" onChange={setAsset} />
+          </label>}
         </div>
         <div className="col" style={{ gap: 6, alignItems: 'flex-start' }}>
           <div className="seg sm" role="radiogroup" aria-label="Kontotype" style={{ flexWrap: 'wrap' }}>
@@ -163,13 +222,6 @@ export function NewDepotForm({ onDone, onCancel }: { onDone: (id: string) => voi
         </div>
         <div className="row">
           <button className="btn primary" disabled={!name.trim()} onClick={create}>Opret depot</button>
-          {others.length > 0 && (
-            <>
-              <span className="small muted">eller brug en post, du har:</span>
-              <SearchCombo className="sm" options={others.map((a) => ({ id: a.id, label: a.name }))} value={undefined} placeholder="— vælg post —" ariaLabel="Brug en eksisterende post som depot" searchPlaceholder="Søg post…" emptyText="Ingen post matcher"
-                onChange={(id) => { if (id) { update((d) => patchDepot(d, id, { depotType: type })); onDone(id); } }} />
-            </>
-          )}
         </div>
       </div>
     </div>

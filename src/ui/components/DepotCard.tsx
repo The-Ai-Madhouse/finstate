@@ -8,10 +8,11 @@ import { dateShort, dateTimeDa, kr } from '../../domain/format';
 import { SPANS, anchorOffset, gainSeries, hasEstimates, holdingYears, monthlyGains, paperLinks, priceAt, qtyAt, sample, spanRange, withDepotValues, type SpanId } from '../../domain/prices';
 import { addDays } from '../../domain/util';
 import { useEngine } from '../../store/actions';
+import { balancesAt } from '../../domain/ledger';
 import { MonthGainBars, TimeLine, type TimePoint } from './charts';
 import { avgCost, isUnresolved, tradeTxs, withSymbol, withTradesAsTransfers } from '../../domain/brokerTrades';
 import { syncDepots, type SyncResult } from '../depotSync';
-import { depotNow, type Depot } from '../../domain/depots';
+import { depotNow, holdingsIn, paperAccounts, type Depot } from '../../domain/depots';
 import type { Account, AppData, Holding } from '../../domain/types';
 import { uid } from '../../domain/util';
 import { useStore } from '../../store/store';
@@ -19,7 +20,7 @@ import { fetchIntraday, pricesAvailable, searchPapers, type Intraday, type Secur
 import { DEMO } from '../../demo';
 import { PHONE } from '../../phone';
 import { InfoBox } from './common';
-import { DepotSettings, DepotTransactions } from './DepotParts';
+import { AddAsset, DepotSettings, DepotTransactions } from './DepotParts';
 import { PaperTypePicker } from './DepotTax';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -56,11 +57,15 @@ export function DepotCard({ info }: { info: Depot }) {
       : { level: 'info', text: `Kurserne er opdateret.${parts.length ? ` ${parts.join(', ')} – dine egne værdier tæller stadig.` : ''}` });
   };
 
-  const holdings = (data.holdings ?? []).filter((h) => h.accountId === depot.id);
+  const holdings = holdingsIn(data, info);
+  // Aktiver i depotet uden beholdning: værdien er den, du selv har tastet.
+  const balance = balancesAt(e.ledger, today());
+  const assets = info.members.filter((a) => !holdings.some((h) => h.accountId === a.id)).map((a) => ({ a, value: balance.get(`acc:${a.id}`) ?? 0 }));
+  const count = holdings.length + assets.length;
   const now = depotNow(data, e.ledger, info, today());
   const tracked = holdings.some((h) => !isUnresolved(h) && h.changes.length);
-  const rest = now.papers - holdings.reduce((a, h) => { const p = priceAt(data.prices?.[h.symbol], today()); return a + Math.round(qtyAt(h, today()) * (p?.price ?? avgCost(h) ?? 0)); }, 0);
-  const tabs: [Tab, string][] = [['papers', `Værdipapirer${holdings.length ? ` (${holdings.length})` : ''}`], ['cash', 'Transaktioner'], ...(tracked ? [['gain', 'Udvikling'] as [Tab, string]] : []), ['setup', 'Om depotet']];
+  const rest = now.papers - holdings.reduce((a, h) => { const p = priceAt(data.prices?.[h.symbol], today()); return a + Math.round(qtyAt(h, today()) * (p?.price ?? avgCost(h) ?? 0)); }, 0) - assets.reduce((t, x) => t + x.value, 0);
+  const tabs: [Tab, string][] = [['papers', `Værdipapirer${count ? ` (${count})` : ''}`], ['cash', 'Transaktioner'], ...(tracked ? [['gain', 'Udvikling'] as [Tab, string]] : []), ['setup', 'Om depotet']];
   const fetched = data.settings.pricesFetch;
   const lookups = available && !PHONE;
 
@@ -76,16 +81,24 @@ export function DepotCard({ info }: { info: Depot }) {
       </div>
       <div className="col" style={{ gap: 12 }}>
         {msg && <div className={`banner ${msg.level === 'error' ? 'error' : 'info'}`}>{msg.text}</div>}
-        <LooseTrades depot={depot} onFixed={(n) => setMsg({ level: 'info', text: `${n} køb/salg er nu bogført som flytning til ${depot.name} – afkastet er rettet.` })} />
+        {paperAccounts(info).map((a) => <LooseTrades key={a.id} depot={a} onFixed={(n) => setMsg({ level: 'info', text: `${n} køb/salg er nu bogført som flytning til ${a.name} – afkastet er rettet.` })} />)}
         {tab === 'papers' && (
           <>
-            {holdings.length > 0 ? (
+            {count > 0 ? (
               <div className="table-wrap">
                 <table className="small prices-table">
                   <thead><tr><th>Papir</th><th className="num">Antal</th><th className="num prices-kurs">Kurs</th><th className="num">Værdi</th><th /></tr></thead>
-                  <tbody>{holdings.map((h) => <HoldingRow key={h.id} h={h} data={data} onMoves={() => { setPaper(h.id); setTab('cash'); }} onLinked={() => void run('Henter kurser …', async () => describe(await syncDepots([h.accountId])))} />)}</tbody>
+                  <tbody>{holdings.map((h) => <HoldingRow key={h.id} h={h} data={data} onMoves={() => { setPaper(h.id); setTab('cash'); }} onLinked={() => void run('Henter kurser …', async () => describe(await syncDepots([h.accountId])))} />)}
+                    {assets.map(({ a, value }) => (
+                      <tr key={a.id}>
+                        <td><div className="prices-name">{a.name}</div><div className="muted">aktiv med den værdi, du selv taster</div></td>
+                        <td className="num">–</td><td className="num prices-kurs">–</td><td className="num">{kr(value)}</td>
+                        <td className="num"><button className="btn sm ghost" onClick={() => useStore.getState().showPost(a.id)}>Ret værdi</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
                   <tfoot>
-                    {tracked && rest !== 0 && <tr><td colSpan={2}>Justering til de værdier, du selv har tastet</td><td className="prices-kurs" /><td className="num">{kr(rest)}</td><td /></tr>}
+                    {rest !== 0 && <tr><td colSpan={2}>{tracked ? 'Justering til de værdier, du selv har tastet' : 'Værdi tastet på selve depotet'}</td><td className="prices-kurs" /><td className="num">{kr(rest)}</td><td /></tr>}
                     <tr className="sum"><td colSpan={2}>Værdipapirer i alt{now.priceDate ? ` (kurser ${dateShort(now.priceDate)})` : ''}</td><td className="prices-kurs" /><td className="num"><b>{kr(now.papers)}</b></td><td /></tr>
                   </tfoot>
                 </table>
@@ -103,6 +116,7 @@ export function DepotCard({ info }: { info: Depot }) {
                 update((d) => addHolding(d, depot.id, sec.symbol, qty, date));
                 describe(await syncDepots([depot.id]));
               })} />}
+            <AddAsset depot={info} />
             <InfoBox label="Kurser: hvad sendes ud – og hvad bliver hjemme?">
               Kurserne hentes af Finstate på din computer fra <b>Yahoo Finance</b> (gratis, ingen konto). Der sendes kun, <i>hvilket</i> papir der slås op,
               og fra hvilken dato – aldrig hvor mange du har, depotets værdi eller andre data. Kurser i fremmed valuta omregnes til kroner.
@@ -112,7 +126,7 @@ export function DepotCard({ info }: { info: Depot }) {
               <div className="small muted">
                 <b>Estimat:</b> antal × lukkekurs ved hver måneds udgang (og seneste kurs i denne måned). De værdier, du selv taster på {depot.name} (fx ved årsskiftet),
                 tæller altid i regnskabet – estimatet lægges ud imellem dem.{info.cash && <> Tast kun papirernes værdi: de likvide midler tælles for sig på {info.cash.name}.</>}{' '}
-                <button className="btn sm ghost" disabled={!!busy} onClick={() => { const r = withDepotValues(useStore.getState().data, depot.id, today()); update(() => r.data); setMsg({ level: 'info', text: `${r.written} estimater lagt ind på ${depot.name}.` }); }}>Beregn estimaterne igen</button>
+                <button className="btn sm ghost" disabled={!!busy} onClick={() => { let n = 0; for (const id of new Set(holdings.map((h) => h.accountId))) { const r = withDepotValues(useStore.getState().data, id, today()); update(() => r.data); n += r.written; } setMsg({ level: 'info', text: `${n} estimater lagt ind på ${depot.name}.` }); }}>Beregn estimaterne igen</button>
               </div>
             )}
           </>
@@ -415,9 +429,12 @@ function DepotGain({ depot, holdings, data }: { depot: Account; holdings: Holdin
   const { from, to } = spanRange(span, t, first);
   // "Sat ind" = alt, der er flyttet til depotet i regnskabet (køb/salg og andre indskud) – samme tal som årets afkast bruger.
   const ledger = useEngine().ledger;
-  const transfers = ledger.postings.filter((p) => p.txId && p.ref === `acc:${depot.id}`);
+  const ids = [...new Set(hs.map((h) => h.accountId))];
+  const refs = new Set(ids.map((id) => `acc:${id}`));
+  const offsets = ids.map((id) => anchorOffset(data, id));
+  const transfers = ledger.postings.filter((p) => p.txId && refs.has(p.ref));
   const invested = (f: string, tt: string) => transfers.reduce((sum, p) => (p.date > f && p.date <= tt ? sum + p.amount : sum), 0);
-  const opts = { offset: anchorOffset(data, depot.id), invested };
+  const opts = { offset: (date: string) => offsets.reduce((t, f) => t + f(date), 0), invested };
   const intra = useIntraday(hs.map((h) => h.symbol), span === '1d', data);
   const g = span === '1d' ? undefined : gainSeries(data, hs, from, to, opts);
   const year = /^y\d{4}$/.test(span) ? Number(span.slice(1)) : Number(t.slice(0, 4));

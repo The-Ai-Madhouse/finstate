@@ -60,6 +60,11 @@ export interface Account {
   cashAccountId?: string;
   /** Depot: depotnummeret hos banken/Nordnet – så en eksport med flere depoter lander de rigtige steder. */
   depotNo?: string;
+  /**
+   * Værdipapir: depotet (posten), det ligger i. Posten beholder sit eget navn, sine værdier og overførsler, men vises
+   * under depotet. Kontotypen (skat) er depotets.
+   */
+  inDepot?: string;
   /** Brugerens kommentar pr. periode (periodId → tekst). Kopieres til en ny periode fra den forrige. */
   notes?: Record<string, string>;
   /** Ældre: med i afstemningen i alle perioder – migreres til Period.settle (afstemning vælges nu pr. periode). */

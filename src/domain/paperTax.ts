@@ -134,7 +134,12 @@ export function paperTaxYear(d: AppData, year: number, today: string): DepotYear
   const end = `${year}-12-31` < today ? `${year}-12-31` : today;
   const out: DepotYear[] = [];
   const byDepot = new Map<string, Holding[]>();
-  for (const h of d.holdings ?? []) if (h.changes.some((c) => c.date <= end)) byDepot.set(h.accountId, [...(byDepot.get(h.accountId) ?? []), h]);
+  for (const h of d.holdings ?? []) {
+    if (!h.changes.some((c) => c.date <= end)) continue;
+    // Ligger posten i et depot, er det depotets kontotype, der gælder.
+    const id = d.accounts.find((a) => a.id === h.accountId)?.inDepot ?? h.accountId;
+    byDepot.set(id, [...(byDepot.get(id) ?? []), h]);
+  }
   for (const [accId, hs] of byDepot) {
     const account = d.accounts.find((a) => a.id === accId);
     if (!account) continue;

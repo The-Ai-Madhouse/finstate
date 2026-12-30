@@ -1,3 +1,4 @@
+import { balanceBlocks, rowName } from '../../domain/depots';
 import { NoPeriod } from '../components/PeriodPrompt';
 import { useEffect, useState, type ReactNode } from 'react';
 import { compareFor, compareKey, scopeAvailable, scoped, type Scope } from '../../domain/periods';
@@ -97,8 +98,8 @@ function Deck({ period: year }: { period: Period }) {
             <table key={sd} style={{ fontSize: '1.5cqw', alignSelf: 'flex-start' }}>
               <thead><tr><th>{sd === 'asset' ? 'Aktiver' : 'Gæld'}</th><th className="num">Primo</th><th className="num">Ultimo</th></tr></thead>
               <tbody>
-                {s.rows.filter((r) => r.side === sd).map((r) => (
-                  <tr key={r.ref}><td>{r.label}</td><td className="num muted"><Money v={Math.abs(r.open)} /></td><td className="num"><Money v={Math.abs(r.close)} /></td></tr>
+                {balanceBlocks(e.data, s.rows.filter((r) => r.side === sd)).flatMap((b) => b.rows.map((r) => ({ r, depot: b.depot }))).map(({ r, depot }) => (
+                  <tr key={r.ref}><td>{depot && r.ref !== `acc:${depot.cash?.id}` ? `${depot.account.name} · ${rowName(e.data, depot, r, s.period.end)}` : r.label}</td><td className="num muted"><Money v={Math.abs(r.open)} /></td><td className="num"><Money v={Math.abs(r.close)} /></td></tr>
                 ))}
                 <tr className="sum"><td>I alt</td><td className="num"><Money v={sd === 'asset' ? s.assetsOpen : s.liabOpen} /></td><td className="num"><Money v={sd === 'asset' ? s.assetsClose : s.liabClose} /></td></tr>
                 {sd === 'liability' && <tr className="sum"><td>Egenkapital</td><td className="num"><Money v={s.equityOpen} /></td><td className="num"><Money v={s.equityClose} /></td></tr>}

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { dateShort, dateTimeDa, kr } from '../../domain/format';
-import { depotNow, depots, papersAcross, type Depot, type DepotNow } from '../../domain/depots';
+import { depotNow, depots, holdingsIn, papersAcross, type Depot, type DepotNow } from '../../domain/depots';
 import { DEPOT_LABEL } from '../../domain/paperTax';
 import { useEngine } from '../../store/actions';
 import { useStore } from '../../store/store';
@@ -50,7 +50,7 @@ export function SecuritiesView() {
         </section>
       )}
       {list.length > 0 && <div className="depot-list">
-        {list.map((x) => <DepotTile key={x.d.account.id} d={x.d} now={x.now} papers={(data.holdings ?? []).filter((h) => h.accountId === x.d.account.id).length} on={!adding && x === cur} onPick={() => { setPicked(x.d.account.id); setAdding(false); }} />)}
+        {list.map((x) => <DepotTile key={x.d.account.id} d={x.d} now={x.now} papers={holdingsIn(data, x.d).length + x.d.members.filter((a) => !(data.holdings ?? []).some((h) => h.accountId === a.id)).length} on={!adding && x === cur} onPick={() => { setPicked(x.d.account.id); setAdding(false); }} />)}
       </div>}
       {adding ? <NewDepotForm onCancel={() => setAdding(false)} onDone={(id) => { setPicked(id); setAdding(false); }} />
         : cur ? <DepotCard key={cur.d.account.id} info={cur.d} />

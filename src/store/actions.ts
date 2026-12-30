@@ -269,7 +269,7 @@ export function deleteAccount(accountId: string) {
     const usesTarget = (c?: { targetAccountId?: string }) => c?.targetAccountId === accountId;
     return {
       ...d,
-      accounts: d.accounts.filter((a) => a.id !== accountId).map((a) => (a.cashAccountId === accountId ? { ...a, cashAccountId: undefined } : a)),
+      accounts: d.accounts.filter((a) => a.id !== accountId).map((a) => (a.cashAccountId === accountId ? { ...a, cashAccountId: undefined } : a)).map((a) => (a.inDepot === accountId ? { ...a, inDepot: undefined } : a)),
       valuations: d.valuations.filter((v) => v.accountId !== accountId),
       holdings: d.holdings?.filter((h) => h.accountId !== accountId),
       openItems: d.openItems.filter((o) => o.accountId !== accountId),
@@ -282,34 +282,15 @@ export function deleteAccount(accountId: string) {
   });
 }
 
-/**
- * Flyt en post i rækkefølgen. Med `before` flyttes den ind foran den post (træk-og-slip);
- * med `dir` byttes den med nabo-posten på samme side (aktiv/passiv).
- */
-export function moveAccount(id: string, opts: { dir?: -1 | 1; before?: string; toEnd?: boolean }) {
+/** Flyt flere poster samlet (et depot med alt, der ligger i det) ind foran en anden – eller sidst på siden. */
+export function moveAccounts(ids: string[], before?: string) {
+  if (before && ids.includes(before)) return;
   update((d) => {
-    const list = [...d.accounts];
-    const from = list.findIndex((a) => a.id === id);
-    if (from < 0) return d;
-    const acc = list[from];
-    if (opts.toEnd) {
-      list.splice(from, 1);
-      let last = -1;
-      list.forEach((a, i) => { if (a.side === acc.side) last = i; });
-      list.splice(last + 1, 0, acc);
-    } else if (opts.before) {
-      if (opts.before === id) return d;
-      list.splice(from, 1);
-      const to = list.findIndex((a) => a.id === opts.before);
-      list.splice(to < 0 ? list.length : to, 0, acc);
-    } else if (opts.dir) {
-      // Nærmeste synlige nabo på samme side i den ønskede retning.
-      let j = from + opts.dir;
-      while (j >= 0 && j < list.length && (list[j].side !== acc.side || list[j].archived)) j += opts.dir;
-      if (j < 0 || j >= list.length) return d;
-      [list[from], list[j]] = [list[j], list[from]];
-    }
-    return { ...d, accounts: list };
+    const moved = ids.flatMap((id) => d.accounts.filter((a) => a.id === id));
+    const rest = d.accounts.filter((a) => !ids.includes(a.id));
+    const at = before ? rest.findIndex((a) => a.id === before) : rest.findLastIndex((a) => a.side === moved[0]?.side) + 1;
+    rest.splice(at < 0 ? rest.length : at, 0, ...moved);
+    return { ...d, accounts: rest };
   });
 }
 

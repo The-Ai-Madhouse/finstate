@@ -1,4 +1,5 @@
 import { kindIn } from './accountTypes';
+import { needsNoValue } from './depots';
 import { coverageIn } from './coverage';
 import { coveredRange } from './imports';
 import { isSettled, settleState } from './settle';
@@ -147,7 +148,7 @@ export function periodChecks(e: Engine, p: Period): Check[] {
   }
 
   // 5. Værdier
-  for (const acc of data.accounts.filter((a) => kindIn(a, p) === 'valuation' && listed(a))) {
+  for (const acc of data.accounts.filter((a) => kindIn(a, p) === 'valuation' && listed(a) && !needsNoValue(data, a))) {
     const has = data.valuations.some((v) => v.accountId === acc.id && v.date === p.end);
     if (!has) out.push(inProgress(p)
       ? withTarget({ id: `val-${acc.id}`, level: 'info', title: `${acc.name}: angiv værdi pr. ${p.end}, når året er slut` }, { view: 'balance', key: `post:${acc.id}:ultimo` })

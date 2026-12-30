@@ -188,7 +188,7 @@ export function importBroker(d: AppData, plans: BrokerPlan[], m: ColumnMapping, 
     // 2. Transaktionerne.
     const pv = previewDepot(out, g, m, secId ? { to: 'depot', id: secId } : { to: 'cash', id: cashId }, opts);
     const byId = new Map(pv.txs.map((t) => [t.id, t]));
-    const isDepot = new Set(out.accounts.filter((a) => isDepotAccount(out, a)).map((a) => a.id));
+    const isDepot = new Set(out.accounts.filter((a) => a.inDepot || isDepotAccount(out, a)).map((a) => a.id));
     const cls = (t: Tx): Classification | undefined => {
       const k = pv.kinds.get(t.id);
       if ((k === 'buy' || k === 'sell') && secId) return { type: 'internal', targetAccountId: secId };

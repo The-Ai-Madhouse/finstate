@@ -1646,3 +1646,14 @@ li.bud-row { cursor: default; }
   .bi-cash { align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .depot-tile:hover { transform: none; } }
+
+/* Et depot på balancen: depotets navn er overskriften, og papirer og likvide midler står rykket ind under det. */
+tr.depot-head td { border-bottom: 0; }
+table.bs tr.depot-head .depot-sub { padding-left: 29px; }
+.phone table.bs tr.depot-head .depot-sub { padding-left: 0; }
+table.bs td.num .result-part { white-space: normal; max-width: 130px; margin-left: auto; }
+table.bs tr.in-depot > td:first-child { padding-left: 34px; }
+.fs-table tr.in-depot > td:first-child { padding-left: 38px; }
+.phone table.bs tr.in-depot { margin-left: 16px; }
+.phone table.bs tr.in-depot > td:first-child { padding-left: 0; }
+.put-depot .field { max-width: 360px; width: 100%; }

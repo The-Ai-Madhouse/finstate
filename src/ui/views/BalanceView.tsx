@@ -1,12 +1,12 @@
 import { TRANSFER_LABEL, postMovements, transferInfo, type TransferKind } from '../../domain/transfers';
 import { NoPeriod } from '../components/PeriodPrompt';
 import { Fragment, useState } from 'react';
-import { KIND_HINT, KIND_LABEL, kindIn, NO_TYPE, noteFor, suggestCategory, switchKind, switchKindIn, typeName, withAccountInPeriods, withValuation } from '../../domain/accountTypes';
+import { KIND_HINT, KIND_LABEL, isValuationAny, kindIn, NO_TYPE, noteFor, suggestCategory, switchKind, switchKindIn, typeName, withAccountInPeriods, withValuation } from '../../domain/accountTypes';
 import { dateShort, kr } from '../../domain/format';
 import type { BsRow } from '../../domain/ledger';
 import type { Account, Period, Valuation } from '../../domain/types';
 import { addDays, uid } from '../../domain/util';
-import { deleteAccount, deleteImpact, moveAccount, useEngine, usePeriod } from '../../store/actions';
+import { deleteAccount, deleteImpact, moveAccounts, useEngine, usePeriod } from '../../store/actions';
 import { useStore } from '../../store/store';
 import { useFocusIntent } from '../components/NavFocus';
 import { AccountNote, AmountInput, CategoryCombo, KindSelect, Money, ResultParts, SearchCombo, TypeSelect, InfoBox } from '../components/common';
@@ -14,9 +14,11 @@ import { valuationResultInPeriod } from '../../domain/ledger';
 import { BalanceSourcesDialog } from '../components/SourcesDialog';
 import { SettleToggle } from '../components/SettlePanel';
 import { isSettled } from '../../domain/settle';
-import { depotOf, depots, isDepotAccount } from '../../domain/depots';
+import { balanceBlocks, depotOf, depots, isDepotAccount, paperName, rowName, type BalanceBlock, type Depot } from '../../domain/depots';
+import { DEPOT_LABEL } from '../../domain/paperTax';
+import { PutInDepot } from '../components/DepotParts';
 import { decodeBytes } from '../../domain/csv';
-import { tracksPrices, valueSource } from '../../domain/prices';
+import { qtyAt, tracksPrices, valueSource } from '../../domain/prices';
 import { lastPerMonth, readValueSheet, seriesFrom, withValueSeries, type ValueSheet } from '../../domain/valueSeries';
 
 export function BalanceView() {
@@ -44,8 +46,8 @@ function SrcAmount({ v, signed, colored, inverted, onOpen }: { v: number; signed
   );
 }
 
-/** Den post der trækkes lige nu (kun inden for samme side). */
-let dragging: { id: string; side: Account['side'] } | undefined;
+/** Det, der trækkes lige nu: en post eller et helt depot (kun inden for samme side). */
+let dragging: { ids: string[]; side: Account['side'] } | undefined;
 
 /** Hele balancen ét sted: aktiver og passiver, redigerbare på stedet. */
 function BalanceSheet({ period }: { period: Period }) {
@@ -87,11 +89,18 @@ function BalanceSheet({ period }: { period: Period }) {
               <tr className="bs-head">
                 <th>{SIDE_LABEL[sd]}</th><th>Type</th><th className="num">Primo</th><th className="num">Ultimo</th><th className="num">Ændring</th><th />
               </tr>
-              {accRows.map((row) => {
-                const a = accById.get(row.ref)!;
-                return (
-                  <AccountRow key={a.id} acc={a} row={row} period={period} expanded={open === a.id} justAdded={justAdded === a.id} onToggle={() => setOpen(open === a.id ? undefined : a.id)} onSources={setSources} />
-                );
+              {balanceBlocks(e.data, accRows).flatMap((b) => {
+                // Gæld (fx en overtrukket kontantkonto) grupperes ikke – depotet står under aktiver.
+                const depot = sd === 'asset' ? b.depot : undefined;
+                const line = (row: BsRow) => {
+                  const a = accById.get(row.ref)!;
+                  return (
+                    <AccountRow key={a.id} acc={a} row={row} period={period} depot={depot} expanded={open === a.id} justAdded={justAdded === a.id} onToggle={() => setOpen(open === a.id ? undefined : a.id)} onSources={setSources} />
+                  );
+                };
+                if (!depot) return b.rows.map(line);
+                const id = depot.account.id;
+                return [<DepotRow key={`depot:${id}`} block={b} period={period} own={b.rows.some((r) => r.ref === `acc:${id}`)} expanded={open === id} onToggle={() => setOpen(open === id ? undefined : id)} />, ...b.rows.map(line)];
               })}
               {autoRows.map((r) => (
                 <tr key={r.ref} data-focus={r.kind === 'cp' ? 'balance:cp' : 'balance:transit'}>
@@ -133,7 +142,53 @@ function BalanceSheet({ period }: { period: Period }) {
   );
 }
 
-/** Under navnet: at posten er et depots værdipapirer eller likvide midler – med vej til depotet. */
+/** Overskriften for et depot: dets eget navn og summen af det, der ligger i det (rækkerne under). */
+function DepotRow({ block, period, own, expanded, onToggle }: { block: BalanceBlock; period: Period; own: boolean; expanded: boolean; onToggle: () => void }) {
+  const depot = block.depot!;
+  const acc = depot.account;
+  const ids = block.rows.map((r) => r.ref.slice(4));
+  const [draggable, setDraggable] = useState(false);
+  const [over, setOver] = useState(false);
+  const sum = (f: (r: BsRow) => number) => block.rows.reduce((t, r) => t + f(r), 0);
+  const open = sum((r) => r.open), close = sum((r) => r.close);
+  return (
+    <Fragment>
+      <tr className={`depot-head ${over ? 'drop-over' : ''}`} {...(own ? {} : { 'data-postrow': acc.id, 'data-focus': `post:${acc.id}` })}
+        draggable={draggable}
+        onDragStart={(ev) => { dragging = { ids, side: 'asset' }; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', acc.id); }}
+        onDragEnd={() => { dragging = undefined; setDraggable(false); }}
+        onDragOver={(ev) => { if (dragging && dragging.side === 'asset' && !dragging.ids.includes(ids[0])) { ev.preventDefault(); setOver(true); } }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(ev) => { ev.preventDefault(); setOver(false); if (dragging) moveAccounts(dragging.ids, firstInList(ids)); dragging = undefined; }}>
+        <td>
+          <span className="drag-handle" title="Træk for at flytte hele depotet" aria-hidden onMouseDown={() => setDraggable(true)} onMouseUp={() => setDraggable(false)}>⋮⋮</span>
+          <b>{acc.name}</b>
+          <div className="small muted depot-sub">Depot{depot.no ? ` nr. ${depot.no}` : ''} · <button className="link-btn" onClick={() => useStore.getState().goTo({ view: 'securities', ctx: { open: acc.id } })}>se papirer og handler</button></div>
+        </td>
+        <td><span className="chip">{DEPOT_LABEL[depot.type]}</span></td>
+        <td className="num"><b><Money precise v={open} /></b></td>
+        <td className="num"><b><Money precise v={close} /></b></td>
+        <td className="num"><Money precise v={close - open} signed colored /></td>
+        <td className="num">{!own && <button className="btn sm ghost" onClick={onToggle}>{expanded ? 'Luk' : 'Detaljer'}</button>}</td>
+      </tr>
+      {!own && expanded && <tr className="drawer-row"><td colSpan={6}><AccountDetails acc={acc} period={period} /></td></tr>}
+    </Fragment>
+  );
+}
+
+/** Den af posterne, der står først i din rækkefølge. */
+const firstInList = (ids: string[]) => useStore.getState().data.accounts.find((a) => ids.includes(a.id))?.id;
+
+/** Hvilke papirer en række i et depot dækker over – når navnet ikke allerede siger det. */
+function PaperLines({ acc, date }: { acc: Account; date: string }) {
+  const data = useStore((s) => s.data);
+  const hs = (data.holdings ?? []).filter((h) => h.accountId === acc.id && qtyAt(h, date));
+  if (!hs.length) return null;
+  const q = (n: number) => `${n.toLocaleString('da-DK', { maximumFractionDigits: 4 })} stk.`;
+  return <div className="small muted">{hs.length === 1 ? q(qtyAt(hs[0], date)) : hs.map((h) => <div key={h.id}>{paperName(data, h)} · {q(qtyAt(h, date))}</div>)}</div>;
+}
+
+/** Under navnet på en post uden for grupperingen (fx en overtrukket kontantkonto): vejen til depotet. */
 function DepotLink({ acc }: { acc: Account }) {
   const data = useStore((s) => s.data);
   const d = isDepotAccount(data, acc) ? depotOf(data, acc) : acc.kind === 'bank' ? depots(data).find((x) => x.cash?.id === acc.id) : undefined;
@@ -166,8 +221,8 @@ function useValuationActions(acc: Account) {
   };
 }
 
-function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded }: { acc: Account; row: BsRow; period: Period; expanded: boolean; justAdded?: boolean; onToggle: () => void; onSources: ShowSources }) {
-  const openSources = (view: 'primo' | 'period' = 'period') => onSources({ ref: `acc:${acc.id}`, label: acc.name, side: row.side, view });
+function AccountRow({ acc, row, period, depot, expanded, onToggle, onSources, justAdded }: { acc: Account; row: BsRow; period: Period; /** Sat, når rækken står under depotets navn. */ depot?: Depot; expanded: boolean; justAdded?: boolean; onToggle: () => void; onSources: ShowSources }) {
+  const openSources = (view: 'primo' | 'period' = 'period') => onSources({ ref: `acc:${acc.id}`, label: depot ? `${depot.account.name} · ${rowName(e.data, depot, row, period.end)}` : acc.name, side: row.side, view });
   const [draggable, setDraggable] = useState(false);
   const [over, setOver] = useState(false);
   const e = useEngine();
@@ -187,17 +242,17 @@ function AccountRow({ acc, row, period, expanded, onToggle, onSources, justAdded
   const hasTx = acc.kind === 'bank' && e.data.txs.some((t) => t.accountId === acc.id);
   return (
     <Fragment>
-      <tr data-postrow={acc.id} data-focus={`post:${acc.id}`} className={`click ${expanded ? 'expanded' : ''} ${over ? 'drop-over' : ''}`}
+      <tr data-postrow={acc.id} data-focus={`post:${acc.id}`} className={`click ${depot ? 'in-depot' : ''} ${expanded ? 'expanded' : ''} ${over ? 'drop-over' : ''}`}
         onClick={(ev) => { if (!(ev.target as HTMLElement).closest('input,button,select,.drag-handle,.combo-list')) onToggle(); }}
         draggable={draggable}
-        onDragStart={(ev) => { dragging = { id: acc.id, side: row.side }; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', acc.id); }}
+        onDragStart={(ev) => { dragging = { ids: [acc.id], side: row.side }; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', acc.id); }}
         onDragEnd={() => { dragging = undefined; setDraggable(false); }}
-        onDragOver={(ev) => { if (dragging && dragging.side === row.side && dragging.id !== acc.id) { ev.preventDefault(); setOver(true); } }}
+        onDragOver={(ev) => { if (dragging && dragging.side === row.side && !depot && !dragging.ids.includes(acc.id)) { ev.preventDefault(); setOver(true); } }}
         onDragLeave={() => setOver(false)}
-        onDrop={(ev) => { ev.preventDefault(); setOver(false); if (dragging) moveAccount(dragging.id, { before: acc.id }); dragging = undefined; }}>
+        onDrop={(ev) => { ev.preventDefault(); setOver(false); if (dragging) moveAccounts(dragging.ids, acc.id); dragging = undefined; }}>
         <td>
-          <span className="drag-handle" title="Træk for at flytte" aria-hidden onMouseDown={() => setDraggable(true)} onMouseUp={() => setDraggable(false)}>⋮⋮</span>
-          <span className={`caret ${expanded ? 'open' : ''}`} aria-hidden>›</span> {acc.name} {noteFor(acc, period.id) ? <div style={{ paddingLeft: 16 }}><AccountNote account={acc} /></div> : <AccountNote account={acc} />}<DepotLink acc={acc} /></td>
+          {!depot && <span className="drag-handle" title="Træk for at flytte" aria-hidden onMouseDown={() => setDraggable(true)} onMouseUp={() => setDraggable(false)}>⋮⋮</span>}
+          <span className={`caret ${expanded ? 'open' : ''}`} aria-hidden>›</span> {depot ? rowName(e.data, depot, row, period.end) : acc.name} {noteFor(acc, period.id) ? <div style={{ paddingLeft: 16 }}><AccountNote account={acc} /></div> : <AccountNote account={acc} />}{depot ? <div style={{ paddingLeft: 16 }}>{depot.cash?.id === acc.id ? <div className="small muted">Likvide midler</div> : <PaperLines acc={acc} date={period.end} />}</div> : <DepotLink acc={acc} />}</td>
         <td><span className={`chip ${acc.typeId ? '' : 'muted'}`} title={`${KIND_LABEL[acc.kind]}. ${KIND_HINT[acc.kind]}`}>{typeName(e.data.accountTypes, acc)}</span></td>
         {manual ? (
           <>
@@ -261,8 +316,11 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
       return { ...a, notes };
     }) }));
   // Uden mus kan rækken ikke trækkes – så flyttes den ét trin ad gangen.
-  const siblings = e.statement(period).rows.filter((r) => r.side === row?.side && r.ref.startsWith('acc:'));
-  const above = row && siblings[siblings.indexOf(row) - 1];
+  const blocks = balanceBlocks(data, e.statement(period).rows.filter((r) => r.side === (row?.side ?? acc.side) && r.ref.startsWith('acc:')));
+  const at = blocks.findIndex((b) => b.depot?.account.id === acc.id || b.rows.some((r) => r.ref === `acc:${acc.id}`));
+  const refs = (b: BalanceBlock) => b.rows.map((r) => r.ref.slice(4));
+  const above = blocks[at - 1];
+  const isDepot = isDepotAccount(data, acc);
   const removeFromPeriod = () =>
     update((d) => ({ ...d, periods: d.periods.map((p) => (p.id === period.id ? { ...p, accountIds: (p.accountIds ?? d.accounts.filter((a) => !a.archived).map((a) => a.id)).filter((id) => id !== acc.id) } : p)) }));
 
@@ -272,13 +330,14 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
         <section className="drawer-sec">
           <h4>Post</h4>
           <div className="drawer-fields">
-            <label className="field">Navn<input value={acc.name} onChange={(ev) => patchAccount({ name: ev.target.value })} /></label>
+            <label className="field">{isDepot ? 'Depotets navn' : 'Navn'}<input value={acc.name} onChange={(ev) => patchAccount({ name: ev.target.value })} /></label>
             <label className="field">Type<TypeSelect value={acc.typeId} onChange={(typeId) => patchAccount({ typeId })} /></label>
           </div>
           <label className="field" title="Navne kontoen har i andre kontis posteringstekster, fx 'Min opsparing'. Bruges til at genkende overførsler.">
             Genkendes i overførselstekster som
             <input value={aliases} placeholder="Komma-separeret, fx Min opsparing" onChange={(ev) => setAliases(ev.target.value)} onBlur={() => patchAccount({ aliases: aliases.split(',').map((x) => x.trim()).filter(Boolean) })} />
           </label>
+          {acc.side === 'asset' && isValuationAny(acc) && <PutInDepot acc={acc} />}
         </section>
 
         <section className="drawer-sec">
@@ -366,7 +425,7 @@ function AccountDetails({ acc, period, focusOpening }: { acc: Account; period: P
       </div>
 
       <footer className="drawer-foot">
-        {above && <button className="btn sm ghost" onClick={() => moveAccount(acc.id, { before: above.ref.slice(4) })}>↑ Flyt op</button>}
+        {above && <button className="btn sm ghost" onClick={() => moveAccounts(refs(blocks[at]), firstInList(refs(above)))}>↑ Flyt {blocks[at].depot && blocks[at].rows.length > 1 ? 'depotet ' : ''}op</button>}
         {isZero
           ? <button className="btn sm ghost" onClick={removeFromPeriod} title="Posten vises ikke længere i denne periodes balance (og kopieres ikke med til nye perioder herfra). Historikken bevares.">Fjern fra {period.name}</button>
           : <span className="small muted" title="Kun poster, der står i 0 både primo og ultimo, kan fjernes fra perioden">Kan ikke fjernes fra perioden – har en saldo</span>}
@@ -404,7 +463,7 @@ function AddRow({ side, period, onAdded }: { side: 'asset' | 'liability'; period
     return (
       <tr className="add-row"
         onDragOver={(ev) => { if (dragging?.side === side) ev.preventDefault(); }}
-        onDrop={(ev) => { ev.preventDefault(); if (dragging?.side === side) moveAccount(dragging.id, { toEnd: true }); dragging = undefined; }}>
+        onDrop={(ev) => { ev.preventDefault(); if (dragging?.side === side) moveAccounts(dragging.ids); dragging = undefined; }}>
         <td colSpan={6}>
           <div className="row">
             <button className="btn sm ghost" onClick={() => setActive(true)}>+ Tilføj {side === 'asset' ? 'aktiv' : 'passiv'}</button>

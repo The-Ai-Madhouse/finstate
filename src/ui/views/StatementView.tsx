@@ -1,3 +1,4 @@
+import { balanceBlocks, needsNoValue, rowName } from '../../domain/depots';
 import { PHONE } from '../../phone';
 import { kindIn } from '../../domain/accountTypes';
 import { ancestors } from '../../domain/categories';
@@ -314,10 +315,13 @@ function BalanceColumns({ s }: { s: Statement }) {
   const e = useEngine();
   const { accounts, accountTypes } = useData();
   const noteOf = (r: BsRow) => { const a = accounts.find((x) => `acc:${x.id}` === r.ref); return a && noteFor(a, s.period.id); };
+  const blockOf = new Map(balanceBlocks(e.data, s.rows.filter((r) => r.side === 'asset')).flatMap((b) => b.rows.map((r) => [r.ref, b] as const)));
   const groupOf = (r: BsRow) => {
     if (r.kind === 'cp') return r.side === 'asset' ? 'Tilgodehavender (udlæg)' : 'Gæld til personer (udlæg)';
     if (r.kind === 'transit') return 'Penge undervejs';
-    const a = accounts.find((x) => `acc:${x.id}` === r.ref);
+    // Alt i et depot står samlet under depotets type.
+    const depot = blockOf.get(r.ref)?.depot;
+    const a = depot?.account ?? accounts.find((x) => `acc:${x.id}` === r.ref);
     return a ? typeName(accountTypes, a) : 'Andet';
   };
   // Klik på et beløb: hvad består posten af (primo, bevægelser, ultimo) – og hvad går ikke op.
@@ -342,13 +346,17 @@ function BalanceColumns({ s }: { s: Statement }) {
               <tbody>
                 {groups.flatMap((g) => [
                   <tr key={g} className="fs-group"><td colSpan={3}>{g}</td></tr>,
-                  ...rows.filter((r) => groupOf(r) === g).map((r) => (
-                    <tr key={r.ref} className="sub">
-                      <td>{r.label}{r.kind === 'valuation' && <EstimateBadge data={e.data} accountId={r.ref.slice(4)} date={s.period.end} />}{noteOf(r) && <div className="small muted">{noteOf(r)}</div>}</td>
+                  ...balanceBlocks(e.data, rows.filter((r) => groupOf(r) === g)).flatMap((b) => {
+                    const depot = sd === 'asset' ? b.depot : undefined;
+                    const head = depot && <tr key={`depot:${depot.account.id}`} className="sub depot-head"><td><b>{depot.account.name}</b></td><td className="num"><b><Money precise v={b.rows.reduce((t, r) => t + r.close, 0)} /></b></td><td className="num ink2"><Money precise v={b.rows.reduce((t, r) => t + r.close - r.open, 0)} signed colored /></td></tr>;
+                    return [head, ...b.rows.map((r) => (
+                    <tr key={r.ref} className={`sub ${depot ? 'in-depot' : ''}`}>
+                      <td>{depot ? rowName(e.data, depot, r, s.period.end) : r.label}{r.kind === 'valuation' && <EstimateBadge data={e.data} accountId={r.ref.slice(4)} date={s.period.end} />}{noteOf(r) && <div className="small muted">{noteOf(r)}</div>}</td>
                       <td className="num">{link(r, sd, <Money precise v={r.close * sign} />, 'Se hvordan beløbet er kommet frem')}</td>
                       <td className="num ink2">{link(r, sd, <Money precise v={(r.close - r.open) * sign} signed colored inverted={sd === 'liability'} />, 'Se bevægelserne i perioden')}{r.kind === 'valuation' && <ResultParts parts={valuationResultInPeriod(e.data, e.ledger, s.period, r.ref.slice(4))} categories={e.data.categories} />}</td>
                     </tr>
-                  )),
+                    ))];
+                  }),
                 ])}
                 {!rows.length && <tr><td colSpan={3} className="muted">Ingen</td></tr>}
                 <tr className="sum"><td>{sd === 'asset' ? 'Aktiver' : 'Passiver'} i alt</td><td className="num"><Money precise v={total} /></td><td className="num"><Money precise v={total - totalOpen} signed colored inverted={sd === 'liability'} /></td></tr>
@@ -376,7 +384,7 @@ function MidYearValues({ period }: { period: Period }) {
   const data = useData();
   const update = useStore((st) => st.update);
   const mid = addDays(secondHalfStart(period), -1);
-  const listed = data.accounts.filter((a) => kindIn(a, period) === 'valuation' && (period.accountIds ? period.accountIds.includes(a.id) : !a.archived));
+  const listed = data.accounts.filter((a) => kindIn(a, period) === 'valuation' && !needsNoValue(data, a) && (period.accountIds ? period.accountIds.includes(a.id) : !a.archived));
   const missing = listed.filter((a) => !data.valuations.some((v) => v.accountId === a.id && v.date === mid));
   const [shown] = useState(() => new Set(missing.map((a) => a.id)));
   const rows = listed.filter((a) => shown.has(a.id));

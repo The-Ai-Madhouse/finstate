@@ -3,7 +3,7 @@ import { importBroker, previewDepot, splitByDepot, suggestTarget, type BrokerPla
 import { tradeTxs, withSymbol } from './brokerTrades';
 import { buildTxs, guessMapping, parseCsv } from './csv';
 import { demoData } from './demo';
-import { depotMoves, depotNow, depotOf, depots, directDeposits, papersAcross, withDepot, withDepositsToCash } from './depots';
+import { balanceBlocks, needsNoValue, putInDepot, rowName, takeOutOfDepot, depotMoves, depotNow, depotOf, depots, directDeposits, papersAcross, withDepot, withDepositsToCash } from './depots';
 import { buildEngine } from './engine';
 import { removeImport } from './imports';
 import { balancesAt } from './ledger';
@@ -136,5 +136,64 @@ describe('penge ind i depotet', () => {
     expect(found.map((t) => t.id)).toEqual(['bank-1']);
     const fixed = withDepositsToCash(d, a, ['bank-1']);
     expect(buildEngine(fixed).resolved.get('bank-1')?.pairId).toBeTruthy();
+  });
+});
+
+describe('værdipapir og depot har hver sit navn', () => {
+  /** En aktie, der er gjort til et depot – depotet hedder derfor det samme som aktien. */
+  const start = () => {
+    const d = structuredClone(demoData());
+    d.accounts.push({ id: 'novo', name: 'Novo Nordisk', kind: 'valuation', side: 'asset', aliases: ['Novo Nordisk'], depotType: 'ask', depotNo: '77', cashAccountId: '' });
+    d.valuations.push({ id: 'v-novo', accountId: 'novo', date: d.periods[0].end, value: 5000_00, adjustments: [] });
+    for (const p of d.periods) p.accountIds?.push('novo');
+    return d;
+  };
+
+  it('lægger aktien i et nyt depot med sit eget navn, uden at tallene ændrer sig', () => {
+    const d = start();
+    const p = d.periods[0];
+    const before = buildEngine(d).statement(p);
+    const { data, depotId } = putInDepot(d, 'novo', { name: 'Nordnet' }, p.id);
+    const depot = depots(data).find((x) => x.account.id === depotId)!;
+    expect([depot.account.name, depot.type, depot.no, depot.members.map((a) => a.name)]).toEqual(['Nordnet', 'ask', '77', ['Novo Nordisk']]);
+    expect(depots(data).some((x) => x.account.id === 'novo')).toBe(false);
+    const e = buildEngine(data);
+    const s = e.statement(p);
+    expect([s.assetsClose, s.equityClose, s.result]).toEqual([before.assetsClose, before.equityClose, before.result]);
+    const block = balanceBlocks(data, s.rows.filter((r) => r.side === 'asset')).find((b) => b.depot?.account.id === depotId)!;
+    expect(block.rows.map((r) => rowName(data, depot, r, p.end))).toEqual(['Novo Nordisk']);
+    expect(depotNow(data, e.ledger, depot, p.end)).toMatchObject({ papers: 5000_00, cash: 0 });
+    // Kun aktien skal have en værdi – ikke depotet omkring den.
+    expect(needsNoValue(data, depot.account)).toBe(true);
+    expect(e.statement(p).rows.filter((r) => r.ref === `acc:${depotId}` && r.close)).toEqual([]);
+    // Og ud igen.
+    const out = takeOutOfDepot(data, 'novo');
+    expect(depots(out).find((x) => x.account.id === depotId)!.members).toEqual([]);
+    expect(buildEngine(out).statement(p).equityClose).toBe(before.equityClose);
+  });
+
+  it('lægger flere aktiver i samme depot, og depotet overtager de likvide midler', () => {
+    const d = start();
+    const p = d.periods[0];
+    d.accounts.push({ id: 'k', name: 'Nordnet konto', kind: 'bank', side: 'asset', aliases: [] });
+    d.accounts.find((a) => a.id === 'novo')!.cashAccountId = 'k';
+    const one = withDepot(d, { name: 'Nordnet', cash: undefined }, p.id);
+    const { data } = putInDepot(one.data, 'novo', { depotId: one.id });
+    const both = putInDepot(data, 'acc-jonas', { depotId: one.id }).data;
+    const depot = depots(both).find((x) => x.account.id === one.id)!;
+    expect([depot.cash?.id, depot.no, depot.members.map((a) => a.id).sort()]).toEqual(['k', '77', ['acc-jonas', 'novo']]);
+  });
+
+  it('giver et depot med en beholdning et nyt navn – papirerne har deres egne', () => {
+    const d = start();
+    d.holdings = [{ id: 'h', symbol: 'NOVO-B.CO', name: 'Novo Nordisk B', accountId: 'novo', changes: [{ id: 'c', date: '2020-01-02', qty: 10 }] }];
+    const n = d.accounts.length;
+    const { data, depotId } = putInDepot(d, 'novo', { name: 'Nordnet' });
+    expect([depotId, data.accounts.length]).toEqual(['novo', n]);
+    const depot = depots(data).find((x) => x.account.id === 'novo')!;
+    expect(depot.account).toMatchObject({ name: 'Nordnet', aliases: ['Novo Nordisk'] });
+    const p = data.periods[0];
+    const row = buildEngine(data).statement(p).rows.find((r) => r.ref === 'acc:novo')!;
+    expect(rowName(data, depot, row, p.end)).toBe('Novo Nordisk B');
   });
 });
