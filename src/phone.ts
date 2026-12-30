@@ -7,4 +7,4 @@ declare const __PHONE__: boolean | undefined;
 export const PHONE: boolean = typeof __PHONE__ !== 'undefined' && !!__PHONE__;
 
 /** Her ligger telefon-udgaven (GitHub Pages, se .github/workflows/telefon.yml). */
-export const PHONE_URL = 'https://the-ai-madhouse.github.io/finstate/';
+export const PHONE_URL = 'https://softace.github.io/finstate/';
